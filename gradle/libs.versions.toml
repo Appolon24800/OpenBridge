@@ -14,6 +14,8 @@ coroutines = "1.11.0"
 junit = "4.13.2"
 # JSON trees for Samsung Health's sync messages. The only JSON library in the offline Gradle cache.
 gson = "2.11.0"
+# Health Connect client. 1.1.0 is the stable release; the 1.2.0 line is alpha (checked 2026-11-29).
+healthConnect = "1.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -28,6 +30,7 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
+health-connect = { group = "androidx.health.connect", name = "connect-client", version.ref = "healthConnect" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

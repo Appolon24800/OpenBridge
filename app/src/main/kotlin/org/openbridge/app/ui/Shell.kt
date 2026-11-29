@@ -24,6 +24,7 @@ private data class Tab(val screen: Screen, val label: String, val icon: Int)
 /** The tabs at the bottom of the shell. The Developer screen has none. */
 private val TABS = listOf(
     Tab(Screen.Watch, "Watch", R.drawable.ic_tab_watch),
+    Tab(Screen.Health, "Health", R.drawable.ic_tab_health),
     Tab(Screen.Notifications, "Notifications", R.drawable.ic_tab_notifications),
     Tab(Screen.Media, "Media", R.drawable.ic_tab_media),
     Tab(Screen.Internet, "Internet", R.drawable.ic_tab_internet),
@@ -59,12 +60,18 @@ fun OpenBridgeShell(
                 notificationAccess = notificationAccess,
                 onSelect = router::openTab,
                 onOpenNotifications = { router.open(Screen.Notifications) },
+                onOpenHealth = { router.open(Screen.Health) },
                 onOpenMedia = { router.open(Screen.Media) },
                 onOpenInternet = { router.open(Screen.Internet) },
                 onOpenDeveloper = { router.open(Screen.Developer) },
                 onSetUpWatch = { router.open(Screen.Setup) },
                 onChangeWatch = { router.open(Screen.Setup) },
                 onTapVersion = router::tapVersion,
+            )
+            Screen.Health -> HealthScreen(
+                engine = engine,
+                onSelect = router::openTab,
+                onBack = { router.back() },
             )
             Screen.Notifications -> NotificationsScreen(
                 engine = engine,
