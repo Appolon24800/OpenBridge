@@ -6,19 +6,20 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
-import org.openbridge.app.bridge
-import org.openbridge.app.bridge.LogKind
 import org.openbridge.app.companion.CompanionAssociation
+import org.openbridge.app.engine.LogKind
+import org.openbridge.app.engine.engine
 import org.openbridge.app.scan.WatchScanner
 
 class MainActivity : ComponentActivity() {
@@ -29,7 +30,7 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val denied = result.filterValues { !it }.keys
-            if (denied.isNotEmpty()) bridge.log(LogKind.ERROR, "Permissions denied: ${denied.joinToString()}")
+            if (denied.isNotEmpty()) engine.log.error("Permissions denied: ${denied.joinToString()}")
             val resumeScan = scanAfterPermission
             scanAfterPermission = false
             if (resumeScan && scanner.hasScanPermission()) {
@@ -42,7 +43,7 @@ class MainActivity : ComponentActivity() {
 
     private val associationLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-            bridge.log(
+            engine.log.log(
                 LogKind.INFO,
                 if (result.resultCode == RESULT_OK) "Companion association created" else "Companion association cancelled",
             )
@@ -55,28 +56,33 @@ class MainActivity : ComponentActivity() {
         association = CompanionAssociation(this)
         if (savedInstanceState == null) requestRuntimePermissions()
         scanner.loadBonded()
+        // The app is opened: connect when the connection setting is on and nothing runs.
+        engine.startIfEnabled()
+        val versionName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
 
         setContent {
             OpenBridgeTheme {
-                var showSettings by rememberSaveable { mutableStateOf(false) }
-                BackHandler(enabled = showSettings) { showSettings = false }
-                if (showSettings) {
-                    SettingsScreen(
-                        controller = bridge,
-                        association = association,
-                        notificationListenerEnabled = { isNotificationListenerEnabled() },
-                        onOpenNotificationListenerSettings = ::openNotificationListenerSettings,
-                        onAssociate = ::startAssociation,
-                        onBack = { showSettings = false },
-                    )
-                } else {
-                    MainScreen(
-                        controller = bridge,
-                        scanner = scanner,
-                        onRequestPermissions = { requestRuntimePermissions(scanAfterGrant = true) },
-                        onOpenSettings = { showSettings = true },
+                // The shown screen survives the activity being recreated; the rest of the router is rebuilt.
+                var screen by rememberSaveable { mutableStateOf(Screen.Watch) }
+                val router = remember {
+                    Router(
+                        initial = screen,
+                        developerUnlocked = engine.developer.developerMode.value,
+                        onDeveloperUnlocked = engine.developer::unlockDeveloper,
                     )
                 }
+                LaunchedEffect(router) { router.current.collect { screen = it } }
+                OpenBridgeShell(
+                    router = router,
+                    engine = engine,
+                    scanner = scanner,
+                    association = association,
+                    versionName = versionName,
+                    notificationAccess = ::isNotificationListenerEnabled,
+                    onOpenNotificationAccess = ::openNotificationListenerSettings,
+                    onAssociate = ::startAssociation,
+                    onRequestPermissions = { requestRuntimePermissions(scanAfterGrant = true) },
+                )
             }
         }
     }
@@ -108,11 +114,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startAssociation() {
-        val address = bridge.target.value?.address
+        val address = engine.connection.target.value?.address
         association.associate(
             address,
             onIntentSender = { associationLauncher.launch(IntentSenderRequest.Builder(it).build()) },
-            onError = { bridge.log(LogKind.ERROR, "Companion association failed: $it") },
+            onError = { engine.log.error("Companion association failed: $it") },
         )
     }
 }

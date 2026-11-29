@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- The companion service connects again after a boot and after an app update (StartReceiver). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- CompanionDeviceManager association with the android.app.role.COMPANION_DEVICE_WATCH profile. -->
@@ -45,13 +47,25 @@
             </intent-filter>
         </activity>
 
-        <!-- Holds the RFCOMM link to the watch (TODO(:core:transport): data-layer session). -->
+        <!-- One foreground service that owns the data-layer session, the proxy listener and the frame dump.
+             START_STICKY and stopWithTask=false: it survives the app being swiped away. -->
         <service
-            android:name=".service.ConnectionService"
+            android:name=".service.CompanionService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice"
+            android:stopWithTask="false" />
 
-        <!-- Notification capture for the notification bridge (TODO(:core:bridges)). -->
+        <!-- Starts the companion service after a boot and after an app update. -->
+        <receiver
+            android:name=".service.StartReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Notification capture for the notification bridge (core/bridges AndroidBridger). -->
         <service
             android:name=".service.WatchNotificationListener"
             android:exported="true"

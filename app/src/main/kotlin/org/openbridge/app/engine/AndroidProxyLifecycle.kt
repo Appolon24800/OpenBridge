@@ -1,0 +1,67 @@
+package org.openbridge.app.engine
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import org.openbridge.proxy.ActiveNetworkState
+import org.openbridge.proxy.Flow15AndroidServer
+import org.openbridge.proxy.Flow15Relay
+import org.openbridge.proxy.Flow15RelayEvent
+
+/**
+ * The Android listener of the watch's internet proxy: core/proxy's relay behind two RFCOMM servers
+ * that only the saved watch may attach to (status/2026-11-29-proxy-recycle.md).
+ *
+ * The Galaxy Watch6 Classic dials the legacy Flow UUID `fafbdd20-…`; the Flow15 UUID `e9dc66d5-…` is
+ * served as well. A missing permission, Bluetooth off, no saved watch or no network service throws,
+ * which the proxy controller shows as an error.
+ */
+class AndroidProxyLifecycle(
+    private val context: Context,
+    private val watchAddress: () -> String?,
+) : ((Flow15RelayEvent) -> Unit) -> ProxyLifecycle {
+    override fun invoke(onEvent: (Flow15RelayEvent) -> Unit): ProxyLifecycle {
+        if (!hasConnectPermission(context)) error("BLUETOOTH_CONNECT not granted")
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+            ?: error("Bluetooth is unavailable")
+        if (!adapter.isEnabled) error("Bluetooth is off")
+        val watchAddress = watchAddress() ?: error("No watch selected")
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            ?: error("Network service is unavailable")
+        val relay = Flow15Relay(networkState = { activeNetworkState(connectivity) }, eventListener = onEvent)
+        val servers = listOf(
+            Flow15AndroidServer(adapter, relay, watchAddress),
+            Flow15AndroidServer(adapter, relay, watchAddress, Flow15AndroidServer.FLOW_UUID, "Flow"),
+        )
+        return object : ProxyLifecycle {
+            @SuppressLint("MissingPermission") // checked above
+            override fun start() = servers.forEach { it.start() }
+
+            @SuppressLint("MissingPermission") // checked above
+            override fun stop() {
+                servers.forEach { it.stop() }
+                relay.close()
+            }
+        }
+    }
+}
+
+/** The phone's default network in the form the watch's proxy protocol uses (Flow15Protocol.kt). */
+fun activeNetworkState(connectivity: ConnectivityManager): ActiveNetworkState {
+    val capabilities = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+        ?: return ActiveNetworkState(-1, 0)
+    val networkType = when {
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 4
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 1
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 0
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 3
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> 2
+        else -> -1
+    }
+    val metered = if (connectivity.isActiveNetworkMetered) 1 else 0
+    return ActiveNetworkState(networkType, metered)
+}

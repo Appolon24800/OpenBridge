@@ -3,15 +3,15 @@ package org.openbridge.app
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import org.openbridge.app.bridge.BridgeController
+import org.openbridge.app.engine.CompanionEngine
 
 class OpenBridgeApp : Application() {
-    lateinit var controller: BridgeController
+    lateinit var engine: CompanionEngine
         private set
 
     override fun onCreate() {
         super.onCreate()
-        controller = BridgeController(this)
+        engine = CompanionEngine(this)
         val channel = NotificationChannel(
             CHANNEL_CONNECTION,
             getString(R.string.channel_connection),
@@ -24,6 +24,3 @@ class OpenBridgeApp : Application() {
         const val CHANNEL_CONNECTION = "connection"
     }
 }
-
-val android.content.Context.bridge: BridgeController
-    get() = (applicationContext as OpenBridgeApp).controller

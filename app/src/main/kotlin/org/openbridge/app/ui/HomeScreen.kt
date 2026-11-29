@@ -1,0 +1,223 @@
+package org.openbridge.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.openbridge.app.R
+import org.openbridge.app.engine.CompanionEngine
+import org.openbridge.datalayer.session.SessionState
+import org.openbridge.datalayer.session.isActive
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * The home screen: the watch (name, connection state, one primary action) and one line per service with
+ * its switch. The version line at the bottom opens the Developer screen after seven taps.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    engine: CompanionEngine,
+    versionName: String,
+    notificationAccess: () -> Boolean,
+    onSelect: (Screen) -> Unit,
+    onOpenInternet: () -> Unit,
+    onOpenDeveloper: () -> Unit,
+    onSetUpWatch: () -> Unit,
+    onTapVersion: () -> Unit,
+) {
+    val state by engine.connection.state.collectAsStateWithLifecycle()
+    val target by engine.connection.target.collectAsStateWithLifecycle()
+    val lastConnected by engine.connection.lastConnectedMillis.collectAsStateWithLifecycle()
+    val log by engine.log.entries.collectAsStateWithLifecycle()
+    val notifications by engine.notification.enabled.collectAsStateWithLifecycle()
+    val proxyEnabled by engine.proxy.enabled.collectAsStateWithLifecycle()
+    val proxyStatus by engine.proxy.status.collectAsStateWithLifecycle()
+    val developerMode by engine.developer.developerMode.collectAsStateWithLifecycle()
+    // System state, re-read whenever the screen resumes (the user may come back from system settings).
+    var listenerEnabled by remember { mutableStateOf(notificationAccess()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { listenerEnabled = notificationAccess() }
+
+    val status = watchStatus(state, hasWatch = target != null)
+    // Why a start did nothing (a missing permission, a service the system would not start) is in the log.
+    val lastError = if (state is SessionState.Idle) log.takeLast(LAST_ERROR_WINDOW).lastOrNull { it.kind == org.openbridge.app.engine.LogKind.ERROR } else null
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.app_name)) },
+                actions = {
+                    if (developerMode) TextButton(onClick = onOpenDeveloper) { Text("Developer") }
+                },
+            )
+        },
+        bottomBar = { AppBottomBar(Screen.Watch, onSelect) },
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            WatchCard(
+                name = target?.label ?: "No watch",
+                status = status,
+                state = state,
+                lastError = lastError?.text,
+                lastConnectedMillis = lastConnected,
+                onPrimary = {
+                    when (status.primary) {
+                        PrimaryAction.CONNECT -> engine.connect()
+                        PrimaryAction.DISCONNECT -> engine.disconnect()
+                        PrimaryAction.SET_UP_WATCH -> onSetUpWatch()
+                    }
+                },
+            )
+
+            Text("Services", style = MaterialTheme.typography.titleMedium)
+            ServiceLine(
+                title = "Notifications",
+                detail = when {
+                    !notifications -> "Off"
+                    !listenerEnabled -> "Notification access is off. Allow it for OpenBridge in the system settings."
+                    else -> "Phone notifications appear on the watch"
+                },
+                checked = notifications,
+                onCheckedChange = engine.notification::setEnabled,
+            )
+            ServiceLine(
+                title = "Media control",
+                detail = "Not available yet",
+                checked = false,
+                enabled = false,
+                onCheckedChange = {},
+            )
+            ServiceLine(
+                title = "Internet over Bluetooth",
+                detail = proxyLine(proxyStatus, proxyEnabled),
+                checked = proxyEnabled,
+                onCheckedChange = engine.proxy::setEnabled,
+                onClick = onOpenInternet,
+            )
+
+            Spacer(Modifier.size(8.dp))
+            Text(
+                "OpenBridge $versionName",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onTapVersion)
+                    .padding(8.dp),
+            )
+        }
+    }
+}
+
+private const val LAST_ERROR_WINDOW = 5
+
+@Composable
+private fun WatchCard(
+    name: String,
+    status: WatchStatus,
+    state: SessionState,
+    lastError: String?,
+    lastConnectedMillis: Long,
+    onPrimary: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name, style = MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.size(12.dp).background(state.dotColor(), CircleShape))
+                Spacer(Modifier.size(8.dp))
+                Text(status.title, style = MaterialTheme.typography.titleMedium)
+            }
+            if (status.detail.isNotEmpty()) {
+                Text(status.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (lastError != null) {
+                Text(lastError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            if (!state.isActive && lastConnectedMillis > 0L) {
+                Text(
+                    "Last connected " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(lastConnectedMillis)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(onClick = onPrimary, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    when (status.primary) {
+                        PrimaryAction.CONNECT -> "Connect"
+                        PrimaryAction.DISCONNECT -> "Disconnect"
+                        PrimaryAction.SET_UP_WATCH -> "Set up a watch"
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** One service: its name, a line of state, and its switch. Tapping the text runs [onClick], or toggles. */
+@Composable
+fun ServiceLine(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+    onClick: (() -> Unit)? = null,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(detail) },
+        trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange) },
+        modifier = Modifier.clickable(enabled = enabled) { onClick?.invoke() ?: onCheckedChange(!checked) },
+    )
+}
+
+/** The color of the state dot: green when connected, amber while trying, red after a failure. */
+internal fun SessionState.dotColor(): Color = when (this) {
+    is SessionState.Connected -> Color(0xFF2E7D32)
+    is SessionState.Connecting, is SessionState.Reconnecting -> Color(0xFFF9A825)
+    is SessionState.Failed -> Color(0xFFC62828)
+    SessionState.Idle -> Color(0xFF757575)
+}

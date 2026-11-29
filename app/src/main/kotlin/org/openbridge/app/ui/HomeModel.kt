@@ -1,0 +1,66 @@
+package org.openbridge.app.ui
+
+import org.openbridge.app.engine.ProxyStatus
+import org.openbridge.app.engine.ProxyStatusKind
+import org.openbridge.datalayer.session.SessionState
+import org.openbridge.datalayer.session.isActive
+import java.util.Locale
+
+/** What the one button on the home screen does. */
+enum class PrimaryAction { CONNECT, DISCONNECT, SET_UP_WATCH }
+
+/** The connection part of the home screen. */
+data class WatchStatus(
+    val title: String,
+    val detail: String,
+    val primary: PrimaryAction,
+)
+
+/**
+ * The title, the detail line and the primary action for a session state. Without a saved watch the
+ * button sets one up; while a session runs it disconnects; otherwise it connects.
+ */
+fun watchStatus(state: SessionState, hasWatch: Boolean): WatchStatus {
+    val active = state.isActive
+    val primary = when {
+        active -> PrimaryAction.DISCONNECT
+        hasWatch -> PrimaryAction.CONNECT
+        else -> PrimaryAction.SET_UP_WATCH
+    }
+    val (title, detail) = when (state) {
+        is SessionState.Connected -> "Connected" to ""
+        is SessionState.Connecting ->
+            "Connecting" to if (state.phase == SessionState.Phase.LINK) "Attempt ${state.attempt}, opening the link" else "Attempt ${state.attempt}, waiting for the watch"
+        is SessionState.Reconnecting -> "Reconnecting" to "Retrying in ${state.delayMillis / 1000} s. ${state.reason}"
+        is SessionState.Failed -> "Not connected" to "Connection failed: ${state.reason}"
+        SessionState.Idle -> "Not connected" to if (hasWatch) "" else "No watch is set up."
+    }
+    return WatchStatus(title, detail, primary)
+}
+
+/** "7 B", "12.3 KB", "1.02 MB", "3.4 GB", "1.00 TB". Never negative. */
+fun formatBytes(bytes: Long): String {
+    val value = bytes.coerceAtLeast(0L).toDouble()
+    val units = arrayOf("B", "KB", "MB", "GB", "TB")
+    var unit = 0
+    var scaled = value
+    while (unit < units.lastIndex && scaled >= 1000) {
+        scaled /= 1000
+        unit++
+    }
+    return if (unit == 0) "${bytes.coerceAtLeast(0L)} ${units[0]}"
+    else String.format(Locale.ROOT, "%.1f ${units[unit]}", scaled)
+}
+
+/** The line of the Internet service on the home screen. */
+fun proxyLine(status: ProxyStatus, enabled: Boolean): String {
+    val head = when (status.kind) {
+        ProxyStatusKind.ERROR -> "Error: ${status.error ?: "unknown error"}"
+        ProxyStatusKind.LISTENING -> buildString {
+            append("Listening")
+            if (status.activeSessions > 0) append(", ").append(status.activeSessions).append(" session(s)")
+        }
+        ProxyStatusKind.DISABLED -> if (enabled) "Starts with the connection" else "Off"
+    }
+    return "$head. ${formatBytes(status.relayedBytes)} relayed"
+}

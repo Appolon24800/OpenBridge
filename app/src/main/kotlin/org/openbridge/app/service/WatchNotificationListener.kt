@@ -2,27 +2,26 @@ package org.openbridge.app.service
 
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import org.openbridge.app.bridge.LogKind
-import org.openbridge.app.bridge.TransportMode
-import org.openbridge.app.bridge
+import org.openbridge.app.engine.LogKind
+import org.openbridge.app.engine.engine
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Notification capture for the bridges. Enabled by the user in system settings (see the Settings screen
- * shortcut).
+ * Notification capture for the notification bridge. Enabled by the user in the system settings
+ * (notification access).
  *
- * To the real watch, every notification goes through the bridger ([org.openbridge.bridges.AndroidBridger]):
- * one data item per notification, which the watch's WearServices turns into a notification there. What
- * the watch sends back (dismissals, actions) is handled there too.
- *
- * The loopback payload of the Dev TCP mode (the fake watch of the test server) is sent in that mode only.
+ * Every notification goes through the bridger ([org.openbridge.bridges.AndroidBridger]): one data item
+ * per notification, which the watch's WearServices turns into a notification there. What the watch sends
+ * back (dismissals, actions) is handled there too. The items only go out while a data-layer session is
+ * up; the listener feeds the bridger whenever it is bound, so the bridger knows what is on the phone
+ * when a session comes up.
  */
 class WatchNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
-        bridge.log(LogKind.INFO, "Notification listener connected")
-        if (bridge.bridgerEnabled.value) bridge.bridger.listenerConnected(this)
+        engine.log.info("Notification listener connected")
+        if (engine.notification.enabled.value) engine.bridger.listenerConnected(this)
         // Keys dismissed on the watch while no listener was bound: dismiss them now that we can.
         val deferred = deferredDismissals.toList()
         deferredDismissals.clear()
@@ -31,7 +30,7 @@ class WatchNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
-        bridge.log(LogKind.INFO, "Notification listener disconnected")
+        engine.log.info("Notification listener disconnected")
     }
 
     @Deprecated("Deprecated in Java")
@@ -41,16 +40,14 @@ class WatchNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         if (sbn.packageName == packageName) return
-        if (bridge.bridgerEnabled.value) bridge.bridger.posted(sbn, rankingMap)
-        if (bridge.mode.value == TransportMode.DEV_TCP) bridge.notificationBridge.onPosted(sbn)
-        bridge.log(LogKind.INFO, "NLS posted: ${sbn.packageName} id=${sbn.id}")
+        if (engine.notification.enabled.value) engine.bridger.posted(sbn, rankingMap)
+        engine.log.info("NLS posted: ${sbn.packageName} id=${sbn.id}")
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
-        if (bridge.bridgerEnabled.value) bridge.bridger.removed(sbn)
-        if (bridge.mode.value == TransportMode.DEV_TCP) bridge.notificationBridge.onRemoved(sbn)
-        bridge.log(LogKind.INFO, "NLS removed: ${sbn.packageName} id=${sbn.id}")
+        if (engine.notification.enabled.value) engine.bridger.removed(sbn)
+        engine.log.info("NLS removed: ${sbn.packageName} id=${sbn.id}")
     }
 
     /** Dismissal reasons for which the notification is gone for good, so it must go on the watch too. */

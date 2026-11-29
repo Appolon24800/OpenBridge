@@ -1,0 +1,269 @@
+package org.openbridge.app.engine
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.os.Build
+import android.util.Log
+import org.openbridge.app.service.CompanionService
+import org.openbridge.app.service.WatchNotificationListener
+import org.openbridge.bridges.AndroidBridger
+import org.openbridge.datalayer.bridger.BridgerPublisher
+import org.openbridge.datalayer.companion.CompanionAdvertiser
+import org.openbridge.datalayer.companion.CompanionProfile
+import org.openbridge.datalayer.session.CsvFrameDump
+import org.openbridge.datalayer.session.FrameDirection
+import org.openbridge.datalayer.session.FrameListener
+import org.openbridge.datalayer.session.SessionManager
+import org.openbridge.datalayer.session.isActive
+import org.openbridge.transport.TransportLogger
+import org.openbridge.transport.TransportListener
+import org.openbridge.transport.bt.SamsungAdvertisement
+import java.io.File
+
+/**
+ * Wires the owners to the data layer. There is one per process (OpenBridgeApp).
+ *
+ * The listener chain of the session is [CompanionAdvertiser] (the Samsung companion identity, first)
+ * and below it [BridgerPublisher] (the phone's notifications). The proxy listener is [proxy]. The
+ * companion service starts and stops the session through [connection] and keeps the process alive.
+ *
+ * The commands at the end are what the screens call. They go to the service, which is in this process
+ * too, or start it.
+ */
+class CompanionEngine(context: Context) {
+    private val appContext = context.applicationContext
+
+    val log = LogStore()
+
+    /** The app settings file `openbridge`. */
+    val settings: SettingsStore = PrefsSettingsStore(appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+
+    val developer = DeveloperOptions(
+        settings,
+        PrefsKeyValueStore(appContext.getSharedPreferences(NODE_PREFS, Context.MODE_PRIVATE)),
+        PrefsKeyValueStore(appContext.getSharedPreferences(SEQ_PREFS, Context.MODE_PRIVATE), synchronous = true),
+        log,
+    )
+
+    val notification = NotificationSettings(
+        settings,
+        log,
+        onEnabledChanged = { enabled -> if (!enabled) bridgerPublisher.clear() },
+    )
+
+    /**
+     * The phone's notifications on the watch. It is in the listener chain below the companion advertiser,
+     * so it syncs after the capability records, as the stock plugin sends its items after its records.
+     */
+    val bridgerPublisher: BridgerPublisher = BridgerPublisher(
+        owner = CompanionProfile.SAMSUNG_PLUGIN,
+        seqIds = developer.seqIds,
+        store = PrefsKeyValueStore(appContext.getSharedPreferences(BRIDGER_PREFS, Context.MODE_PRIVATE)),
+        nodeId = { developer.identity.value.nodeId },
+        delegate = object : TransportListener {},
+        log = log.infoLine(),
+    )
+
+    val bridger: AndroidBridger = AndroidBridger(
+        context = appContext,
+        publisher = bridgerPublisher,
+        nodeId = { developer.identity.value.nodeId },
+        ownPackage = appContext.packageName,
+        dismiss = { key -> WatchNotificationListener.cancel(key) },
+        log = log.infoLine(),
+    )
+
+    val session: SessionManager = SessionManager(
+        identity = { developer.identity.value },
+        handshake = developer.handshake.value,
+        reconnect = developer.reconnectPolicy(),
+        seqIds = developer.seqIdProvider(),
+        listener = CompanionAdvertiser(
+            profile = CompanionProfile.SAMSUNG_WATCH6_PLUGIN,
+            seqIds = developer.seqIds,
+            delegate = bridgerPublisher,
+            enabled = { developer.companionIdentity.value },
+            onRecord = { record -> log.info("Companion record published: $record") },
+        ),
+        logger = TransportLogger { level, message, error ->
+            val text = message + (error?.let { " ($it)" } ?: "")
+            when (level) {
+                TransportLogger.Level.DEBUG -> Unit
+                TransportLogger.Level.INFO -> log.info(text)
+                TransportLogger.Level.WARN -> log.error(text)
+            }
+        },
+    )
+
+    val connection = ConnectionController(
+        store = settings,
+        session = session,
+        link = WatchLinkFactory(appContext),
+        handshake = { developer.handshake.value },
+        log = log,
+    )
+
+    val proxy = ProxyController(
+        store = settings,
+        lifecycleFactory = AndroidProxyLifecycle(appContext) { connection.target.value?.address },
+        log = log,
+        logcat = { error, message -> Log.println(if (error) Log.WARN else Log.INFO, ProxyController.TAG, message) },
+    )
+
+    init {
+        // Every frame, both directions, in the testserver's two-line console format.
+        session.addFrameListener(
+            FrameListener { e ->
+                val kind = if (e.direction == FrameDirection.TX) LogKind.OUT else LogKind.IN
+                log.log(kind, e.headerLine(HEX_CAP) + "\n    " + e.describe().take(DESCRIBE_CAP))
+            },
+        )
+    }
+
+    // ------------------------------------------------------------------ commands from the screens
+
+    /** The user tapped Connect. With accounts, the session is a phone-switching one. */
+    fun connect(transferAccounts: Set<String>? = null) {
+        if (transferAccounts != null) developer.setLastTransferAccounts(transferAccounts)
+        CompanionService.instance?.connect(transferAccounts)
+            ?: CompanionService.start(appContext, CompanionService.ACTION_CONNECT) {
+                transferAccounts?.let { putStringArrayListExtra(CompanionService.EXTRA_TRANSFER_ACCOUNTS, ArrayList(it)) }
+            }
+    }
+
+    /** The user tapped Disconnect. */
+    fun disconnect() {
+        CompanionService.instance?.userDisconnect() ?: connection.disconnect()
+    }
+
+    /** After a boot, an app update, or when the app is opened: connect when the connection setting is on. */
+    fun startIfEnabled() {
+        if (CompanionService.instance != null || connection.state.value.isActive) return
+        if (connection.resume() == CompanionDecision.CONNECT) {
+            CompanionService.start(appContext, CompanionService.ACTION_RESUME)
+        }
+    }
+
+    /**
+     * Asks the watch for its transfer popup over the Samsung transfer channel (GATT). The watch must
+     * advertise mode 3 or 4 at that moment ([transferCapable]); [leAddress] is the address the advert
+     * came from, when it differs from the bonded address.
+     */
+    fun requestTransfer(advertisement: SamsungAdvertisement?, leAddress: String? = null) {
+        val device = connection.target.value ?: run {
+            log.error("Pick a watch first")
+            return
+        }
+        if (!connection.canTransfer()) {
+            log.info("Phone switching requires a saved watch and an idle connection")
+            return
+        }
+        if (!transferCapable(advertisement)) {
+            log.error(
+                "BLE transfer blocked: watch must advertise mode 3 or 4, current advert: " +
+                    (advertisement?.describe() ?: "none, tap Scan with the watch nearby"),
+            )
+            return
+        }
+        // Do not leave a previous RFCOMM failure displayed while the independent BLE transfer session is running.
+        connection.endSession()
+        CompanionService.instance?.transfer(leAddress ?: device.address)
+            ?: CompanionService.start(appContext, CompanionService.ACTION_TRANSFER) {
+                putExtra(CompanionService.EXTRA_ADDRESS, leAddress ?: device.address)
+            }
+    }
+
+    /** Starts pairing with the saved watch from the phone (the passkey shows on both devices). */
+    @SuppressLint("MissingPermission") // checked below
+    fun pairWatch() {
+        if (connection.transferRunning.value) {
+            log.info("BLE transfer already running")
+            return
+        }
+        val address = connection.target.value?.address ?: return
+        if (!hasConnectPermission(appContext)) {
+            log.error("Nearby devices permission is required to pair the watch")
+            return
+        }
+        val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
+        if (adapter?.isEnabled != true) {
+            log.error("Turn on Bluetooth to pair the watch")
+            return
+        }
+        val watch = try {
+            adapter.getRemoteDevice(address)
+        } catch (_: IllegalArgumentException) {
+            log.error("Invalid watch address: $address")
+            return
+        }
+        val requested = try {
+            if (watch.bondState != BluetoothDevice.BOND_NONE) {
+                log.info("Forget the existing watch bond in Android Settings before pairing again")
+                return
+            }
+            if (Build.VERSION.SDK_INT >= 37) {
+                watch.createBond(BluetoothDevice.TRANSPORT_BREDR)
+            } else {
+                watch.createBond()
+            }
+        } catch (e: SecurityException) {
+            log.error("Watch pairing permission denied: ${e.message}")
+            return
+        }
+        log.log(
+            if (requested) LogKind.INFO else LogKind.ERROR,
+            if (requested) "Pairing requested. Compare the code on both devices." else "Could not start watch pairing",
+        )
+    }
+
+    // ------------------------------------------------------------------ frame dumps
+
+    private val sessionsDir = File(appContext.filesDir, "sessions")
+    private var dump: CsvFrameDump? = null
+
+    /** The file of the session dump being written, when frame dumps are on and frames flowed. */
+    val currentDumpFile: File? get() = dump?.currentFile
+
+    /** Starts the per-session CSV dumps (testserver `--replay` format) under files/sessions. Nothing while a dump runs. */
+    fun startFrameDump() {
+        if (dump != null || !developer.frameDumps.value) return
+        pruneFrameDumps(sessionsDir, KEEP_DUMPS)
+        dump = CsvFrameDump(sessionsDir, DUMP_LABEL) { log.error("Frame dump failed: ${it.message}") }
+            .also(session::addFrameListener)
+    }
+
+    /** Closes the current frame dump and removes its listener. */
+    fun stopFrameDump() {
+        dump?.let {
+            session.removeFrameListener(it)
+            it.close()
+        }
+        dump = null
+    }
+
+    companion object {
+        const val PREFS = "openbridge"
+        const val NODE_PREFS = "cw_node"
+        const val SEQ_PREFS = "openbridge_seq"
+        const val BRIDGER_PREFS = "openbridge_bridger"
+        const val DUMP_LABEL = "rfcomm"
+        const val KEEP_DUMPS = 30
+        const val HEX_CAP = 48
+        const val DESCRIBE_CAP = 600
+
+        /** Deletes the oldest dump files in [dir] so that at most [keep] remain. Returns what was deleted. */
+        internal fun pruneFrameDumps(dir: File, keep: Int): List<File> {
+            val files = dir.listFiles { file -> file.name.endsWith(".frames.csv") }?.sortedBy { it.name } ?: return emptyList()
+            val stale = files.dropLast(keep.coerceAtLeast(0))
+            stale.forEach { runCatching { it.delete() } }
+            return stale
+        }
+    }
+}
+
+/** The one engine of the process. */
+val Context.engine: CompanionEngine
+    get() = (applicationContext as org.openbridge.app.OpenBridgeApp).engine

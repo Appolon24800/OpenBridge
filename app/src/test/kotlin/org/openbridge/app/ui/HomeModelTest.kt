@@ -1,0 +1,72 @@
+package org.openbridge.app.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.openbridge.app.engine.ProxyStatus
+import org.openbridge.app.engine.ProxyStatusKind
+import org.openbridge.datalayer.session.SessionState
+import org.openbridge.transport.proto.Connect
+
+class HomeModelTest {
+    private val connected = SessionState.Connected("RFCOMM X", 2, "73be8fe4", Connect(id = "73be8fe4"))
+
+    @Test
+    fun thePrimaryActionFollowsTheWatchAndTheSession() {
+        assertEquals(PrimaryAction.SET_UP_WATCH, watchStatus(SessionState.Idle, hasWatch = false).primary)
+        assertEquals("No watch is set up.", watchStatus(SessionState.Idle, hasWatch = false).detail)
+
+        assertEquals(PrimaryAction.CONNECT, watchStatus(SessionState.Idle, hasWatch = true).primary)
+        assertEquals(PrimaryAction.DISCONNECT, watchStatus(connected, hasWatch = true).primary)
+        assertEquals(PrimaryAction.DISCONNECT, watchStatus(SessionState.Connecting("RFCOMM X", 1, SessionState.Phase.LINK, 1), true).primary)
+        assertEquals(PrimaryAction.DISCONNECT, watchStatus(SessionState.Reconnecting("RFCOMM X", 2, 12_000, "Link lost"), true).primary)
+
+        // A failure is not a running session: the button connects again.
+        assertEquals(PrimaryAction.CONNECT, watchStatus(SessionState.Failed("RFCOMM X", "permission denied"), true).primary)
+    }
+
+    @Test
+    fun theTitleAndDetailNameTheState() {
+        assertEquals(WatchStatus("Connected", "", PrimaryAction.DISCONNECT), watchStatus(connected, true))
+        assertEquals(
+            WatchStatus("Connecting", "Attempt 1, opening the link", PrimaryAction.DISCONNECT),
+            watchStatus(SessionState.Connecting("RFCOMM X", 1, SessionState.Phase.LINK, 1), true),
+        )
+        assertEquals(
+            WatchStatus("Connecting", "Attempt 2, waiting for the watch", PrimaryAction.DISCONNECT),
+            watchStatus(SessionState.Connecting("RFCOMM X", 2, SessionState.Phase.HANDSHAKE, 1), true),
+        )
+        assertEquals(
+            WatchStatus("Reconnecting", "Retrying in 12 s. Bluetooth is off or unavailable", PrimaryAction.DISCONNECT),
+            watchStatus(SessionState.Reconnecting("RFCOMM X", 3, 12_500, "Bluetooth is off or unavailable"), true),
+        )
+        assertEquals(
+            WatchStatus("Not connected", "Connection failed: permission denied", PrimaryAction.CONNECT),
+            watchStatus(SessionState.Failed("RFCOMM X", "permission denied"), true),
+        )
+        assertEquals(WatchStatus("Not connected", "", PrimaryAction.CONNECT), watchStatus(SessionState.Idle, true))
+    }
+
+    @Test
+    fun bytesAreShownWithAUnit() {
+        assertEquals("0 B", formatBytes(0))
+        assertEquals("999 B", formatBytes(999))
+        assertEquals("1.0 KB", formatBytes(1_000))
+        assertEquals("12.3 KB", formatBytes(12_345))
+        assertEquals("1.0 MB", formatBytes(1_000_000))
+        assertEquals("1.0 MB", formatBytes(1_020_000))
+        assertEquals("1.1 MB", formatBytes(1_060_000))
+        assertEquals("1.0 GB", formatBytes(1_000_000_000))
+        assertEquals("1.0 TB", formatBytes(1_000_000_000_000))
+        assertEquals("0 B", formatBytes(-5))
+    }
+
+    @Test
+    fun theInternetLineNamesTheProxyStateAndTheBytes() {
+        assertEquals("Off. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.DISABLED), enabled = false))
+        assertEquals("Starts with the connection. 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.DISABLED, relayedBytes = 5_000), enabled = true))
+        assertEquals("Listening. 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.LISTENING, relayedBytes = 5_000), true))
+        assertEquals("Listening, 2 session(s). 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.LISTENING, activeSessions = 2, relayedBytes = 5_000), true))
+        assertEquals("Error: Bluetooth is off. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.ERROR, error = "Bluetooth is off"), true))
+        assertEquals("Error: unknown error. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.ERROR), true))
+    }
+}
