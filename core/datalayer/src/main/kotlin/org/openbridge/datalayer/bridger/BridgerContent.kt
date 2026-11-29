@@ -54,6 +54,19 @@ public class BridgerMessage(
 )
 
 /**
+ * An image of a notification as the watch shows it: the bytes of a small lossless picture (OpenBridge
+ * sends PNG, the stock plugin lossless WebP). It travels as an asset of the notification's data item,
+ * and the payload refers to it by its index among the item's assets.
+ */
+public class BridgerImage(public val bytes: ByteArray) {
+    override fun equals(other: Any?): Boolean = other is BridgerImage && other.bytes.contentEquals(bytes)
+
+    override fun hashCode(): Int = bytes.contentHashCode()
+
+    override fun toString(): String = "BridgerImage(${bytes.size} bytes)"
+}
+
+/**
  * What goes into one notification's data item, without any Android type. [BridgerPayloads] turns it into
  * the `DataBundle` bytes. Field names and defaults follow the Watch6 plugin SDK's writer (`zzewl`,
  * `C0333Pr`, 2026-11-29) so the watch's WearServices finds every key it reads.
@@ -74,6 +87,18 @@ public data class BridgerContent(
     public val bigText: BridgerText? = null,
     public val summary: BridgerText? = null,
     public val inboxLines: List<BridgerText> = emptyList(),
+    /** The application's icon. The stock plugin draws it at most 56 pixels on a side (`zzetf` `APP_ICON`). */
+    public val appIcon: BridgerImage? = null,
+    /** The notification's small icon, the status bar icon, at most 40 pixels. */
+    public val smallIcon: BridgerImage? = null,
+    /** The small icon is a vector drawable on the phone, which the watch takes into account when it draws it. */
+    public val smallIconIsVector: Boolean = false,
+    /** The notification's large icon, at most 48 pixels. */
+    public val largeIcon: BridgerImage? = null,
+    /** The picture of a big picture style, at most 320 pixels. */
+    public val bigPicture: BridgerImage? = null,
+    /** The dominant color of the application's icon, which the watch uses for the notification. 0 is none. */
+    public val appIconDominantColor: Int = 0,
     /** `Notification.when` when the notification shows it, else the post time. */
     public val whenMillis: Long,
     public val postTimeMillis: Long,

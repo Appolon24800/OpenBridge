@@ -136,7 +136,7 @@ Not done:
 ## 4. Hardware runs of 2026-11-29
 
 Pixel 10a with `com.juananzzz.resonus` as the active session, Galaxy Watch6 Classic on Wear OS 6.0.
-The watch's logs come from its wireless debugging, which went off at 14:17.
+The watch's logs come from its wireless debugging, which went off at 14:17 and was back at 16:10.
 
 **Delivery.** The first session with `unknown5 = 0` (13:30) was acknowledged: the watch's media app
 logs `Sent messageId … SubscriptionRequest` and no `Timed out listening for response`, and its
@@ -150,8 +150,9 @@ and `…SKIP_PREVIOUS` ("Skip Previous"). OpenBridge reported next and previous 
 watch's controller turned both buttons into a seek: `Sent "seekCurrentMediaItemToPosition(37571)`
 command`, 10 s from the paused position of 27571 (command field 4). Play and pause come as field 1.
 With the two commands reported, the watch's code sends field 2 and field 3 (`S3.b.g`, `S3.b.h`).
-The fix is in `playerCommands` and in `next()` and `previous()` of the session source. Not yet seen on
-the watch.
+The fix is in `playerCommands` and in `next()` and `previous()` of the session source. Seen on the watch
+at 16:54 and 16:55: the next button logged `Sent "seekToNext" command` and the track changed from
+"Waited All Night" to "Baddy on the Floor"; the previous button logged `Sent "seekToPrevious" command`.
 
 **Volume.** Turning the crown on the watch's media controller sent
 `/w_apps_media_controller/control_volume` 16 times between 13:31:05 and 13:31:17, all to node
@@ -189,5 +190,5 @@ Open:
 `setArtworkData`). The same id is the last path segment of
 `content://com.google.android.clockwork.media.assetprovider.assetcontentprovider/bytestring/<id>`, so
 it may not contain a path separator. The field mask of the watch's `OA` subscription asks for the
-artwork. A subscription with `options.stateLost` set asks for everything again. Not yet seen on the
-watch.
+artwork. A subscription with `options.stateLost` set asks for everything again. Seen on the watch at
+16:54: the control screen shows the album cover behind the title, with no `Asset … not found` in its log.

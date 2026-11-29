@@ -5,28 +5,38 @@ import okio.ByteString.Companion.toByteString
 import org.openbridge.datalayer.companion.AppIdentity
 import org.openbridge.datalayer.session.KeyValueStore
 import org.openbridge.datalayer.session.SeqIdStore
+import org.openbridge.transport.Digests
 import org.openbridge.transport.TransportConnection
 import org.openbridge.transport.TransportListener
+import org.openbridge.transport.proto.AppKey
+import org.openbridge.transport.proto.Asset
+import org.openbridge.transport.proto.AssetEntry
+import org.openbridge.transport.proto.FetchAsset
 import org.openbridge.transport.proto.Request
 import org.openbridge.transport.proto.SetDataItem
 import org.openbridge.transport.proto.SyncStart
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/** One phone notification ready for the wire: its item path and its `DataBundle` payload. */
+/** One phone notification ready for the wire: its item path, its `DataBundle` payload and the payload's assets. */
 public class BridgerItem(
     public val path: String,
     public val packageName: String,
     /** The phone notification's system key, for the log and for matching a dismissal. */
     public val key: String?,
     public val payload: ByteArray,
+    /**
+     * The images the payload refers to by index ([BridgerPayloads.assets]). Each one goes to the watch
+     * as an asset before the item, and the item lists them by digest.
+     */
+    public val assets: List<BridgerImage> = emptyList(),
 ) {
     override fun equals(other: Any?): Boolean =
-        other is BridgerItem && other.path == path && other.packageName == packageName && other.payload.contentEquals(payload)
+        other is BridgerItem && other.path == path && other.packageName == packageName && other.payload.contentEquals(payload) && other.assets == assets
 
-    override fun hashCode(): Int = 31 * (31 * path.hashCode() + packageName.hashCode()) + payload.contentHashCode()
+    override fun hashCode(): Int = 31 * (31 * (31 * path.hashCode() + packageName.hashCode()) + payload.contentHashCode()) + assets.hashCode()
 
-    override fun toString(): String = "BridgerItem($path, ${payload.size} bytes)"
+    override fun toString(): String = "BridgerItem($path, ${payload.size} bytes, ${assets.size} assets)"
 }
 
 /**
@@ -38,14 +48,20 @@ public class BridgerItem(
  * newer than that, and every deletion it has not seen, is sent again.
  *
  * Sources: the item format was read from both ends of the stock system on 2026-11-29 (plugin SDK `zzewl`,
- * `C0374Rq`, `K7.q`; watch `WatchNotificationBridger`, `WatchBridgedItemsController`).
+ * `C0374Rq`, `K7.q`; watch `WatchNotificationBridger`, `WatchBridgedItemsController`). The assets follow
+ * the stock wire of the capture of 2026-11-27: `SetDataItem.assets` entries with the digest of each
+ * image, and the announcement and pieces of an asset before the item.
+ *
+ * Assets: Play services on the watch lets an app open an asset only when the key of that app is on the
+ * asset (`onAssetPermissionMissing` otherwise, and a `fetch_asset` for that app). So every image is
+ * announced for [owner] and for each of [readers], the apps on the watch that read the items.
  *
  * Threading: [listenerReady], [posted] and [removed] are called from any thread (the notification listener
  * in the app); the transport callbacks run on the connection's reader thread. Sends only queue frames, so
  * nothing here blocks, except the store write of [seqIds] for each item sent.
  *
  * This is a [TransportListener] that forwards every callback to [delegate] and adds its own handling of
- * `onSyncStart`, `onDataItem` and `onRpcRequest`.
+ * `onSyncStart`, `onDataItem`, `onFetchAsset` and `onRpcRequest`.
  */
 public class BridgerPublisher(
     /** The app the items belong to on the wire. */
@@ -54,6 +70,8 @@ public class BridgerPublisher(
     /** Remembers what was sent, across app restarts. Null keeps everything in memory. */
     private val store: KeyValueStore? = null,
     private val nodeId: () -> String,
+    /** The apps on the watch that read the items. Their keys go on every asset with the [owner]'s. */
+    private val readers: List<AppIdentity> = emptyList(),
     private val delegate: TransportListener = object : TransportListener {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
@@ -84,6 +102,12 @@ public class BridgerPublisher(
 
     /** The connection whose `SyncStart` arrived; items are only sent on such a connection. */
     @Volatile private var synced: TransportConnection? = null
+
+    /**
+     * The assets sent on the synced connection, by digest, the newest last. The watch keeps an asset
+     * once it has it, so each goes once per connection, and it asks again for one it lost.
+     */
+    private val assetsSent = LinkedHashMap<String, ByteArray>(32, 0.75f, true)
 
     // ------------------------------------------------------------------ from the notification listener
 
@@ -163,6 +187,7 @@ public class BridgerPublisher(
                     entry.seq = 0L
                 }
             }
+            if (synced !== connection) assetsSent.clear()
             synced = connection
             flushLocked()
         }
@@ -170,8 +195,25 @@ public class BridgerPublisher(
     }
 
     override fun onDisconnected(connection: TransportConnection, cause: Throwable?) {
-        synchronized(lock) { if (synced === connection) synced = null }
+        synchronized(lock) {
+            if (synced === connection) synced = null
+            assetsSent.clear()
+        }
         delegate.onDisconnected(connection, cause)
+    }
+
+    /** The watch lacks an asset it holds a reference to (`fetch_asset` with its digest): it goes again. */
+    override fun onFetchAsset(connection: TransportConnection, fetchAsset: FetchAsset) {
+        val digest = fetchAsset.assetName
+        val held = synchronized(lock) { if (connection === synced) digest?.let { assetsSent[it] } else null }
+        if (held != null) {
+            // The watch asks for an app that was not on the asset: it goes again for that app.
+            sendAsset(connection, held, assetOwners + requesterOf(fetchAsset))
+        } else {
+            log("The watch asked for asset $digest, which this phone does not hold")
+        }
+        delegate.onFetchAsset(connection, fetchAsset)
+        delegate.onFetchAsset(connection, fetchAsset)
     }
 
     override fun onDataItem(connection: TransportConnection, item: SetDataItem) {
@@ -231,6 +273,17 @@ public class BridgerPublisher(
             val item = entry.item
             if (entry.seq != 0L || (!entry.deleted && item == null)) continue
             val seq = seqIds.next(nodeId, connection.config.seqIds.currentSeqId(nodeId))
+            val assets = if (entry.deleted) emptyList() else item!!.assets
+            // The images first: the watch finds an asset of the item by its digest.
+            val assetEntries = assets.mapIndexed { index, image ->
+                val digest = Digests.calculateDigest(image.bytes)
+                if (digest !in assetsSent) {
+                    sendAsset(connection, image.bytes, assetOwners)
+                    assetsSent[digest] = image.bytes
+                    while (assetsSent.size > MAX_ASSETS_HELD) assetsSent.remove(assetsSent.keys.first())
+                }
+                AssetEntry(key = index.toString(), value_ = Asset(digest = digest), unknown3 = STOCK_ASSET_ENTRY_THIRD_FIELD)
+            }
             connection.sendDataItem(
                 SetDataItem(
                     packageName = owner.packageName,
@@ -239,6 +292,7 @@ public class BridgerPublisher(
                     seqId = seq,
                     deleted = entry.deleted,
                     source = nodeId,
+                    assets = assetEntries,
                     signatureDigest = owner.signatureDigest,
                     lastModified = clock(),
                 ),
@@ -246,10 +300,25 @@ public class BridgerPublisher(
             entry.seq = seq
             log(
                 if (entry.deleted) "Notification removed on the watch: ${entry.path}"
-                else "Notification sent to the watch: ${entry.path} (${item!!.payload.size} bytes, seq $seq)",
+                else "Notification sent to the watch: ${entry.path} (${item!!.payload.size} bytes, ${assetEntries.size} assets, seq $seq)",
             )
         }
         persistLocked()
+    }
+
+    /** The app the watch asks for, when the request names one with a well-formed key. */
+    private fun requesterOf(fetchAsset: FetchAsset): List<AppIdentity> {
+        val name = fetchAsset.packageName?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        val digest = fetchAsset.signatureDigest ?: return emptyList()
+        return runCatching { listOf(AppIdentity(name, digest)) }.getOrDefault(emptyList())
+    }
+
+    /** [owner] and the apps on the watch that read the items. */
+    private val assetOwners: List<AppIdentity> get() = listOf(owner) + readers
+
+    /** Announces [data] as an asset of [owners] and sends its pieces. */
+    private fun sendAsset(connection: TransportConnection, data: ByteArray, owners: List<AppIdentity>) {
+        connection.sendAsset(data, owners.map { AppKey(packageName = it.packageName, signatureDigest = it.signatureDigest) })
     }
 
     private fun loadLocked() {
@@ -297,5 +366,14 @@ public class BridgerPublisher(
 
     private companion object {
         const val MAX_TOMBSTONES = 200
+
+        /** How many assets sent are kept for a `fetch_asset` of the watch. A page of notifications with three images each. */
+        const val MAX_ASSETS_HELD = 256
+
+        /**
+         * The third field of every asset entry the stock watch writes (113 entries of the capture of
+         * 2026-11-27, all `4`). Its meaning is not known; OpenBridge writes what the stock writes.
+         */
+        const val STOCK_ASSET_ENTRY_THIRD_FIELD = 4
     }
 }

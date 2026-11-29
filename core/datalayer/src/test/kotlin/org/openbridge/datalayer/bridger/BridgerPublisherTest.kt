@@ -7,6 +7,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.openbridge.datalayer.companion.AppIdentity
 import org.openbridge.datalayer.companion.CompanionProfile
 import org.openbridge.datalayer.session.LoopbackFactory
 import org.openbridge.datalayer.session.MemoryKeyValueStore
@@ -17,13 +18,17 @@ import org.openbridge.datalayer.session.SessionState
 import org.openbridge.datalayer.session.StreamPair
 import org.openbridge.datalayer.session.awaitState
 import org.openbridge.datalayer.session.startWatch
+import org.openbridge.transport.Digests
 import org.openbridge.transport.TransportConnection
 import org.openbridge.transport.SeqIdProvider
 import org.openbridge.transport.TransportConfig
 import org.openbridge.transport.TransportListener
 import org.openbridge.transport.WearableConnection
+import org.openbridge.transport.proto.AppKey
 import org.openbridge.transport.proto.DataBundle
+import org.openbridge.transport.proto.FetchAsset
 import org.openbridge.transport.proto.Request
+import org.openbridge.transport.proto.SetAsset
 import org.openbridge.transport.proto.RootMessage
 import org.openbridge.transport.proto.SetDataItem
 import org.openbridge.transport.proto.SyncStart
@@ -51,6 +56,17 @@ class BridgerPublisherTest {
     private class RecordingWatch : TransportListener {
         val items = LinkedBlockingQueue<SetDataItem>()
         val rpcs = LinkedBlockingQueue<Request>()
+        /** The whole assets that arrived, with their digest, as the watch's Play services hands them to its store. */
+        val assets = LinkedBlockingQueue<Pair<String, ByteArray>>()
+        val announces = LinkedBlockingQueue<SetAsset>()
+
+        override fun onAssetReceived(connection: TransportConnection, digest: String, data: ByteArray) {
+            assets += digest to data
+        }
+
+        override fun onSetAsset(connection: TransportConnection, setAsset: SetAsset, hasAsset: Boolean) {
+            announces += setAsset
+        }
 
         override fun onDataItem(connection: TransportConnection, item: SetDataItem) {
             items += item
@@ -75,8 +91,8 @@ class BridgerPublisherTest {
         }
     }
 
-    private fun item(key: String, payload: String = "payload-$key"): BridgerItem =
-        BridgerItem(BridgerPaths.item(NODE, "org.example", 1, null, key), "org.example", key, payload.toByteArray())
+    private fun item(key: String, payload: String = "payload-$key", assets: List<BridgerImage> = emptyList()): BridgerItem =
+        BridgerItem(BridgerPaths.item(NODE, "org.example", 1, null, key), "org.example", key, payload.toByteArray(), assets)
 
     private fun publisher(records: MemoryKeyValueStore, seqs: MemoryKeyValueStore = MemoryKeyValueStore()): BridgerPublisher =
         BridgerPublisher(owner = plugin, seqIds = SeqIdStore(seqs), store = records, nodeId = { NODE })
@@ -296,6 +312,52 @@ class BridgerPublisherTest {
         publisher.removed(a.path)
         Thread.sleep(200)
         assertEquals(1, watchListener.items.size)
+        manager.disconnect(awaitMillis = 3_000)
+    }
+
+    @Test
+    fun imagesGoBeforeTheItemOnceEachAndAgainWhenTheWatchAsks() {
+        val lines = mutableListOf<String>()
+        val watchListener = RecordingWatch()
+        val reader = AppIdentity("com.samsung.android.wcs.extension", plugin.signatureDigest)
+        val publisher = BridgerPublisher(owner = plugin, seqIds = SeqIdStore(MemoryKeyValueStore()), store = MemoryKeyValueStore(), nodeId = { NODE }, readers = listOf(reader), log = { lines += it })
+        val (manager, watch) = start(publisher, watchListener)
+        val logo = BridgerImage(byteArrayOf(1, 2, 3))
+        val dot = BridgerImage(byteArrayOf(9))
+        val logoDigest = Digests.calculateDigest(logo.bytes)
+        val dotDigest = Digests.calculateDigest(dot.bytes)
+
+        publisher.posted(item("a", assets = listOf(logo, dot)))
+        val first = awaitItems(watchListener, 1).single()
+        val arrived = watchListener.assets.map { it.second }.map { it.copyOf() }
+        assertEquals("both images came before the item that refers to them", 2, arrived.size)
+        assertTrue(arrived[0].contentEquals(logo.bytes) && arrived[1].contentEquals(dot.bytes))
+        assertEquals(listOf(logoDigest, dotDigest), watchListener.assets.map { it.first })
+        assertEquals(listOf("0", "1"), first.assets.map { it.key })
+        assertEquals(listOf(logoDigest, dotDigest), first.assets.map { it.value_!!.digest })
+        assertEquals("the third field every stock asset entry carries", listOf(4, 4), first.assets.map { it.unknown3 })
+        // Play services on the watch lets an app open an asset only when its key is on it.
+        val owners = listOf(plugin, reader).map { AppKey(packageName = it.packageName, signatureDigest = it.signatureDigest) }
+        assertEquals(owners, watchListener.announces.poll(5, TimeUnit.SECONDS)!!.appkeys!!.appKeys)
+        assertEquals(owners, watchListener.announces.poll(5, TimeUnit.SECONDS)!!.appkeys!!.appKeys)
+
+        // The watch keeps an image it has: another item with the same one sends no asset again.
+        publisher.posted(item("b", assets = listOf(logo)))
+        val second = awaitItems(watchListener, 2)[1]
+        assertEquals(listOf("0" to logoDigest), second.assets.map { it.key to it.value_!!.digest })
+        Thread.sleep(200)
+        assertEquals(2, watchListener.assets.size)
+
+        // The watch asks for an app that was not on the asset, by digest and with its own key.
+        watch.send(RootMessage(fetchAsset = FetchAsset(packageName = "com.other.reader", assetName = dotDigest, signatureDigest = "a".repeat(40))))
+        assertEquals("the asking app is added to the owners", owners + AppKey(packageName = "com.other.reader", signatureDigest = "a".repeat(40)), watchListener.announces.poll(5, TimeUnit.SECONDS)!!.appkeys!!.appKeys)
+        val again = awaitAtLeast(watchListener.assets, 3, "the asset again")[2]
+        assertEquals(dotDigest, again.first)
+        assertTrue(again.second.copyOf().contentEquals(dot.bytes))
+        watch.send(RootMessage(fetchAsset = FetchAsset(packageName = WATCH, assetName = Digests.calculateDigest(byteArrayOf(7)))))
+        Thread.sleep(200)
+        assertEquals(3, watchListener.assets.size)
+        assertTrue(lines.any { it.contains("asset ${Digests.calculateDigest(byteArrayOf(7))}, which this phone does not hold") })
         manager.disconnect(awaitMillis = 3_000)
     }
 

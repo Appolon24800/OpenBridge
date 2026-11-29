@@ -319,8 +319,27 @@ OpenBridge follows the stock rule since 2026-11-29: `RpcSequence` in core/transp
 | Assets are addressed by **digest**; the local file is found with `createAssetFile(asset.getDigest())` | VERIFIED | `DIFF:2689` |
 | A `FilePiece` message exists with a handler `onFilePiece(FilePiece)` | VERIFIED | `DIFF:2255` |
 | `SetAsset` proto exists | VERIFIED | `DIFF:2416` |
-| Assets go over the link as `SetAsset` + one or more `FilePiece` chunks | INFERRED | type names only |
+| Assets go over the link as `SetAsset` + one or more `FilePiece` chunks | VERIFIED | §8.1, stock capture |
 | Digest algorithm, chunk size, final-piece marker, FilePiece fields | UNKNOWN | — |
+
+### 8.1 Assets on the wire, and who may open one
+
+Read in the stock capture of 2026-11-27 (113 asset entries of the watch, 217 fetched assets), in the
+watch's Play services (GMS `26.45.31`, defpackage `defm`, `dclq`, `cpus`), and checked against the watch
+on 2026-11-29.
+
+| Fact | Status | Evidence |
+| --- | --- | --- |
+| A `SetDataItem` lists its assets in `assets` (field 8). One entry per asset: `key` (1), `value` (2) with the digest in its own field 4, and a third field (3) that is `4` on every stock entry | VERIFIED | capture seq 2018: key `app_icon`, digest `Eb1vHJdoVrPzf2-DLSR4LtUACyI`, third field 4. 113 entries, all 4 |
+| The digest is the SHA-1 of the asset bytes as URL-safe base64 without padding, 27 characters | VERIFIED | `Digests.calculateDigest` gives the same form. GMS compares it with the digest of the file it received (`handleSetAsset`) |
+| For an item whose payload is a DataMap, the entry key is the asset's index in the payload, written as a decimal string (`0`, `1`, ...). A `putAsset` of the DataMap is an `ASSET_INDEX` typed value with that index | VERIFIED | `dclq`: `assets.get(Integer.toString(i))`, else "Cannot find DataItemAsset referenced in data at i". `cpus`: `map.get(String.valueOf(index))`. Capture seq 2141 has the key `0` |
+| An item that is not a DataMap names its asset keys itself (`app_icon` for the installed apps of the watch, `3-preview` for a favorite) | VERIFIED | capture seq 2018, 2513 |
+| An asset goes as `SetAsset` (`digest`, `appkeys`, with `RootMessage` field 13 set), then `FilePiece`s of at most 12215 bytes: `fileName` (1), `finalPiece` (2), `piece` (3), the digest (4) on the last piece. The receiver answers `AckAsset(digest)` once it stored the asset | VERIFIED | capture seq 2224 to 2265. GMS `defm.f` |
+| `FetchAsset` carries `packageName` (1), the asset digest as `assetName` (2), `permission` (3) and `signatureDigest` (4). It is a request in the name of one app, which gets the asset again with its own key on it | VERIFIED | GMS `defm.c` and `defm.d` (`onAssetMissing`, `onAssetPermissionMissing`) call `defm.n` with the key of the app that reads. Capture seq 2025 |
+| Play services lets an app open an asset only when the key of that app is among the keys the asset was announced with | VERIFIED | watch log of 2026-11-29 16:39:43: `handleSetAsset: ... package(s):<hidden#270a2b0e>`, then `onAssetPermissionMissing: AppKey[com.samsung.android.wcs.extension, 9ca5170f…]`, then `getFdForAsset: unable to provide asset` |
+| An asset pushed without a request is stored and acknowledged | VERIFIED | same log: `handleSetAsset`, `Wrote asset file`, `Sending AckAsset message` |
+| Which field of `FetchAsset` marks the request as one for a missing permission | UNKNOWN | `permission` reads 0 in the fetches of 2026-11-29, which were for a permission |
+| What the third field of an asset entry means | UNKNOWN | — |
 
 ---
 

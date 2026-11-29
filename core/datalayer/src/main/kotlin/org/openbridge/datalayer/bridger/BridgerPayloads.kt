@@ -28,9 +28,19 @@ public object BridgerPayloads {
 
     /**
      * The payload of [content]. [revision] rises when the notification changes (the plugin passes a
-     * number of its own; the post time does the job).
+     * number of its own; the post time does the job). An image of [content] is not in the bytes: the
+     * payload refers to it by its index among [assets].
      */
     public fun item(content: BridgerContent, revision: Long): ByteArray = buildItem(content, revision).encode()
+
+    /**
+     * The images of [content] that go with the payload as the item's assets, in the order the payload
+     * refers to them. The payload names an image by its index here (`ASSET_INDEX`), and the watch looks
+     * the asset up under that index written as a decimal string (`DataMapToStreamItemConverter`, and
+     * Play services itself in `dclq`). The stock phone writes the four keys in this order.
+     */
+    public fun assets(content: BridgerContent): List<BridgerImage> =
+        listOfNotNull(content.appIcon, content.smallIcon, content.largeIcon, content.bigPicture)
 
     /** An action tapped on the watch, for the item [path]. [remoteInputResults] maps each result key to the text typed on the watch. */
     public class ActionRequest(
@@ -91,7 +101,7 @@ public object BridgerPayloads {
             .putBoolean("only_alert_once", c.onlyAlertOnce)
             .putBoolean("is_work_profile", c.isWorkProfile)
             .putBoolean("is_emergency", false)
-            .putBoolean("is_small_icon_vector_drawable", false)
+            .putBoolean("is_small_icon_vector_drawable", c.smallIconIsVector)
             .putLong("revision", revision)
             .text("title", c.title)
             .text("sub_text", c.subText)
@@ -99,13 +109,19 @@ public object BridgerPayloads {
         w.putString("content_intent_id", c.contentIntentId)
             .putDataBundleArrayList("actions", c.actions.map(::action))
             .putDataBundleArrayList("wearable_actions", c.wearableActions.map(::action))
-            .putInt("group_alert_behavior", c.groupAlertBehavior)
+        // The images, each as the index of its asset. The order is the one of [assets].
+        var index = 0
+        for ((name, image) in listOf("app_icon" to c.appIcon, "icon" to c.smallIcon, "large_icon" to c.largeIcon)) {
+            if (image != null) w.putAssetRef(name, index++)
+        }
+        w.putInt("group_alert_behavior", c.groupAlertBehavior)
             .putString("category", c.category)
             .putInt("notification_style", c.style.wire)
         when (c.style) {
             BridgerStyle.STANDARD, BridgerStyle.CUSTOM -> w.text("text", c.text)
             BridgerStyle.BIG_TEXT -> w.text("text", c.text).text("big_text", c.bigText).text("big_title", c.bigTitle)
             BridgerStyle.BIG_PICTURE -> w.text("text", c.text).text("big_title", c.bigTitle).text("summary", c.summary)
+                .putAssetRef("big_picture", c.bigPicture?.let { index })
             BridgerStyle.INBOX -> w.text("text", c.text)
                 .putString("big_text_html", c.inboxLines.joinToString("<br><br>") { it.html })
                 .putString("big_text_raw", c.inboxLines.joinToString("\n\n") { it.raw ?: it.html })
@@ -140,6 +156,8 @@ public object BridgerPayloads {
             .putBoolean("chronometer_count_down", c.chronometerCountDown)
         if (c.sound) w.putBoolean("has_sound", true)
         if (c.vibrate || c.sound) w.putLongArray("vibrate", c.vibrationPattern.ifEmpty { DEFAULT_VIBRATION })
+        // Read by the watch (`getInt("appIconDominantColor", 0)`), not written by the plugin of the S21.
+        if (c.appIcon != null && c.appIconDominantColor != 0) w.putInt("appIconDominantColor", c.appIconDominantColor)
         return w.build()
     }
 

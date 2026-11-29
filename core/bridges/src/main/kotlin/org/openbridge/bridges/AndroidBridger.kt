@@ -12,6 +12,9 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -23,6 +26,7 @@ import android.service.notification.StatusBarNotification
 import android.text.Html
 import org.openbridge.datalayer.bridger.BridgerAction
 import org.openbridge.datalayer.bridger.BridgerContent
+import org.openbridge.datalayer.bridger.BridgerImage
 import org.openbridge.datalayer.bridger.BridgerItem
 import org.openbridge.datalayer.bridger.BridgerMessage
 import org.openbridge.datalayer.bridger.BridgerPaths
@@ -39,7 +43,9 @@ import java.util.concurrent.Executors
  * the watch asks for (dismissals and actions).
  *
  * Source of the mapping: the Watch6 plugin SDK's parser (`C0888fr`, 2026-11-29). It reads the same
- * extras. What is left out on purpose are icons (assets) and the actions of the wearable extender.
+ * extras and takes the same images: the application's icon, the small icon and the large icon, each as
+ * a small picture that goes to the watch as an asset of the item. What is left out on purpose are the
+ * actions of the wearable extender.
  *
  * An app the [filter] does not allow sends nothing; what it had on the watch is removed by [refresh].
  *
@@ -73,6 +79,10 @@ public class AndroidBridger(
     )
 
     private val targets = ConcurrentHashMap<String, Targets>()
+
+    /** Whether a failure to read a small icon by reflection was logged, so that it is logged once. */
+    @Volatile
+    private var smallIconFailureLogged = false
 
     private val refreshExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "openbridge-bridger-refresh").apply { isDaemon = true }
@@ -228,6 +238,18 @@ public class AndroidBridger(
         )
 
         val messages = messages(extras)
+        val icons = Icons()
+        appIcon(sbn.packageName)?.let { (image, color) ->
+            icons.app = image
+            icons.appColor = color
+        }
+        smallIcon(sbn)?.let { drawable ->
+            icons.smallIsVector = isVectorDrawable(drawable)
+            icons.small = drawableImage(drawable, SMALL_ICON_PIXELS)?.let(::BridgerImage)
+        }
+        notification.getLargeIcon()?.let { icon -> runCatching { icon.loadDrawable(context) }.getOrNull() }?.let { drawable ->
+            icons.large = drawableImage(drawable, LARGE_ICON_PIXELS)?.let(::BridgerImage)
+        }
         val progress = extras.getInt(Notification.EXTRA_PROGRESS)
         val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX)
         val progressIndeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
@@ -284,8 +306,72 @@ public class AndroidBridger(
             progress = progress.takeIf { it > 0 },
             progressMax = progressMax,
             progressIndeterminate = progressIndeterminate,
+            appIcon = icons.app,
+            smallIcon = icons.small,
+            smallIconIsVector = icons.smallIsVector,
+            largeIcon = icons.large,
+            bigPicture = if (style == BridgerStyle.BIG_PICTURE) bigPicture(extras) else null,
+            appIconDominantColor = icons.appColor,
         )
-        return BridgerItem(path, sbn.packageName, sbn.key, BridgerPayloads.item(content, sbn.postTime))
+        return BridgerItem(path, sbn.packageName, sbn.key, BridgerPayloads.item(content, sbn.postTime), BridgerPayloads.assets(content))
+    }
+
+    /** The images of one notification, in the making. */
+    private class Icons {
+        var app: BridgerImage? = null
+        var appColor = 0
+        var small: BridgerImage? = null
+        var smallIsVector = false
+        var large: BridgerImage? = null
+    }
+
+    /** The application icons made so far, by package: the image and its dominant color. */
+    private val appIcons = ConcurrentHashMap<String, Pair<BridgerImage, Int>>()
+
+    /**
+     * The application's icon as the item carries it, with its dominant color, as the stock plugin takes
+     * it (`Jx.a`). Null for an app whose icon this phone cannot load or draw. An app's icon does not
+     * change, so it is made once per package.
+     */
+    private fun appIcon(packageName: String): Pair<BridgerImage, Int>? =
+        appIcons.getOrPut(packageName) {
+            val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+                ?: return@getOrPut null
+            val image = drawableImage(drawable, APP_ICON_PIXELS)?.let(::BridgerImage) ?: return@getOrPut null
+            val color = drawableBitmap(drawable, 32)?.let { dominantColor(it) } ?: 0
+            image to color
+        }
+
+    /**
+     * The notification's small icon. `Notification.getSmallIcon` is not in the public SDK (the stock
+     * plugin is a system app), so it is read by reflection. A notification that carries only the resource
+     * id has its icon loaded from the app's resources. Null when there is none or it cannot be loaded.
+     */
+    private fun smallIcon(sbn: StatusBarNotification): Drawable? {
+        val notification = sbn.notification
+        val icon = runCatching { Notification::class.java.getMethod("getSmallIcon").invoke(notification) as? Icon }
+            .onFailure {
+                if (!smallIconFailureLogged) log("The small icon of a notification cannot be read by reflection on this Android: $it")
+                smallIconFailureLogged = true
+            }
+            .getOrNull()
+        icon?.let { runCatching { it.loadDrawable(context) }.getOrNull() }?.let { return it }
+        val resource = notification.icon
+        if (resource == 0) return null
+        return runCatching {
+            val pm = context.packageManager
+            pm.getDrawable(sbn.packageName, resource, pm.getApplicationInfo(sbn.packageName, 0))
+        }.getOrNull()
+    }
+
+    /** The picture of a big picture style (`Notification.EXTRA_PICTURE`), a bitmap or an icon. */
+    private fun bigPicture(extras: Bundle): BridgerImage? {
+        val bitmap = when (val picture = extras.get(Notification.EXTRA_PICTURE)) {
+            is Bitmap -> picture
+            is Icon -> runCatching { picture.loadDrawable(context) }.getOrNull()?.let { drawableBitmap(it, BIG_PICTURE_PIXELS) }
+            else -> null
+        }
+        return bitmap?.let { bitmapImage(it, BIG_PICTURE_PIXELS) }?.let(::BridgerImage)
     }
 
     private fun action(action: Notification.Action, index: Int): BridgerAction = BridgerAction(

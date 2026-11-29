@@ -3,8 +3,8 @@
 Recorded 2026-11-29 between 00:55 and 01:45 Europe/Paris. Sources are the decompiled apps: the stock
 phone plugin in `analysis/s3.2/plugin/jadx3` and `jadx5` (Galaxy S21 capture of 2026-11-27), the watch's
 own apps in `analysis/watch/jadx` (pulled from the watch on 2026-11-29), and the stock Bluetooth capture
-`captures/2026-11-27_stock-transfer/hci.log`. Nothing here has run against the watch yet. Both devices
-left adb reach at about 01:25, before the first on-watch test.
+`captures/2026-11-27_stock-transfer/hci.log`. Sections 1 to 10 were written before a run on the watch;
+section 11 has the runs of 2026-11-29.
 
 ## 1. What carries a notification
 
@@ -240,7 +240,19 @@ filter.
 `core/bridges/.../AndroidBridger.kt` maps a `StatusBarNotification` to `BridgerContent`, keeps the app's
 `PendingIntent`s for actions, and is the `Host` of the publisher. It leaves out OpenBridge's own
 notifications, ongoing and foreground service notifications, `FLAG_LOCAL_ONLY`, and media styles. A
-channel below default importance is sent as silent. Icons are not sent yet.
+channel below default importance is sent as silent.
+
+Icons (since 2026-11-29, `NotificationIcons.kt`, section 11): the application's icon, the notification's
+small icon and its large icon, each drawn on a bitmap of the stock sizes (56, 40 and 48 pixels on the
+longest side, `zzetf`) and sent as PNG. The payload refers to them as `app_icon`, `icon` and `large_icon`
+by index, `BridgerPayloads.assets` lists them in that order, and `BridgerPublisher` announces each as an
+asset before the item and lists it in the item's `assets` with its digest (message-catalog §8.1). The
+asset is announced for the plugin and for the watch's extension (`readers`), because Play services on
+the watch lets an app open an asset only when that app's key is on it. An image goes once per
+connection; a `fetch_asset` for it is answered with the asking app's key added. `appIconDominantColor`
+is the most frequent color of the application icon, with 5 bits to a channel. The small icon is read
+through the hidden `Notification.getSmallIcon`, with the resource id as the fallback. The big picture
+of a big picture style goes the same way (`big_picture`, 320 pixels).
 
 `WatchNotificationListener` feeds it and calls `cancelNotification(key)` for a dismissal from the watch.
 The listener feeds the bridger whenever it is bound; the items only go out while a data-layer session is up.
@@ -251,11 +263,11 @@ from the app and from `core/bridges`.
 
 ## 9. Not done
 
-- Icons. The stock phone sends them as assets (`SetDataItem.assets` with the digest, the asset pieces,
-  and an `ASSET_INDEX` in the payload). The watch reads `app_icon`, `icon`, `large_icon`,
-  `big_picture`, `sender_avatar`, `device_user_avatar`, `message_image`.
-- The on-watch test. The build below was not installed; the Pixel left USB and the watch's wireless
-  debugging port closed at about 01:25.
+- `sender_avatar`, `device_user_avatar` and `message_image` are not sent.
+- A big picture on the watch was not tried.
+- The stock plugin sends its images as lossless WebP. OpenBridge sends PNG, which the watch reads.
+- The on-watch test of the first build: the Pixel left USB and the watch's wireless debugging port
+  closed at about 01:25. The dismissal and the icons ran later (section 11).
 - The watch's dismissal records and the phone's bridge mode items.
 - Actions of the wearable extender, Samsung's `supplemental_data`.
 
@@ -270,3 +282,31 @@ The new tests check the codec against the stock bodies of section 3
 (`BridgerCodecTest`), and the publisher against a watch-role connection (`BridgerPublisherTest`):
 nothing is sent before the watch's `SyncStart`, the watch's reported `seqId` decides what is sent again,
 a deletion from the watch reaches the host, and an action RPC is answered on `/bridger/result`.
+
+## 11. Hardware runs of 2026-11-29
+
+**Dismissal, 13:19.** The user saw mirrored notifications and swiped them away on the watch; the
+matching Android notification disappeared from the Pixel (sessions/2026-11-29_desktop-testing/notes.md).
+
+**Icons, 16:36 to 16:55.** Build on the Pixel 10a, Galaxy Watch6 Classic on Wear OS 6.0 with Play services
+26.45.31.
+
+Without icons every bridged notification showed the same grey bubble, as the user reported. The first
+build with icons pushed each image before the item. The watch's Play services stored it
+(`handleSetAsset`, `Wrote asset file`, `Sending AckAsset message`), and when the item arrived it logged
+`onAssetPermissionMissing: AppKey[com.samsung.android.wcs.extension, 9ca5170f…]` and sent `fetch_asset`
+for the extension. OpenBridge answered with the same owner, so nothing changed: `getFdForAsset: unable to
+provide asset`, the bridge opened no image (`Fail to open file from uri`), and the notification kept the
+default icon. Nothing refreshes a posted notification when its asset arrives later.
+
+With the extension's key on every asset (16:42): six images pushed and acknowledged, no `fetch_asset`,
+and for a new notification the bridge opened the image (`Get Asset FD`, `Open image data asset took
+5 ms`). On the screen of the watch the YouTube notification shows the YouTube icon in the circle and the
+card takes the color of the icon.
+
+Checked in the watch's log with `setprop log.tag.assets VERBOSE` (it resets at the next boot).
+
+**Media, 16:50 to 16:55**, from the same session (media-bridge.md, section 4): opening the watch's media
+controller made its media app subscribe, and the update arrived at once. The control screen showed the
+phone's session with the album cover behind it. The next button sent `seekToNext` and the track changed
+from "Waited All Night" to "Baddy on the Floor". The previous button sent `seekToPrevious`.

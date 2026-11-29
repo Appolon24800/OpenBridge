@@ -101,6 +101,9 @@ class CompanionEngine(context: Context) {
         seqIds = developer.seqIds,
         store = PrefsKeyValueStore(appContext.getSharedPreferences(BRIDGER_PREFS, Context.MODE_PRIVATE)),
         nodeId = { developer.identity.value.nodeId },
+        // The watch's extension reads the items, so the images are its assets too, or Play services there
+        // refuses them to it and the notifications keep the default icon.
+        readers = listOf(CompanionProfile.SAMSUNG_WATCH_EXTENSION),
         delegate = mediaBridge,
         log = log.infoLine(),
     )

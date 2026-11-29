@@ -35,6 +35,43 @@ class BridgerCodecTest {
     }
 
     @Test
+    fun imagesAreReferredToByTheirIndexAmongTheAssets() {
+        val app = BridgerImage(byteArrayOf(1))
+        val small = BridgerImage(byteArrayOf(2))
+        val large = BridgerImage(byteArrayOf(3))
+        val base = BridgerContent(packageName = "org.example", id = 1, tag = null, key = "k", appName = "Example", whenMillis = 1L, postTimeMillis = 1L, groupKey = "g")
+
+        val all = base.copy(appIcon = app, smallIcon = small, smallIconIsVector = true, largeIcon = large, appIconDominantColor = 0xff0033)
+        val payload = DataBundle.ADAPTER.decode(BridgerPayloads.item(all, revision = 1L))
+        assertEquals(0, DataBundles.assetRef(payload, "app_icon"))
+        assertEquals(1, DataBundles.assetRef(payload, "icon"))
+        assertEquals(2, DataBundles.assetRef(payload, "large_icon"))
+        assertNull(DataBundles.assetRef(payload, "big_picture"))
+        assertTrue(DataBundles.boolean(payload, "is_small_icon_vector_drawable"))
+        assertEquals(0xff0033, DataBundles.int(payload, "appIconDominantColor"))
+        assertEquals(listOf(app, small, large), BridgerPayloads.assets(all))
+
+        // An image that is not there leaves no gap: the next one takes its index.
+        val two = base.copy(smallIcon = small, largeIcon = large, appIconDominantColor = 0xff0033)
+        val payloadTwo = DataBundle.ADAPTER.decode(BridgerPayloads.item(two, revision = 1L))
+        assertNull(DataBundles.assetRef(payloadTwo, "app_icon"))
+        assertEquals(0, DataBundles.assetRef(payloadTwo, "icon"))
+        assertEquals(1, DataBundles.assetRef(payloadTwo, "large_icon"))
+        assertEquals("no color without an app icon", 0, DataBundles.int(payloadTwo, "appIconDominantColor"))
+        assertEquals(listOf(small, large), BridgerPayloads.assets(two))
+
+        val big = base.copy(appIcon = app, bigPicture = large, style = BridgerStyle.BIG_PICTURE)
+        val payloadBig = DataBundle.ADAPTER.decode(BridgerPayloads.item(big, revision = 1L))
+        assertEquals(0, DataBundles.assetRef(payloadBig, "app_icon"))
+        assertEquals(1, DataBundles.assetRef(payloadBig, "big_picture"))
+        assertEquals(listOf(app, large), BridgerPayloads.assets(big))
+
+        val none = DataBundle.ADAPTER.decode(BridgerPayloads.item(base, revision = 1L))
+        assertNull(DataBundles.assetRef(none, "app_icon"))
+        assertFalse(DataBundles.boolean(none, "is_small_icon_vector_drawable"))
+    }
+
+    @Test
     fun dataBundle_roundTripsEveryTypeTheWatchReads() {
         val bundle = DataBundleWriter()
             .putString("title_raw", "Hi\nthere ü")

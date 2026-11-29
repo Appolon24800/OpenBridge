@@ -87,6 +87,10 @@ public object DataBundles {
     public fun dataBundle(bundle: DataBundle, key: String): DataBundle? =
         field(bundle, key)?.typedValue?.value_?.valueDataBundle?.let { DataBundle(field_ = it) }
 
+    /** The index of the asset a key refers to, or null when the key is absent or is no asset reference. */
+    public fun assetRef(bundle: DataBundle, key: String): Int? =
+        field(bundle, key)?.typedValue?.takeIf { it.type == Type.ASSET_INDEX }?.value_?.valueAssetIndex?.toInt()
+
     /** The `key -> DataMap` pairs of a DataMap whose values are all DataMaps. */
     public fun entriesOf(bundle: DataBundle): List<Pair<String, DataBundle>> = bundle.field_.mapNotNull { f ->
         val inner = f.typedValue?.value_?.valueDataBundle?.let { DataBundle(field_ = it) } ?: return@mapNotNull null
