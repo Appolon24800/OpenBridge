@@ -5,22 +5,28 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import org.openbridge.app.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.openbridge.app.companion.CompanionAssociation
 import org.openbridge.app.engine.CompanionEngine
 import org.openbridge.app.scan.WatchScanner
 
+/** One tab: its screen, its label and its icon. */
+private data class Tab(val screen: Screen, val label: String, val icon: Int)
+
 /** The tabs at the bottom of the shell. The Developer screen has none. */
 private val TABS = listOf(
-    Screen.Watch to "Watch",
-    Screen.Notifications to "Notifications",
-    Screen.Media to "Media",
-    Screen.Internet to "Internet",
+    Tab(Screen.Watch, "Watch", R.drawable.ic_tab_watch),
+    Tab(Screen.Notifications, "Notifications", R.drawable.ic_tab_notifications),
+    Tab(Screen.Media, "Media", R.drawable.ic_tab_media),
+    Tab(Screen.Internet, "Internet", R.drawable.ic_tab_internet),
 )
 
 /**
@@ -105,12 +111,12 @@ fun OpenBridgeShell(
 @Composable
 fun AppBottomBar(current: Screen, onSelect: (Screen) -> Unit) {
     NavigationBar {
-        for ((screen, label) in TABS) {
+        for (tab in TABS) {
             NavigationBarItem(
-                selected = current == screen,
-                onClick = { onSelect(screen) },
-                icon = {},
-                label = { Text(label) },
+                selected = current == tab.screen,
+                onClick = { onSelect(tab.screen) },
+                icon = { Icon(painterResource(tab.icon), contentDescription = null) },
+                label = { Text(tab.label) },
             )
         }
     }
