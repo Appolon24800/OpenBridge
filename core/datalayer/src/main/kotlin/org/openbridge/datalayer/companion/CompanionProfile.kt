@@ -49,15 +49,26 @@ public class CompanionProfile(
         public const val WCS_EXTENSION_FOR_WEARABLE: String = "wcs_extension/wcs_extension_for_wearable"
 
         /**
-         * What OpenBridge advertises until more plugin features are implemented: only the capability the
-         * watch needs to pick its phone, and the plugin's trust declaration for the watch extension.
+         * What OpenBridge advertises: the capability the watch needs to pick its phone, the plugin's
+         * trust declaration for the watch extension, and, since 2026-11-29, the media bridge the watch's
+         * media app looks for (`adaptive_media_bridging`, docs/samsung/media-bridge.md).
          * The stock plugin advertises 50 capabilities (S21 capture, packets 1804-1838); the others promise
-         * features (contacts sync, media control, weather) and belong here once they exist.
+         * features (contacts sync, weather) and belong here once they exist.
+         *
+         * The payload of a present capability is `s` or `d`. The S21 wrote `d` for
+         * `adaptive_media_bridging` and the watch used its media bridge, so `d` is not a removal: a
+         * capability is removed by deleting its data item.
          */
         public val SAMSUNG_WATCH6_PLUGIN: CompanionProfile = CompanionProfile(
-            capabilities = listOf(Capability(SAMSUNG_PLUGIN, WCS_EXTENSION_FOR_WEARABLE)),
+            capabilities = listOf(
+                Capability(SAMSUNG_PLUGIN, WCS_EXTENSION_FOR_WEARABLE),
+                Capability(SAMSUNG_PLUGIN, MEDIA_BRIDGING),
+            ),
             trustedPeers = listOf(TrustRule(SAMSUNG_PLUGIN, listOf(SAMSUNG_WATCH_EXTENSION))),
         )
+
+        /** Name of the capability by which the watch's media app finds the phone it controls. */
+        public const val MEDIA_BRIDGING: String = "adaptive_media_bridging"
     }
 }
 

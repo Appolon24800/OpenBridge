@@ -33,6 +33,15 @@ class ActiveMediaSessionTest {
         override fun volume(): Int = 5
         override fun maxVolume(): Int = 15
         override fun setVolume(volume: Int) = Unit
+        override fun increaseVolume() = Unit
+        override fun decreaseVolume() = Unit
+        override fun setMuted(muted: Boolean) = Unit
+        override fun isMuted(): Boolean = false
+        override fun seekTo(positionMillis: Long) = Unit
+        override fun seekForward() = Unit
+        override fun seekBack() = Unit
+        override fun customAction(action: String) = Unit
+        override fun skipToQueueItem(index: Long) = Unit
     }
 
     @Test
