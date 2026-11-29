@@ -161,7 +161,7 @@ The metric by metric list is [watch-metrics.md](../health/watch-metrics.md).
 - **D1, done, no device.** The phone side: `CompanionProfile.SAMSUNG_HEALTH` (the capability record and
   the trust rule), `SamsungHealthSync` (the capability answer, the `CHECK_STATUS` poll, the answers, the
   channel), the capture under `files/health`, the "Health sync" line on the Watch screen, and
-  `tools/health_trace.py`. Root tests 242 (120 in core/datalayer), lint 0 errors.
+  `tools/health_trace.py`. Root tests 246 (122 in core/datalayer), lint 0 errors.
 - **D2, with the watch.** The first capture, the procedure of section 9 of the protocol document. It
   settles which app key the watch takes (OpenBridge sends as the phone's Samsung Health; the watch's own
   key is the fallback), whether the sync manager exists, whether the first chunk comes in a channel, and
