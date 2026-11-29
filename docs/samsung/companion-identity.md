@@ -186,7 +186,8 @@ the profile is a one-line change in `CompanionProfile`.
 
 ## 7. The rest of the stock exchange, for later work
 
-Decoded from the same capture. OpenBridge sends none of it yet.
+Decoded from the same capture. OpenBridge sends rows 1 to 6, 8, 9 and 15 to 19 since 2026-11-29 (section 8),
+one `/battery/refresh` of the two. The rest is open.
 
 The plugin talks to the watch as `com.samsung.wearable.watch6plugin` with `signatureDigest`
 `9ca5170f381919dfe0446fcdab18b19a143b3163` (40 hex in `Request.signatureDigest`). Every stock RPC also
@@ -231,3 +232,76 @@ Other phone records after the sync, for the same reason:
 Three `Connect` fields differ between the S21 and OpenBridge and did not stop the handshake: the S21
 sends field 6 (`0`), field 11 (`35`, the watch sends `36`) and field 12 (`0`), OpenBridge sends field 7
 (its node id as network id) and none of the others.
+
+## 8. The opening burst (2026-11-29)
+
+What the stock plugin sends when the data-layer connection is up, and what OpenBridge sends of it.
+
+The S21 sent 19 RPCs in 0.44 s, right after its `Connect` and before its `SyncStart` (packets 1748 to 1796,
+18:43:01.570 to 18:43:02.010), as `com.samsung.wearable.watch6plugin` with its digest. The third one carries
+the name of the phone, and the watch's extension keeps it as the name of its phone. A watch that last saw a
+Galaxy S21 shows that name until this message arrives.
+
+OpenBridge sends twelve of them, in the stock order ([PluginHandshake.kt](../../core/datalayer/src/main/kotlin/org/openbridge/datalayer/companion/PluginHandshake.kt)):
+
+| Order | Path | Body | Values from |
+| --- | --- | --- | --- |
+| 1 | `/settings/rpc` | `settings.COMMAND` = 0. The time service of the watch starts an update (`TimeCompanionClientLegacy`). | stock bytes |
+| 2 | `/timezone/rpc` | current offset, offset after the next time change, date of the calculation, raw offset, date of the next change, zone id | the phone's zone and clock, stock formula |
+| 3 | `/wcs_extension/internal/feature` | JSON `feature_exchange` with `deviceBtName`, `screenWidth`, `screenHeight`, `deviceName`, `modelNumber`, `vender`, `isTablet`, `csc`, `locale`, `timezone`, `time`, `sepLiteDevice`. `deviceId` is the node id of the watch. | the phone |
+| 4 | `/wcs_extension/quickaction/info` | request `quick_settings` | stock bytes |
+| 5 | `/wcs_extension/internal/packages` | request `wappslist`. The watch answers with its app list. | stock bytes |
+| 6 | `/wcs_extension/internal/status` | `active_info` | stock bytes |
+| 7 | `/wcs_extension/internal/status` | JSON `status_exchange`: locale, `fbeMode`, `pluginVersion`, `mcc`, `mnc`, `devicePlatformVersion`, `oneUiVersion`, `swVersion`, `SDKVersion`, `timezone`, `time`, `simCountry`, `roamingStatus` | the phone, plugin version stock |
+| 8 | `/wcs_extension/internal/connection` | `set_device_activation`, `enable: true` | stock bytes |
+| 9 | `/wcs_extension/sysui/widget` | request `addable_tile_info` | stock bytes |
+| 10 | `/wcs_extension/sysui/notification/bridge` | `notification_feature_exchange`, version 1.0.0 | stock bytes |
+| 11 | `/battery/refresh` | `request_id` = the clock | the phone's clock |
+| 12 | `/wcs_extension/sysui/nowbar/settings` | request `request_package_list_update` | stock bytes |
+
+Not sent: `/wcs_extension/internal/p2p` (the Wi-Fi P2P address of the phone), the second `quickaction/info`, the
+four `/wcs_extension/sysui/notification/settings` messages of the capture (notification settings and the
+allowed apps list), and the second `/battery/refresh`.
+
+When. `PluginHandshake` is in the listener chain below `CompanionAdvertiser` and sends in
+`onHandshakeComplete`, once per connection. The transport queues our `SyncStart` before that callback, so the
+order on the wire is our `Connect`, our `SyncStart`, the burst, then the companion records once the watch's
+`SyncStart` arrives. The stock phone sent the burst before its `SyncStart`. The Developer screen has the
+section "Phone name on the watch" with the switch "Plugin handshake" (key `plugin_handshake`, default on) and
+the name (key `phone_name`, empty is `Build.MODEL`). Both apply on the next connect. The app log has one line
+per message, "Plugin handshake: <path> (<n> bytes)".
+
+What the watch does with it (its decompiled extension, `StatusInfoManager` in `analysis/watch/jadx/ClockworkWcsExt`):
+
+- It stores each value by its JSON type in its companion information and notifies the matching URI of its
+  companion provider. So `SDKVersion` is a string on the wire, as the stock plugin sends it.
+- `deviceName` is stored under the companion device name. Which screen shows it, and whether that screen
+  follows the provider, is not known from the decompiled code.
+- It adopts the time zone of the phone when it differs from its own, and starts a time sync.
+- With the status exchange it adopts the locale of the phone when that differs from its own.
+- It answers `feature_exchange` and `status_exchange` with its own values (message type 4) on the same paths.
+- Its notification settings show "Phone notifications on watch" only when `vender` is "samsung".
+
+Inferred, where the capture shows only the S21's value:
+
+- `deviceName` is the Developer name, else `Build.MODEL`. The stock plugin sends the device name of the
+  phone's settings.
+- `vender` is `Build.BRAND`, "google" on a Pixel. The S21 sent "samsung".
+- `csc` is empty. The S21 sent its sales code.
+- `deviceBtName` is the Bluetooth address of the saved watch. That is what the stock plugin sends there.
+- `screenWidth` and `screenHeight` are fixed at 1080 and 2340. The stock plugin reports the window without
+  the system bars (1080 by 2320 on the S21). No decompiled watch app reads the two values.
+- `isTablet` false, `sepLiteDevice` "false", `mcc` and `mnc` empty, `simCountry` empty, `roamingStatus` false,
+  `fbeMode` true, `oneUiVersion` 0.
+- The time zone body follows the plugin's own time sync (bundled library, package
+  `com.google.android.libraries.wear.companion.timesync.impl`): the next transition from java.time, and the
+  offset ten days ahead.
+- The envelope of each RPC is OpenBridge's: `generation` 1, no `unknown5`, no field 13. The stock sends
+  2, 0 and 1.
+
+Verification without hardware: `PluginHandshakeTest` (core/datalayer) compares eight constant bodies, and the
+time zone body and the status exchange at the clock of the capture (packets 1749 and 1772), with the S21 bytes,
+and runs the handshake against the loopback watch. Nothing of it ran on a device.
+
+Not verified: whether the label on the watch changes at once or at the next connection, and what the watch
+sends after the burst on a connection of OpenBridge.
