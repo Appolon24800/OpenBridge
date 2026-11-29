@@ -1,6 +1,6 @@
 # Media bridge (Samsung's "adaptive media bridging")
 
-Recorded 2026-11-29 between 05:20 and 05:40 on the Ubuntu VM, after the research thread for it stopped at 03:00 with only `tools/nano_schema.py` written. Sources: the stock phone plugin (`analysis/s3.2/plugin/jadx3`, Wear Companion SDK: `AbstractC1388oS`, `C0723d`, `VT`, `IT`, `ZU`, `DS`, `GT`), the watch's media app (`analysis/watch/jadx/WearMediaSessions`, which keeps the field names in package `A3`), and the stock capture of 2026-11-27 (`captures/2026-11-27_stock-transfer/hci.log`). Nothing in sections 1 to 3 ran against the watch; section 4 has the runs of 2026-11-29. `python3 tools/nano_schema.py <dir> --reach <Class> --cross <other dir>` recovers the schemas and matches the names.
+Recorded 2026-11-29 between 05:20 and 05:40 on the Ubuntu VM, after the research thread for it stopped at 03:00 with only `tools/nano_schema.py` written. Sources: the stock phone plugin (`analysis/s3.2/plugin/jadx3`, Wear Companion SDK: `AbstractC1388oS`, `C0723d`, `VT`, `IT`, `ZU`, `DS`, `GT`), the watch's media app (`analysis/watch/jadx/WearMediaSessions`, which keeps the field names in package `A3`), and the stock capture of 2026-11-27 (`captures/2026-11-27_stock-transfer/hci.log`). Nothing in sections 1 to 3 ran against the watch; section 4 has the runs of 2026-11-29. Section 5 was added on the desktop the same day: the plugin's older media control, read from the plugin's dex with baksmali and from the watch's media controller (`analysis/watch/jadx/SecMediaController`). `python3 tools/nano_schema.py <dir> --reach <Class> --cross <other dir>` recovers the schemas and matches the names.
 
 ## 1. What carries media control
 
@@ -131,7 +131,7 @@ Not done:
 
 - The subscription's `sessionFieldMask_` and `sessionCriteria_` are read for the names only. OpenBridge sends the same fields whatever the mask asks.
 - Artwork size: 400 pixels and 32 KB are a choice, not a captured value. The application icon, the monochrome icon, the queue, custom actions, playback speed, routes and the wear bundle are not sent.
-- The S21 also advertises `w_media_control` and `w_apps_media_controller`; OpenBridge does not. The watch's volume control uses that second path (section 4).
+- The S21 also advertises `w_media_control` and `w_apps_media_controller`. OpenBridge advertises the second since section 5; the watch's volume control uses it. The first is for watches before One UI 5 Watch.
 
 ## 4. Hardware runs of 2026-11-29
 
@@ -174,16 +174,9 @@ and handles. It uses the plugin's older media control, which the stock plugin im
 - The watch's request as logged: `{"msgId":"request_data","msgType":"4","deviceId":"73be8fe4",
   "data":{"request":[],"timeOut":"60000","watchState":"off"}}`.
 
-Open:
-
-1. How the watch's Media Controller (`com.samsung.android.mediacontroller`) picks the phone node. It
-   is not decompiled, and its log says `RemoteMediaControlBackend: sendMessage: deviceId is empty`
-   before `sendMessage(2a83c3b1)`. The stale capability records of that node were not among the items
-   the watch replayed to OpenBridge on 2026-11-29.
-2. Whether advertising the two capabilities makes the watch address OpenBridge. That is the first test,
-   and it needs no new code on the watch.
-3. The message builders of the stock plugin did not decompile (`SMediaMessageBuilderKt` and the other
-   `Kt` files hold only their metadata). The field names above are the constants of `SMediaContracts`.
+The three questions that stood here are answered in section 5: the watch's media controller keeps the
+last node that advertised `w_apps_media_controller`, OpenBridge now advertises it and answers, and the
+plugin's builders were read from its dex.
 
 **Artwork.** The watch's media app merges `mediaAssets_` of every update into a byte store keyed by id
 (`R3.e`), and reads the metadata's `artwork_` from it (`p081j2.E`: `getArtwork()`, then
@@ -192,3 +185,202 @@ Open:
 it may not contain a path separator. The field mask of the watch's `OA` subscription asks for the
 artwork. A subscription with `options.stateLost` set asks for everything again. Seen on the watch at
 16:54: the control screen shows the album cover behind the title, with no `Asset … not found` in its log.
+
+## 5. The plugin's older media control (`w_apps_media_controller`)
+
+Added 2026-11-29 (17:00 to 18:40, desktop). Sources: the stock plugin's
+`com.samsung.android.companionapps.mediacontrol` in `classes4.dex` (`SMediaController`,
+`SMediaMessageManager`, `SMediaMessageBuilder`, `SMediaMessageUtils`, `SMediaAudioHelper`,
+`SMediaCommander`, `SMediaSessionUtils`; jadx printed only their metadata, so the dex was disassembled
+with baksmali and read as smali through jadx) and the watch's media controller 1.0.25.10111
+(`analysis/watch/apk/SecMediaController.apk`, SHA-256 `274578ae…`, decompiled under
+`analysis/watch/jadx/SecMediaController`: `U0/f` is `RemoteMediaControlBackend`, `M0/d`
+`RemoteDeviceModel`, `V0/b` and `V0/c` parse what the phone sends, `model/remote/datalayer/model` holds
+the field names). Nothing here was on the stock capture of 2026-11-27, which held no volume change.
+
+### 5.1 Why the watch's volume never reached OpenBridge
+
+The watch's media controller uses two ways to the phone. Its control screen with the track takes the
+session from the adaptive bridge above. Its volume, its list of the phone's audio outputs and the
+"resume playback" of its source picker go through the plugin's older control, on
+`/w_apps_media_controller/<msgId>`, to one node: `f954s` in `U0/f`. That node id is the stored
+`CONNECTED_DEVICE_ID` of the controller's preferences, and it changes in two cases only.
+
+- `n()` ("checkConnectedNodesAndStartSession") asks for the nodes with the capability
+  `w_apps_media_controller`; when there is one, `s()` stores the first one's id and name
+  (`o()` writes `CONNECTED_DEVICE_ID`).
+- A reply whose `deviceId` differs from the stored id makes the controller store that one (`D()`).
+
+OpenBridge did not advertise the capability, so the list stayed empty and the stored id stayed
+`2a83c3b1`, this Pixel under stock Play services. The watch's log of 17:05:34 shows both, then every
+request lost:
+
+```
+RemoteMediaControlBackend : CAPABILITY node list empty
+RemoteMediaControlBackend : Connected node count : [Node{OpenBridge, id=23e5c93d, hops=1, isNearby=true}]
+RemoteMediaControlBackend : sendMessage(2a83c3b1) :{"msgId":"request_data","msgType":"4","deviceId":"73be8fe4","data":{"request":["volume","audio_output","oneui_version"],"timeOut":"60000","watchState":"on"}}
+MessageClientSender : Task failed: java.util.concurrent.ExecutionException: G.d: 4000: TARGET_NODE_NOT_CONNECTED [2a83c3b1]: /w_apps_media_controller/request_data
+```
+
+So `CompanionProfile.SAMSUNG_WATCH6_PLUGIN` advertises `w_apps_media_controller` since this change, and
+`LegacyMediaControl` answers under the same prefix. The watch's manifest registers its listener for
+`MESSAGE_RECEIVED` with `pathPrefix="/w_apps_media_controller"` only, so replies stay under it. The
+plugin's second capability, `w_media_control`, is the control for watches before One UI 5 Watch
+(`SMediaDeviceHelper.isWearOSVersionHigherOrEqualThanBOS` picks the prefix); this watch is past it.
+
+### 5.2 The messages
+
+Every message is JSON: `{msgId, msgType, result, reason, deviceId, data}`. `deviceId` is the sender's
+node id (`73be8fe4` on this watch). `msgType`: `0` get, `1` set, `2` exchange, `3` response, `4` notify.
+The plugin drops a message with an empty `msgId` or `deviceId`, and any of type `3`.
+
+The plugin answers every get and set with `msgType` `3`, and pushes with `4`. A response goes out
+whatever the watch asked for; a push only while the watch said it is on and listed that `msgId`.
+
+| `msgId` | The watch sends | The plugin answers |
+| --- | --- | --- |
+| `request_data` | type `4`: `request` (list of ids), `timeOut` in ms, `watchState` `on`, `aod` or `off` | Nothing, except `volume` as a response when the watch woke (`off` to `aod`/`on`, or `aod` to `on`) |
+| `volume` | type `0` | `volume` |
+| `control_volume` | type `1`: `command` `0` set to `value`, `1` down, `2` up, `3` mute, `4` unmute | Nothing directly; the volume change it causes is pushed |
+| `audio_output` | type `4` for the list, type `1` with `audioDeviceType` and `audioDeviceAddress` to pick one | the list, as a notify |
+| `oneui_version` | type `0` | `oneui_version` |
+| `playbackstate`, `mediametadata`, `queue`, `media_app` | type `0` with `appId` (empty: the active app) | the same id; nothing for an app that has no session |
+| `remote_control` | type `1`: `appId`, `keyCode` (an `android.view.KeyEvent` code), `extra` | `app_response` after the app answers, or `0` after 6 s |
+| `remote_action` | type `1`: `appId`, `action` (a `PlaybackState` action bit), `extra` | Nothing |
+| `custom_action` | type `1`: `appId`, `index`, `action` | Nothing |
+| `block_list` | type `0` with `version` | `block_list`, from the plugin's asset |
+
+The data of each answer, as the plugin's builders write it (`SMedia*Data.toJSON`; values are strings
+unless marked):
+
+- `volume`: `appId`, `appTitle`, `appVersion` (left out without a session), `playbackType`
+  (`PlaybackInfo.getPlaybackType()`), `volume`, `maxVolume`, `warningVolume`, `headsetConnected`,
+  `btOutput`, `dndModeOn`, `muteAllSoundsOn`. The last four are `0` or `1`. On a phone without One UI
+  the plugin reports `warningVolume` as two thirds of the maximum, and `btOutput` as `0`.
+- `playbackstate`: `appId`, `appTitle`, `appVersion`, `queueItemId`, `state`, `position`, `actions`,
+  `speed`, `reserveSlotPrev`, `reserveSlotNext`, `customActions` (`index`, `name`, `action`,
+  `showOnWear`, `iconId`, `icon`). Without a session the plugin sends the values of an empty
+  `PlaybackState`: state `0`, position `0`, actions `0`, speed `1.0`, queue item `-1`.
+- `mediametadata`: `appId`, `appTitle`, `appVersion`, `mediaId`, `title`, `artist`, `album`, `duration`,
+  `albumArt` (base64 JPEG, 320 pixels on the plugin).
+- `queue`: `appId`, `appTitle`, `appVersion`, `queueTitle`, `queueCount`, `queue` of `queueItemId`,
+  `mediaId`, `title`, `subtitle`, `description`, `mediaUri`.
+- `media_app`: `appId`, `appTitle`, `appVersion`, `appIcon` (base64 PNG, 36 pixels on the plugin).
+- `app_response`: `appId`, `response`, `1` when a Samsung media app answered the plugin's broadcast and
+  `0` otherwise. The plugin has no path that sends `1` for another player: it sends `0` six seconds
+  after the key. The watch goes on at once on `0` and otherwise waits five seconds (`U0/f.D`, case 4).
+- `audio_output`: `audioOutputs`, one object per output with `id`, `type`, `address`, `isActive`,
+  `productName`, `isAudioOutputConnected`, `bluetoothDeviceBatteryLevel` (here numbers and booleans).
+  `type` is `AudioDeviceInfo.getType()`; the watch names 2, 3 and 22 "Phone" and shows `productName`
+  for the rest. The plugin lists the connected outputs of types 2, 3, 8, 22 and 26, then its bonded
+  Bluetooth devices as not connected.
+- `oneui_version`: `oneUIVersion`, empty on a phone without One UI.
+
+How the watch uses them (`M0/d`, `V0/b`, `V0/c`): its volume screen sends the absolute value it shows
+(`command` `0`), mute as `3` when the volume is above 0 and unmute as `4` at 0. It reads `state` `3` as
+playing, `6` as buffering and anything else as paused. It decodes the `icon` of each custom action
+before it looks at it, so an action without an `icon` member is dropped.
+
+Its volume dial has 15 positions (`VolumeControlViewModel`). While the maximum it was told is 15 or
+less, a position is a step of the phone. Above that, a position is worth `max / 15` steps, and it sends
+that product truncated (`A1.d`: `(int) (position * max / 15f)`). With the 25 steps of a Pixel that loses
+a position on most steps: position 7 sends 11, the answer 11 is position 6 again, and the dial springs
+back after each turn. So OpenBridge reports a phone with more than 15 steps with a maximum of 15
+([VolumeScale]), which is every position the dial has. Samsung phones have 15 steps, where the stock
+plugin reports them as they are.
+
+[VolumeScale]: ../../core/bridges/src/main/kotlin/org/openbridge/bridges/VolumeScale.kt
+
+### 5.3 The source picker and the crash of 13:24
+
+`SelectSourceActivity` is the picker between "This watch" and the phone. Choosing the phone with no
+session shown sends `remote_control` with `keyCode` `126` (play) and the package of the app the watch
+last controlled on the phone (`Q0/C.o`), waits for `app_response` or five seconds, then opens the
+phone's controls. With no node to send to, nothing happened.
+
+The crash (watch `dumpsys dropbox`, `system_app_crash` of 2026-11-29 13:24:10):
+`IllegalArgumentException: targetPackageName does not exist: app.symfonik.music.player`, from
+`MediaRouter2.getInstance(context, packageName)` in `Q0.B.b` ("ensureSuitableOutputConnected"), under
+`MediaControlTileService.onTileRequest` and `Q0.j.o`, the local backend's "resumePlayback". The tile's
+play or pause button runs it when the watch has no session info (`d1.i.k`).
+
+Two things on the watch had to come together, and neither comes from OpenBridge.
+
+1. The tile's use case (`h1.e`) decides local or remote once per process, when it is built, from the
+   session the watch shows then (`Q0.n.f802k`): local when the top session's `PlaybackInfo` says
+   `PLAYBACK_TYPE_LOCAL`. At 13:23:48, when that process started for the media tile, it said local. The
+   log of that moment is gone; the bridged session is remote whenever it is visible (the watch's media
+   app calls `setPlaybackToRemote` before `setActive`, `p072i2/W0.p` and `I4/g`), so another session was
+   on top. Which one is not known.
+2. The local backend's last app is the stored `LAST_MEDIA_APP` of the controller's preferences. It held
+   `app.symfonik.music.player`, a package the watch's package manager no longer has. Its boot history
+   (`dumpsys package`) shows Symfonik installed until October 2026 at least.
+
+With the control answered, the watch's remote backend gets the track and the state, the tile shows the
+session, and play or pause goes to the session. The two stored values are untouched.
+
+### 5.4 What OpenBridge does
+
+- `CompanionProfile.SAMSUNG_WATCH6_PLUGIN` advertises `w_apps_media_controller` (payload `s`), between
+  the watch extension's capability and `adaptive_media_bridging`, the S21's order.
+- `LegacyMediaControl` (core/datalayer, `media/LegacyMediaControl.kt`, `LegacyMessages.kt`, `json/Json.kt`)
+  is in the listener chain under the media bridge. It answers as in the table. `Json.kt` is a JSON reader
+  and writer written by hand, so the module stays free of Android classes.
+- It follows the plugin where the plugin reads Android and says so where it differs:
+  - `app_response` goes out at once with `0`, after the key was given to the session.
+  - After a `control_volume` the new volume follows as a notify, in place of the plugin's listener.
+    A notify is sent only when its data changed since the last one, as the plugin's validators have it.
+  - `block_list` is not answered, so the watch keeps its own list.
+- `AndroidLegacyMediaHost` (core/bridges) is the phone's side over the active session that
+  `ActiveMediaSession` follows: the volume of the media stream on the dial's scale ([VolumeScale]),
+  the outputs the phone has connected (`AudioManager.getDevices`), the session's track, state and
+  queue. `selectAudioOutput` does nothing: Android has no public call to route another app's player
+  between outputs, and the plugin does nothing there on a phone without One UI either.
+- `AudioChanges` (core/bridges) listens to the system's volume and stream-device broadcasts for the
+  media stream, as the plugin does, and to Android's audio device callback. `CompanionEngine` pushes the
+  volume or the outputs 250 ms after the last of a burst, when the watch is on and asked for it.
+- `AndroidManifest.xml` gained `MODIFY_AUDIO_SETTINGS`. The volume calls of the media bridge need it.
+- The switch "Media control" turns this off with the media bridge: nothing is answered and nothing runs.
+
+Tests: `LegacyMediaControlTest` (18, the watch's requests of 17:05 against a loopback link),
+`LegacyMessagesTest` (11, the builders' output), `JsonTest` (7), `AndroidLegacyMediaHostTest` (3),
+`VolumeScaleTest` (3).
+
+### 5.5 Hardware run of 2026-11-29, 18:13 to 18:27
+
+Pixel 10a with `com.juananzzz.resonus` 0.8.8 paused, Galaxy Watch6 Classic on the user's wrist. The
+build on the Pixel was `94d895f7…`: `main` at `6206724`, the health branch `bfc40e3` and this branch at
+`e17146c`, merged in the local branch `t3/combined-volume-health` so that the health thread's build was
+not taken off the phone. Evidence: `captures/2026-11-29_media-volume-audio-source/` on the desktop
+(`watch-logcat-legacy1.log`, `watch-logcat-legacy4.log`, `watch-logcat-legacy5.log`,
+`watch-media-controller-1814.png`, `watch-select-source-1826.png`, `pixel-172219-legacy.frames.csv`).
+
+**The node.** With the media controller opened at 18:13:08: `CAPABILITY node list count : 1`, then
+`connected deviceId is changed 2a83c3b1 -> 23e5c93d`, `reconnect with mobile: OpenBridge`, and its
+requests from then on went to `23e5c93d`. The three it had sent to the old node just before were lost.
+After the next install (18:22) a new process started with `23e5c93d` as its saved node.
+
+**Answers.** `volume` as the response to the watch waking and to its `volume` get, `oneui_version`,
+and `audio_output` as a notify: `ReceivedMessageAudioOutputData(id=3, productName='Pixel 10a', type=2,
+isActive=true)`. The controller's "Media playback devices" picker then showed `Phone / Resonus` above
+`Watch / Resume playback`; before, the phone had no app there.
+
+**The dial.** At 18:24:28 the volume screen drew the phone's 10 of 25 as position 6. One step of the
+crown: `progressbar -> setVolume to 5`, then on the wire
+`{"msgId":"control_volume","msgType":"1","data":{"appId":"com.juananzzz.resonus","command":"0","value":"5"}}`;
+the phone went to 8, OpenBridge sent `volume` `5` as a notify, and the dial stayed at 5. The user then
+turned the crown up and down on the wrist: the frame dump of that session holds 29 `control_volume`,
+positions 0 to 9, each answered by the notify with the same position, and none answered by a jump back.
+It also holds four notifies with no command before them (position 2): the phone's volume changed on
+the phone, and its volume dialog showed at 18:25:26 and 18:25:36 (by what key was not determined). So
+the push from the phone works.
+
+OpenBridge sent 73 `volume` in that session for 29 commands: the answer to each, then one or two pushes
+that the phone's own volume broadcasts caused a moment later. Since then a notify goes out only when
+its data differs from the last one sent, as the stock plugin's validators have it.
+
+Not seen on the watch: a `remote_control` with its `app_response` (the picker sends it only when it
+resumes the phone without a session shown, and it asked for nothing of the kind in this run), the mute
+commands, and the `playbackstate`, `mediametadata` and `queue` gets (it sent none this time; they are
+covered by the unit test against its message format). The watch's wireless debugging went off at 18:27,
+so its log of the end of the run and its crash list after it were not read.

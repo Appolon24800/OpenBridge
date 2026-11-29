@@ -73,8 +73,8 @@ class CompanionAdvertiserTest {
         watchOn(factory, watchListener)
         awaitState(manager) { it is SessionState.Connected }
 
-        val items = awaitItems(watchListener, 3)
-        assertEquals("wcs capability, media capability, trust", 3, items.size)
+        val items = awaitItems(watchListener, 4)
+        assertEquals("wcs capability, legacy media capability, media capability, trust", 4, items.size)
         val capability = items[0]
         assertEquals(
             "wear://0b1d9e00/capabilities/com.samsung.wearable.watch6plugin/9ca5170f381919dfe0446fcdab18b19a143b3163/wcs_extension%252Fwcs_extension_for_wearable",
@@ -87,24 +87,34 @@ class CompanionAdvertiserTest {
         assertFalse(capability.deleted!!)
         assertEquals(1L, capability.seqId)
         assertEquals(1_800_000_000_000L, capability.lastModified)
-        val media = items[1]
+        // In the order of the S21: its older media control, then the adaptive bridge (packets 1810, 1818, 1827).
+        val legacy = items[1]
+        assertEquals(
+            "wear://0b1d9e00/capabilities/com.samsung.wearable.watch6plugin/9ca5170f381919dfe0446fcdab18b19a143b3163/w_apps_media_controller",
+            legacy.uri,
+        )
+        assertEquals("s", legacy.data_!!.utf8())
+        assertEquals("com.google.android.gms", legacy.packageName)
+        assertEquals(2L, legacy.seqId)
+        val media = items[2]
         assertEquals(
             "wear://0b1d9e00/capabilities/com.samsung.wearable.watch6plugin/9ca5170f381919dfe0446fcdab18b19a143b3163/adaptive_media_bridging",
             media.uri,
         )
         assertEquals("s", media.data_!!.utf8())
         assertEquals("com.google.android.gms", media.packageName)
-        assertEquals(2L, media.seqId)
-        assertEquals("wear://0b1d9e00/trusted_packages", items[2].uri)
-        assertEquals(3L, items[2].seqId)
-        assertEquals(3L, store.current("0b1d9e00"))
+        assertEquals(3L, media.seqId)
+        assertEquals("wear://0b1d9e00/trusted_packages", items[3].uri)
+        assertEquals(4L, items[3].seqId)
+        assertEquals(4L, store.current("0b1d9e00"))
         // The phone writes its Connect and SyncStart first, then the records, as the S21 did.
-        assertEquals(listOf("connect", "sync_start", "set_data_item", "set_data_item", "set_data_item"), phoneWrites.toList())
+        assertEquals(listOf("connect", "sync_start", "set_data_item", "set_data_item", "set_data_item", "set_data_item"), phoneWrites.toList())
         assertEquals(
             listOf(
                 "capability wcs_extension/wcs_extension_for_wearable as com.samsung.wearable.watch6plugin (seq 1)",
-                "capability adaptive_media_bridging as com.samsung.wearable.watch6plugin (seq 2)",
-                "trusted_packages: com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension (seq 3)",
+                "capability w_apps_media_controller as com.samsung.wearable.watch6plugin (seq 2)",
+                "capability adaptive_media_bridging as com.samsung.wearable.watch6plugin (seq 3)",
+                "trusted_packages: com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension (seq 4)",
             ),
             lines.toList(),
         )
@@ -119,13 +129,13 @@ class CompanionAdvertiserTest {
         manager.connect(factory)
         watchOn(factory, watchListener)
         awaitState(manager) { it is SessionState.Connected }
-        assertEquals(3, awaitItems(watchListener, 3).size)
+        assertEquals(4, awaitItems(watchListener, 4).size)
 
         val watch = watches.last()
         watch.send(RootMessage(syncStart = syncStart()))
         watch.send(RootMessage(syncStart = syncStart()))
         Thread.sleep(200)
-        assertEquals("a repeated SyncStart must not publish again", 3, watchListener.items.size)
+        assertEquals("a repeated SyncStart must not publish again", 4, watchListener.items.size)
     }
 
     @Test
@@ -147,17 +157,17 @@ class CompanionAdvertiserTest {
         val advertiser = CompanionAdvertiser(profile, store, clock = { 7L })
 
         val first = phone(advertiser, advertised = 40L)
-        assertEquals(3, advertiser.publish(first.connection).size)
-        val firstItems = sentItems(first.link, 3)
-        assertEquals(listOf(41L, 42L, 43L), firstItems.map { it.seqId })
+        assertEquals(4, advertiser.publish(first.connection).size)
+        val firstItems = sentItems(first.link, 4)
+        assertEquals(listOf(41L, 42L, 43L, 44L), firstItems.map { it.seqId })
         assertTrue("a second publish on the same connection is refused", advertiser.publish(first.connection).isEmpty())
-        assertEquals(43L, store.current(NODE))
+        assertEquals(44L, store.current(NODE))
         first.connection.close()
 
-        // Next session: SyncStart advertises the stored 42, so the records continue above it.
+        // Next session: SyncStart advertises the stored 44, so the records continue above it.
         val second = phone(advertiser, advertised = store.current(NODE))
         advertiser.publish(second.connection)
-        assertEquals(listOf(44L, 45L, 46L), sentItems(second.link, 3).map { it.seqId })
+        assertEquals(listOf(45L, 46L, 47L, 48L), sentItems(second.link, 4).map { it.seqId })
     }
 
     @Test

@@ -180,8 +180,8 @@ class PluginHandshakeTest {
         // The handshake sends the burst. The advertiser publishes its records on the watch's SyncStart.
         assertEquals(
             listOf("handshake", "sync_start") + PluginHandshake.PATHS.map { "rpc:$it" } +
-                listOf("data:wcs_extension%252Fwcs_extension_for_wearable", "data:adaptive_media_bridging", "data:trusted_packages"),
-            awaitEvents(watch.events, 5 + PluginHandshake.PATHS.size),
+                listOf("data:wcs_extension%252Fwcs_extension_for_wearable", "data:w_apps_media_controller", "data:adaptive_media_bridging", "data:trusted_packages"),
+            awaitEvents(watch.events, 6 + PluginHandshake.PATHS.size),
         )
     }
 

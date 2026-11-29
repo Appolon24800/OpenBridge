@@ -12,8 +12,21 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.view.KeyEvent
 
-/** A custom action of the player: what it is called on the buttons, and the id the session knows it by. */
-public data class CustomActionInfo(val name: String, val action: String)
+/**
+ * A custom action of the player: what it is called on the buttons, and the id the session knows it by.
+ * [showOnWear] is whether the player said a watch shows it: "1", "0", or null when it said nothing.
+ */
+public data class CustomActionInfo(val name: String, val action: String, val showOnWear: String? = null)
+
+/** One item of a queue as the session lists it. [id] is `QueueItem.getQueueId()`. */
+public data class QueueItemInfo(
+    val id: Long,
+    val mediaId: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val description: String = "",
+    val mediaUri: String = "",
+)
 
 /** A media session snapshot of the phone: what is playing, where, and what the player can do. */
 public data class MediaState(
@@ -39,6 +52,17 @@ public data class MediaState(
     public val muted: Boolean = false,
     /** The album art as a JPEG of at most [ARTWORK_MAX_BYTES] bytes, or null when the player shows none. */
     public val artwork: ByteArray? = null,
+    /** `MediaMetadata.METADATA_KEY_MEDIA_ID`, empty when the player sets none. */
+    public val mediaId: String = "",
+    /** `PlaybackState.getActiveQueueItemId()`, -1 when the player names none. */
+    public val queueItemId: Long = -1L,
+    /** `PlaybackState.getPlaybackSpeed()`, 1 when the player has no state. */
+    public val speed: Float = 1f,
+    /** `PlaybackInfo.getPlaybackType()`: 1 the phone itself, 2 a remote group such as a cast speaker. */
+    public val playbackType: Int = 1,
+    /** The player asked a watch to keep a button free for skipping back, whatever its actions say. */
+    public val reserveSlotPrevious: Boolean = false,
+    public val reserveSlotNext: Boolean = false,
 ) {
     public companion object {
         public val EMPTY: MediaState = MediaState(false)
@@ -80,6 +104,9 @@ public interface MediaControllerPort {
 
     public fun isMuted(): Boolean
 
+    /** `PlaybackInfo.getPlaybackType()`: 2 when the session plays to a remote group, else 1. */
+    public fun playbackType(): Int = 1
+
     public fun seekTo(positionMillis: Long)
 
     /** One step forward or back in the current item. */
@@ -90,6 +117,9 @@ public interface MediaControllerPort {
     public fun customAction(action: String)
 
     public fun skipToQueueItem(index: Long)
+
+    /** The queue as the session lists it. Empty when it lists none or the port does not read it. */
+    public fun queue(): List<QueueItemInfo> = emptyList()
 }
 
 /** Source of the phone's active media session, replaceable by a JVM fake in tests. */
@@ -239,12 +269,29 @@ private class AndroidMediaControllerPort(
             applicationLabel = applicationLabel(packageName),
             playbackState = state,
             actions = playback?.actions ?: 0L,
-            customActions = playback?.customActions.orEmpty().map { CustomActionInfo(it.name?.toString().orEmpty(), it.action) },
+            customActions = playback?.customActions.orEmpty().map { CustomActionInfo(it.name?.toString().orEmpty(), it.action, showOnWear(it)) },
             volume = volume(),
             maxVolume = max,
             muted = isMuted(),
             artwork = artworkOf(metadata),
+            mediaId = metadata?.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty(),
+            queueItemId = playback?.activeQueueItemId ?: -1L,
+            speed = playback?.playbackSpeed ?: 1f,
+            playbackType = playbackType(),
+            reserveSlotPrevious = reserveSlot(playback, RESERVE_SLOT_PREVIOUS),
+            reserveSlotNext = reserveSlot(playback, RESERVE_SLOT_NEXT),
         )
+    }
+
+    /** Whether the player asked a watch to keep a button free for a skip (`android.media.playback.ALWAYS_RESERVE_SPACE_FOR.*`). */
+    private fun reserveSlot(playback: PlaybackState?, key: String): Boolean =
+        playback?.extras?.getBoolean(key, false) == true || playback?.extras?.getBoolean(LEGACY_RESERVE_SLOTS[key].orEmpty(), false) == true
+
+    /** Whether the player said a watch shows a custom action (`android.support.wearable.media.extra.CUSTOM_ACTION_SHOW_ON_WEAR`). */
+    private fun showOnWear(action: PlaybackState.CustomAction): String? {
+        val extras = action.extras ?: return null
+        if (!extras.containsKey(SHOW_ON_WEAR)) return null
+        return if (extras.getBoolean(SHOW_ON_WEAR, false)) "1" else "0"
     }
 
     /**
@@ -288,6 +335,23 @@ private class AndroidMediaControllerPort(
 
     override fun maxVolume(): Int = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
 
+    /** `PlaybackInfo.getPlaybackType()` of the session: 2 when it plays to a remote group, else 1. */
+    override fun playbackType(): Int = runCatching { controller.playbackInfo?.playbackType }.getOrNull() ?: 1
+
+    override fun queue(): List<QueueItemInfo> = runCatching {
+        controller.queue.orEmpty().map { item ->
+            val description = item.description
+            QueueItemInfo(
+                id = item.queueId,
+                mediaId = description.mediaId.orEmpty(),
+                title = description.title?.toString().orEmpty(),
+                subtitle = description.subtitle?.toString().orEmpty(),
+                description = description.description?.toString().orEmpty(),
+                mediaUri = description.mediaUri?.toString().orEmpty(),
+            )
+        }
+    }.getOrDefault(emptyList())
+
     override fun setVolume(volume: Int) {
         val manager = audio ?: return
         manager.setStreamVolume(AudioManager.STREAM_MUSIC, volume.coerceIn(0, manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
@@ -317,3 +381,16 @@ private class AndroidMediaControllerPort(
 
     override fun skipToQueueItem(index: Long) = controller.transportControls.skipToQueueItem(index)
 }
+
+/** Where the watch's media app reads a player's request to keep a button free for a skip (`R3/f` of WearMediaSessions). */
+private const val RESERVE_SLOT_PREVIOUS: String = "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_PREVIOUS"
+private const val RESERVE_SLOT_NEXT: String = "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_NEXT"
+
+/** The names the stock phone plugin reads the same request under (`SMediaConstants.EXTRA_RESERVE_SLOT_*`). */
+private val LEGACY_RESERVE_SLOTS: Map<String, String> = mapOf(
+    RESERVE_SLOT_PREVIOUS to "android.support.wearable.media.extra.RESERVE_SLOT_SKIP_TO_PREVIOUS",
+    RESERVE_SLOT_NEXT to "android.support.wearable.media.extra.RESERVE_SLOT_SKIP_TO_NEXT",
+)
+
+/** The extra with which a player says a watch shows one of its custom actions (`SMediaConstants.EXTRA_CUSTOM_ACTION_SHOW_ON_WEAR`). */
+private const val SHOW_ON_WEAR: String = "android.support.wearable.media.extra.CUSTOM_ACTION_SHOW_ON_WEAR"
