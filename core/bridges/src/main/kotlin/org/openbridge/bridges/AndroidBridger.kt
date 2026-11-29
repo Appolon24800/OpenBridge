@@ -40,6 +40,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Source of the mapping: the Watch6 plugin SDK's parser (`C0888fr`, 2026-11-29). It reads the same
  * extras. What is left out on purpose are icons (assets) and the actions of the wearable extender.
  *
+ * An app the [filter] does not allow sends nothing; what it had on the watch is removed by [refresh].
+ *
  * All methods may be called from any thread. [listenerConnected], [posted] and [removed] come from the
  * notification listener; the two [BridgerPublisher.Host] methods run on the publisher's action thread.
  */
@@ -50,12 +52,18 @@ public class AndroidBridger(
     private val ownPackage: String,
     /** Dismisses the phone notification with this system key (the listener's `cancelNotification`). */
     private val dismiss: (String) -> Unit,
+    /** The per-app switches. An app that is not allowed sends nothing. */
+    private val filter: NotificationFilter = NotificationFilter { true },
     private val log: (String) -> Unit = {},
 ) : BridgerPublisher.Host {
 
     init {
         publisher.host = this
     }
+
+    /** The bound listener, while there is one. */
+    @Volatile
+    private var service: NotificationListenerService? = null
 
     private class Targets(
         val contentIntent: PendingIntent?,
@@ -67,6 +75,7 @@ public class AndroidBridger(
 
     /** From `NotificationListenerService.onListenerConnected`: every notification now on the phone. */
     public fun listenerConnected(service: NotificationListenerService) {
+        this.service = service
         val ranking = service.currentRanking
         val items = ArrayList<BridgerItem>()
         val live = HashSet<String>()
@@ -78,6 +87,20 @@ public class AndroidBridger(
         // A notification that came and went while no listener was bound has no PendingIntents to keep.
         targets.keys.retainAll(live)
         publisher.listenerReady(items)
+    }
+
+    /** From `onListenerDisconnected`: nothing can be listed again until a listener is bound. */
+    public fun listenerDisconnected() {
+        service = null
+    }
+
+    /**
+     * The per-app switches changed. Lists the phone's notifications again: an app that was switched off
+     * has its notifications removed on the watch, one that was switched on sends what is on the phone.
+     */
+    public fun refresh() {
+        val bound = service ?: return
+        listenerConnected(bound)
     }
 
     /** From `onNotificationPosted`. Does nothing for a notification that is not bridged. */
@@ -170,6 +193,7 @@ public class AndroidBridger(
         val notification = sbn.notification
         val flags = notification.flags
         if (sbn.packageName == ownPackage) return null
+        if (!filter.allows(sbn.packageName)) return null
         if (flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0) return null
         // The framework's own "do not show this anywhere else" flag.
         if (flags and Notification.FLAG_LOCAL_ONLY != 0) return null
