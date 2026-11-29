@@ -478,27 +478,34 @@ and the heart rate row at `S/defpackage/bb.java:96-108`.
 The watch's own capability says `blob_compression` true. The stock phone's value is unknown. The phone's
 value also decides how the watch reads blobs the phone sends (`S/defpackage/jj6.java:357-372`).
 
-### 4.6 Health Connect record types (inferred)
+### 4.6 Health Connect record types
 
-The record type names come from the public Health Connect SDK, not from code on disk.
+As OpenBridge writes them since 2026-11-29 18:48 (`HealthConnectWriter` in the app). The client is
+`androidx.health.connect:connect-client:1.1.0`. Every record has the watch as its device and OpenBridge
+as its data origin, which Health Connect decides. One row of the watch gives these records:
 
-| Wire | Health Connect record | Notes |
+| Wire | Health Connect records | Read from the row |
 | --- | --- | --- |
-| `com.samsung.shealth.tracker.pedometer_step_count` (`count`, `distance`, `calorie`) | `StepsRecord`, `DistanceRecord`, `ActiveEnergyBurnedRecord` | units not in the code: steps, inferred meters and kcal |
-| `com.samsung.shealth.tracker.heart_rate` (`heart_rate`, `start_time`, `end_time`) | `HeartRateRecord` | one row is a sample or a bin: check `duration` and `binning_data` on a capture |
-| `com.samsung.shealth.tracker.oxygen_saturation` (`spo2`) | `OxygenSaturationRecord` | unit inferred percent |
-| `com.samsung.health.respiratory_rate` (`average`) | `RespiratoryRateRecord` | |
-| `com.samsung.health.hrv` | `HeartRateVariabilityRmssdRecord` only if the blob holds RMSSD | blob format not read |
-| `com.samsung.shealth.sleep` with `sleep_combined`, `sleep_data` | `SleepSessionRecord` with `SleepStage`s | stage mapping not read; `com.samsung.health.sleep_stage` is not sent |
-| `com.samsung.shealth.exercise` | `ExerciseSessionRecord` | `exercise_type` codes not read here |
-| `com.samsung.health.floors_climbed` | `FloorsClimbedRecord` | has a `raw_data` blob |
-| `com.samsung.health.skin_temperature` | `SkinTemperatureRecord` or `BodyTemperatureRecord` | inferred |
-| `com.samsung.health.water_intake` | `HydrationRecord` | |
-| `com.samsung.health.weight`, `height` | `WeightRecord`, `HeightRecord` | |
-| `deleted_data` rows | delete by `datauuid` through a local map | no id on the wire for the Health Connect record |
+| `com.samsung.shealth.tracker.pedometer_step_count` | `StepsRecord` (rows with steps), `DistanceRecord` (`distance`, meters), `ActiveCaloriesBurnedRecord` (`calorie`, kcal) | `calorie` is the active energy of the bin: a bin without steps has 0 |
+| `com.samsung.shealth.tracker.heart_rate` | `HeartRateRecord`, one sample a minute from `binning_data` (`heart_rate`), or the `heart_rate` of the row | bpm |
+| `com.samsung.health.hrv` | one `HeartRateVariabilityRmssdRecord` a sample, from `rmssd` in `binning_data` | milliseconds, those in 1 to 200 (the range Health Connect accepts) |
+| `com.samsung.shealth.tracker.oxygen_saturation` | one `OxygenSaturationRecord` a sample, from `spo2` in `binning` | percent |
+| `com.samsung.health.respiratory_rate` | one `RespiratoryRateRecord` a sample, from `binning_data` | a minute, zeros left out |
+| `com.samsung.health.skin_temperature` | `SkinTemperatureRecord` where the phone's Health Connect has it (Android 16 QPR2 and later, `FEATURE_SKIN_TEMPERATURE`), else nothing | `temperature` of the row as the baseline, each `mean` of `binning_data` as a delta from it at the wrist. The watch sends no baseline: the mean of the night stands in for it. The record ends a millisecond after its last sample, which starts when the night ends: Health Connect refuses a sample at the end of the record |
+| `com.samsung.shealth.sleep` | `SleepSessionRecord` from `start_time` to `end_time`, one stage `STAGE_TYPE_UNKNOWN` | the chunk carries no stages |
+| `com.samsung.shealth.exercise` | `ExerciseSessionRecord` (`exercise_type`, table in watch-metrics.md section 5), `ActiveCaloriesBurnedRecord` (`calorie`), `HeartRateRecord` (`heart_rate` in `live_data`, a sample a second) | |
+| `com.samsung.health.floors_climbed` | `FloorsClimbedRecord` (`floor`) | |
+| `com.samsung.health.weight` | `WeightRecord` (`weight`, kg), `BodyFatRecord` (`body_fat`, percent), `BasalMetabolicRateRecord` (`basal_metabolic_rate`, kcal a day) | a body composition row carries the three |
+| `com.samsung.health.height` | `HeightRecord` (`height`, cm) | |
+| `deleted_data` rows | the records of the row, by the ids Health Connect returned | by `datauuid` through the store |
 
-Every record shows OpenBridge as its data origin. The stress, sleep stage and exercise type codes need
-the watch's lookup tables, which were not read in this pass.
+The constructors of the client check the times of a record, and Health Connect checks the values at
+the write. A record refused there is left out and counted; it does not stop the row.
+
+Not written: stress (no record type in Health Connect), the daily summaries, `com.samsung.health.movement`
+(`activity_level` by ten minutes), water (the table was empty in the capture, so its columns were not
+read), the sleep stages (not sent). Every record shows the watch as its device: the model is the
+`model_number` of the watch's capability.
 
 ## 5. Minimal recipe for the phone side
 
@@ -647,7 +654,7 @@ from `com.samsung.wear.app.shealth.home`. None was read. OpenBridge leaves them 
 | Why does a run the phone asks for send no chunk? | Settled 2026-11-29 17:56: the channel protocol of OpenBridge's transport (section 6a, message-catalog 9.4). | done |
 | Is the first chunk a channel or a message? | Settled: a channel, 12 packets of at most 64000 bytes, each acked. | done |
 | What do `binning_data`, `live_data` and the other blobs contain? | Seen on real rows: gzip over Base64, inflated to JSON by name (`heart_rate`, `score`, `rmssd`, `floor`). `live_data` of a workout was not inflated yet. | `tools/health_trace.py --blobs` |
-| Does the phone's `REQUEST_DATA` with `last_sync_time` 0 resend everything after every reconnect? | Yes in practice: every run of 2026-11-29 started from 0 and the watch built the same 949 KB. The marking table is reset by the status check too. | a store of the rows (plan 3a.2, D3) gives the poll its last sync time |
+| Does the phone's `REQUEST_DATA` with `last_sync_time` 0 resend everything after every reconnect? | Yes in practice: every run of 2026-11-29 started from 0 and the watch built the same 949 KB. The marking table is reset by the status check too. Since 18:48 the app stores the `last_sync_time` of the last chunk it wrote and sends it in the poll and the run request. | A capture after a run that was written: the chunk of the next run must hold only what changed |
 | Is the first chunk a channel or a message? | Message under 92160 characters after compression, else channel (`S/defpackage/rlf.java:266`). | Log line `Message sent: <id>, node : ...` or `PERF_GMS openChannel() START` |
 | What do `binning_data`, `live_data`, `location_data` and the other blobs contain? | Inflated to text with `blob_compression` false, base64 of gzip with true. | First capture with `blob_compression` false |
 | How does the watch resume a data type cut across chunks? | Skip count and `_sync_status` filter both exist; the commit job is not decompiled. | A capture with more than one chunk; dedupe rows by `datauuid` meanwhile |
@@ -731,6 +738,7 @@ channel fix the first data chunk arrives whole. OpenBridge answers it, and keeps
 | The messages | `HealthEnvelope`, `HealthBodies`, `HealthCapability` in the same package | The envelope with its gzip body, the request and answer bodies, the capability JSON of the phone. The golden messages of section 3 are unit-tested against this code. |
 | The capture | `HealthCaptureLog` in the app | Writes every exchange of the sync, both directions and all three carriers, to `files/health/health-<time>.jsonl`, one JSON object per line with the bytes in Base64. The newest 20 files stay. `tools/health_trace.py` reads them. |
 | The state | `HealthStatus` in the app | The watch as it named itself, and the messages received, for the Watch screen. |
+| The rows, the store, the writer, the import, the screen | `HealthRows` in `core/datalayer/.../health/`; `HealthStore`, `HealthConnectWriter`, `HealthImport`, `HealthPermissionsRationaleActivity` in `app/.../health/`; `HealthScreen` | The data into Health Connect: section 9.1. |
 
 What `SamsungHealthSync` does, in the order it happens on a connection:
 
@@ -743,21 +751,20 @@ What `SamsungHealthSync` does, in the order it happens on a connection:
 3. Five seconds after the sync, when the watch sent no capability at all, it sends the capability as a
    request, to get the watch's.
 4. Once the capability went out, it sends `CHECK_STATUS` every 5 s, 24 times at most, and stops at the
-   first answer of the watch. The `last_sync_time` of the poll is 0 until the app has a store: a 0 makes
-   the watch send its whole window again at each run.
+   first answer of the watch. The `last_sync_time` of the poll is what `HealthImport` stored, 0 until a
+   chunk was written: a 0 makes the watch send its whole window again at the next run.
 5. It then asks the watch for a run with `REQUEST_DATA` (recipe step 10): the status check has reset
    the marking table, and only this request starts a run on it.
-5. It answers every `REQUEST` of the watch with `action` `REQUEST_DATA`, `SYNC_DATA` or `LOG_DATA` by a
+6. It answers every `REQUEST` of the watch with `action` `REQUEST_DATA`, `SYNC_DATA` or `LOG_DATA` by a
    `RESPONSE` `SUCCESS` with the same sequence, on the same path. The answer goes out after the app got
-   the message and the capture was written. With `acknowledge` off, nothing is answered and the watch
-   keeps its rows for the next run.
-6. `request(connection, action, lastSyncTime)` sends a request of the phone (recipe step 10). The
-   sync itself uses it for the run request after the status answer.
+   the message, the capture was written, and (for a chunk) `HealthImport` saved it: with `acknowledge`
+   off, nothing is answered and the watch keeps its rows for the next run.
+7. `request(connection, action, lastSyncTime)` sends a request of the phone (recipe step 10). The
+   sync itself uses it for the run request after the status answer, and `HealthImport` for "Sync now",
+   "Sync everything again" and the chunk after one that is not the last.
 
-Not done: a store of the rows by `datauuid` (the rows exist only in the capture files), the mapping into
-Health Connect (section 4.6; the units are confirmed by the capture, the code tables of exercise type and
-sleep stage are not), the database export of step 11, and the twelve other tracker addresses the watch
-listens on.
+Not done: the database export of step 11, and the twelve other tracker addresses the watch listens on.
+The store of the rows and the mapping into Health Connect are section 9.1.
 
 The first capture, in order:
 
@@ -778,3 +785,60 @@ The first capture, in order:
 
 The first capture settles, in this order: which app key the watch takes, whether the data sync manager
 exists, whether the first chunk is a channel, what the blobs hold, and the units of the columns.
+
+### 9.1 The data into Health Connect (2026-11-29, 18:45 to 19:15)
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| The rows | `HealthRows` in `core/datalayer/.../health/` | Reads a chunk: the eleven tables OpenBridge writes, each row a `HealthEntry` (`datauuid`, `update_time`, `time_offset`, the value with its unit), and the deletions. Unit-tested against the rows of the capture of 17:56. |
+| The store | `HealthStore` in the app | SQLite `databases/health_store.db`: by `datauuid`, the `update_time` of the row and `<record type>:<id>` of each record written; the last sync time; a counter per record type. |
+| The writer | `HealthConnectWriter` in the app | `buildRecords` maps a row to its records (section 4.6; unit-tested with the constructors of the client). `write` inserts by batches of 100 and offers a refused batch one record at a time. A row that came again unchanged is a duplicate; a changed one has its records removed first. `delete` removes the records of a deleted row, `removeAll` every record of OpenBridge. |
+| The import | `HealthImport` in the app | The flow below. Its lines are in the app log and in logcat under `OpenBridgeHealth`. |
+| The permissions | manifest, `HealthPermissionsRationaleActivity` | The fifteen `android.permission.health.WRITE_*` permissions. The activity answers `VIEW_PERMISSION_USAGE` with the category `HEALTH_PERMISSIONS`, and `ACTION_SHOW_PERMISSIONS_RATIONALE`: Health Connect answers a request only for an app that has such an activity (`HealthPermissionReader.isRationaleIntentDeclared`, read in the APEX `com.android.healthfitness` of the API 36 image; the lookup uses `MATCH_DEFAULT_ONLY`, so the filters carry `DEFAULT` too). |
+| The screen | `HealthScreen` in the app, the tab "Health" | The permissions and the button that asks Health Connect, the write switch (`health_write`, on by default), the last sync, what is in Health Connect by record type, "Sync now", "Sync everything again", "Remove from Health Connect". |
+
+The path of a chunk:
+
+1. The sync hands a `SYNC_DATA` to `HealthImport` before it answers. The chunk is saved as
+   `files/health_inbox/<arrival>-<sequence>[-last].json`, its body as it was. When that fails,
+   `acknowledge` is false: the watch gets no answer and keeps its rows.
+2. The watch gets `SUCCESS` and commits the chunk. From then the phone holds the only copy.
+3. `HealthImport` drains the inbox in a coroutine. Nothing is written while the write switch is off or
+   the phone has no Health Connect: the chunk then only moves the last sync time. With a permission
+   missing the chunk waits. Otherwise every row is written and the chunk is deleted; a write that fails
+   in Health Connect leaves it for the next attempt. A chunk marked last moves the last sync time to its
+   `device_info[0].last_sync_time`, which the poll and the run request send from then on.
+4. A chunk that ends a run makes the runs before it obsolete: it was asked from the same last sync time
+   or an earlier one, so it holds their rows. Their chunks not written are dropped, and the inbox holds
+   one run at most.
+5. A run the phone asks for sends one chunk per request (section 2.6). When a chunk is not the last,
+   the next is asked for two seconds later, with the `last_sync_time` of the one before.
+
+What was seen:
+
+- Pixel, build `cb18e36b...` at 18:45: after the install the service reconnected, the run brought its
+  chunk (953824 characters), saved as `1795974352554-10036-last.json`, and
+  `Health Connect: 15 permission(s) missing, 1 chunk(s) wait` followed. The same with the builds at
+  18:48 and 19:12; each new chunk replaced the old one in the inbox.
+- A private emulator (`obhealth_test`, image `system-images;android-36;google_apis;x86_64`, created for
+  this and deleted after) with the chunk of 18:48 pushed into its inbox. The first request was refused
+  (`E PermissionsActivity: App should support rationale intent, finishing!`), which gave the intent
+  filters above. With them Health Connect showed its fifteen types, "Allow all" gave 15 of 15, and the
+  write ran from the `StartReceiver` of the install, with no screen open.
+- The first write crashed the process in the constructor of `SkinTemperatureRecord`
+  (`deltas can not be out of parent time range`), after 183 rows (714 records). The client wants every
+  sample strictly before the end of the record, and the last bin of a night starts when the night ends.
+  `buildRecords` now ends the record a millisecond later and counts a refused constructor instead of
+  letting it end the process; the next start wrote the other 334 rows as 2007 records.
+- The store then held 517 rows as 2721 records: steps 321, distance 321, active calories 340, heart
+  rate 160 (141 rows of the daily tracker and 19 workouts), HRV 994, oxygen 48, respiratory rate 493,
+  sleep 1, exercise 19, floors 18, weight 2, body fat 1, basal metabolic rate 1, height 1, skin
+  temperature 1. Nothing was refused. `last_sync_time` is 1795974510750.
+- Heartwood 1.2.0 on that emulator, with its read permissions: today 150 steps, 0.07 mi, 7 kcal active,
+  1,589 kcal in total; the week 4,413, 4,307, 2,343, 0, 250, 358 and 150 steps from Monday 23 November.
+  The rows of the chunk sum to the same (150 steps, 115.0 m and 7.4 kcal today). "Remove from Health
+  Connect" emptied the store and Heartwood showed "No data"; the same chunk pushed again wrote the
+  2721 records again.
+
+Not seen yet on the Pixel: the grant (another session held its device panel), the write there, and the
+run after a written one, which would show a `last_sync_time` other than 0 on the wire.
