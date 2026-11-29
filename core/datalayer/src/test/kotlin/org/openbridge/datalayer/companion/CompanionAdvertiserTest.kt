@@ -182,10 +182,10 @@ class CompanionAdvertiserTest {
         )
 
         val first = phone(advertiser, advertised = 0L)
-        assertEquals(4, advertiser.publish(first.connection).size)
-        val items = sentItems(first.link, 4)
-        assertEquals(listOf(1L, 2L, 3L, 4L), items.map { it.seqId })
-        val health = items[2]
+        assertEquals(5, advertiser.publish(first.connection).size)
+        val items = sentItems(first.link, 5)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), items.map { it.seqId })
+        val health = items[3]
         assertEquals(
             "wear://23e5c93d/capabilities/com.sec.android.app.shealth/9741a0f330dc2e8619b76a2597f308c37dbe30a2/samsung_health_wearable_interaction_protocol",
             health.uri,
@@ -195,21 +195,22 @@ class CompanionAdvertiserTest {
         assertEquals("com.google.android.gms", health.packageName)
         assertEquals(AppIdentity.GMS.signatureDigest, health.signatureDigest)
         assertEquals("23e5c93d", health.source)
-        assertEquals("wear://23e5c93d/trusted_packages", items[3].uri)
+        assertEquals("wear://23e5c93d/trusted_packages", items[4].uri)
         assertEquals(
             listOf(
                 "com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension",
                 "com.sec.android.app.shealth trusts com.samsung.android.wear.shealth",
             ),
-            trustRules(items[3].data_!!),
+            trustRules(items[4].data_!!),
         )
         assertEquals(
             listOf(
                 "capability wcs_extension/wcs_extension_for_wearable as com.samsung.wearable.watch6plugin (seq 1)",
-                "capability adaptive_media_bridging as com.samsung.wearable.watch6plugin (seq 2)",
-                "capability samsung_health_wearable_interaction_protocol as com.sec.android.app.shealth (seq 3)",
+                "capability w_apps_media_controller as com.samsung.wearable.watch6plugin (seq 2)",
+                "capability adaptive_media_bridging as com.samsung.wearable.watch6plugin (seq 3)",
+                "capability samsung_health_wearable_interaction_protocol as com.sec.android.app.shealth (seq 4)",
                 "trusted_packages: com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension, " +
-                    "com.sec.android.app.shealth trusts com.samsung.android.wear.shealth (seq 4)",
+                    "com.sec.android.app.shealth trusts com.samsung.android.wear.shealth (seq 5)",
             ),
             lines.toList(),
         )
@@ -217,12 +218,12 @@ class CompanionAdvertiserTest {
         // Without extras, on the next connection, the records are the profile's own again.
         val plain = CompanionAdvertiser(profile, store, clock = { 1L })
         val second = phone(plain, advertised = store.current(NODE))
-        assertEquals(3, plain.publish(second.connection).size)
-        val secondItems = sentItems(second.link, 3)
-        assertEquals(listOf(5L, 6L, 7L), secondItems.map { it.seqId })
+        assertEquals(4, plain.publish(second.connection).size)
+        val secondItems = sentItems(second.link, 4)
+        assertEquals(listOf(6L, 7L, 8L, 9L), secondItems.map { it.seqId })
         assertEquals(
             listOf("com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension"),
-            trustRules(secondItems[2].data_!!),
+            trustRules(secondItems[3].data_!!),
         )
     }
 
