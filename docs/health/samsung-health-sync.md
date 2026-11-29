@@ -5,8 +5,10 @@ Recorded 2026-11-29 by a research pass over the watch's Samsung Health app
 this protocol was ever captured. Every statement about message contents comes from decompiled code, and three
 coroutines of the sync did not decompile (listed in `N` under "What could not be read"). Raw extracts with line numbers:
 `analysis/health/samsung-health-sync-notes.md`, alias `N` below. OpenBridge implements the phone side
-since 2026-11-29 (section 9); it has not run on the watch yet. The list of what the sync carries, metric by
-metric, is [watch-metrics.md](watch-metrics.md).
+since 2026-11-29 (section 9) and ran it on the watch the same day (section 6a): the capability exchange,
+the answers and the requests of the phone work on the wire; a run the phone asks for is accepted and
+sends no chunk yet. The list of what the sync carries, metric by metric, is
+[watch-metrics.md](watch-metrics.md).
 
 Aliases used in the evidence column:
 
@@ -554,7 +556,10 @@ Steps in order. Values that depend on the session are in capitals.
    window again at the next run. Send it every 5 s until the watch answers, 24 times at most. Repeat it
    after every reconnect. OpenBridge starts the poll once it sent its capability and stops it at the
    first `RESPONSE` with the action `CHECK_STATUS`; its `lastSyncTime` is what the app's store answers,
-   and 0 until there is a store.
+   and 0 until there is a store. The status check resets the marking table of the watch and starts no
+   run (`y38.java:1595-1599`, `876-912`). The run the watch starts by itself at the connect comes before
+   that reset and finds the table empty, so it sends nothing. OpenBridge therefore sends the
+   `REQUEST_DATA` of step 10 right after the status answer.
 5. Answer the `CHECK_STATUS`. The watch answers by itself with a `RESPONSE` that has the same `PSEQ` and
    `message_info[0]` `action` `CHECK_STATUS`, `result` `SUCCESS`. Nothing to send.
 6. Answer `REQUEST_DATA`. The watch sends a `REQUEST` with `action` `REQUEST_DATA` and its
@@ -601,13 +606,40 @@ capability as a response 5 s after the sync, and the watch takes the node from t
 | Kids mode | Other protocol on `/samsung_health/restricted_message`, not read | `S/defpackage/rlf.java:123-189` |
 | The other 6 module addresses with a listener on `/samsung_health/wearable_message` | Not read. The watch may send requests to them once connected. | section 2.3 |
 
+## 6a. First capture, 2026-11-29 at 17:25 and 17:29
+
+Record with the timelines: [status/2026-11-29-health-sync-first-capture.md](../../status/2026-11-29-health-sync-first-capture.md).
+Captures under `captures/2026-11-29_health-sync/`. The watch was not on ADB, so everything is from the
+phone.
+
+| Settled | How |
+| --- | --- |
+| The watch takes option B: the record under `com.sec.android.app.shealth` with the trust item, and the messages sent as that app. | The watch's Samsung Health sent its capability request 2.8 s after the handshake of the first connection, and answered every message of the phone. |
+| The data sync manager exists and answers. | `CHECK_STATUS` answered `SUCCESS` in 2.7 s, then in 0.2 s. |
+| A run the phone asks for is accepted. | `REQUEST_DATA` answered `SUCCESS` in 0.14 s. |
+| The watch keeps the phone's capability across connections and sends no request then. OpenBridge's probe (a capability request 5 s after the sync) gets its capability. | Second connection. |
+| The watch's real capability: 38 keys in `tracker_feature`, a `request_data_manifest` with a duration and a query per data type, `device_type` 10059, `device_category` 107. | First line of the first capture |
+
+Open: the accepted run sends no chunk in 150 s. No `SYNC_DATA`, no channel. Three candidates from the
+code: the marking table is still empty when the chunk step reads it (`nf4.java:267-272`); the flow
+manager still counts the run of the connect as in progress, so the request of the phone waits for a
+watchdog of 120 s that only a later request triggers (`ge2.java:38-59`, `250-275`); or the chunk step
+waits on something else. The second connection sent no `REQUEST_DATA` from the watch at all, which
+points to the second. The watch's logcat settles it: the tags are in the status record.
+
+Three other modules of the watch speak on the same path once the node is connected, each to its own
+counterpart address: `wearing_status` requests from `com.samsung.wear.app.shealth.wearableframework`,
+an `Exercising_Status` notice from `com.samsung.tizengear.app.shealth.sport`, and `common_data_request`
+from `com.samsung.wear.app.shealth.home`. None was read. OpenBridge leaves them alone.
+
 ## 7. Open questions
 
 | Question | What is known | How to settle it |
 | --- | --- | --- |
-| Which app key does the watch accept from OpenBridge: its own (option A) or only the trusted peer (option B)? | Play services scopes records by app key and mutual trust (`G/defpackage/dgin.java:449-489`). The WCS extension accepted a record under the plugin key with a trust item. | First capture: the log line `capabilityChangeEvent checkSamsungHealthCapability` (section 8) appears or not |
+| Which app key does the watch accept from OpenBridge: its own (option A) or only the trusted peer (option B)? | Settled 2026-11-29: option B (section 6a). Play services scopes records by app key and mutual trust (`G/defpackage/dgin.java:449-489`). | done |
 | Does the watch's listener get messages sent as `com.samsung.android.wear.shealth`? | The manifest filter is the path prefix only (`M:2526-2533`). | Send the capability of step 3 as `REQUEST_CAPABILITY` and look for the watch's response |
-| Does the data sync manager exist when OpenBridge connects? | Created by a screen, a local write with a connected node, or a message for the sync manager (section 1.4). | `CHECK_STATUS` poll of step 4; log line `DataSyncManager init()` |
+| Does the data sync manager exist when OpenBridge connects? | Settled 2026-11-29: yes, it answers the poll (section 6a). Created by a screen, a local write with a connected node, or a message for the sync manager (section 1.4). | done |
+| Why does a run the phone asks for send no chunk? | The request is answered `SUCCESS`; nothing follows in 150 s (section 6a). Three candidates in the code. | The watch's logcat on the tags of the status record: `DataSyncManager`, `DataMarkingTable`, `DataSyncHelper`, `ProcessSyncRequest` |
 | Is the first chunk a channel or a message? | Message under 92160 characters after compression, else channel (`S/defpackage/rlf.java:266`). | Log line `Message sent: <id>, node : ...` or `PERF_GMS openChannel() START` |
 | What do `binning_data`, `live_data`, `location_data` and the other blobs contain? | Inflated to text with `blob_compression` false, base64 of gzip with true. | First capture with `blob_compression` false |
 | How does the watch resume a data type cut across chunks? | Skip count and `_sync_status` filter both exist; the commit job is not decompiled. | A capture with more than one chunk; dedupe rows by `datauuid` meanwhile |
@@ -679,8 +711,8 @@ Reading the result:
 
 ## 9. What OpenBridge does (2026-11-29)
 
-Built and unit tested on 2026-11-29. Not run on the watch: the Pixel was detached when the build was
-ready. Nothing in this section was seen on the wire.
+Built and unit tested on 2026-11-29, and run on the watch at 17:25 and 17:29 (section 6a). The
+capability exchange, the answers and the requests of the phone are seen on the wire. No chunk yet.
 
 | Piece | Where | What it does |
 | --- | --- | --- |
@@ -702,12 +734,14 @@ What `SamsungHealthSync` does, in the order it happens on a connection:
 4. Once the capability went out, it sends `CHECK_STATUS` every 5 s, 24 times at most, and stops at the
    first answer of the watch. The `last_sync_time` of the poll is 0 until the app has a store: a 0 makes
    the watch send its whole window again at each run.
+5. It then asks the watch for a run with `REQUEST_DATA` (recipe step 10): the status check has reset
+   the marking table, and only this request starts a run on it.
 5. It answers every `REQUEST` of the watch with `action` `REQUEST_DATA`, `SYNC_DATA` or `LOG_DATA` by a
    `RESPONSE` `SUCCESS` with the same sequence, on the same path. The answer goes out after the app got
    the message and the capture was written. With `acknowledge` off, nothing is answered and the watch
    keeps its rows for the next run.
 6. `request(connection, action, lastSyncTime)` sends a request of the phone (recipe step 10). The
-   app does not call it yet.
+   sync itself uses it for the run request after the status answer.
 
 Not done: a store of the rows by `datauuid`, the mapping into Health Connect (section 4.6, which needs
 the units and the code tables of exercise type and sleep stage), the database export of step 11, and the
