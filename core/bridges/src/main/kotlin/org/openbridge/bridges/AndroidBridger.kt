@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.openbridge.bridges
 
+import android.annotation.SuppressLint
 import android.app.ActivityOptions
 import android.app.NotificationManager
 import android.app.Notification
@@ -146,6 +147,7 @@ public class AndroidBridger(
      * background, as the stock plugin does (its mode 1, MODE_BACKGROUND_ACTIVITY_START_ALLOWED, is not in
      * the public SDK, hence the number).
      */
+    @SuppressLint("WrongConstant") // the named constant is hidden; 1 is MODE_BACKGROUND_ACTIVITY_START_ALLOWED
     private fun send(pendingIntent: PendingIntent, fillIn: Intent) {
         val options = if (Build.VERSION.SDK_INT >= 34) {
             ActivityOptions.makeBasic().apply { setPendingIntentBackgroundActivityStartMode(1) }.toBundle()
