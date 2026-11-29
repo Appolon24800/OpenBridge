@@ -2,6 +2,7 @@ package org.openbridge.app.ui
 
 import org.openbridge.app.engine.ProxyStatus
 import org.openbridge.app.engine.ProxyStatusKind
+import org.openbridge.bridges.MediaState
 import org.openbridge.proxy.ActiveNetworkState
 import org.openbridge.datalayer.session.SessionState
 import org.openbridge.datalayer.session.isActive
@@ -51,6 +52,14 @@ fun formatBytes(bytes: Long): String {
     }
     return if (unit == 0) "${bytes.coerceAtLeast(0L)} ${units[0]}"
     else String.format(Locale.ROOT, "%.1f ${units[unit]}", scaled)
+}
+
+/** The line of the Media service on the home screen. */
+fun mediaLine(state: MediaState?, enabled: Boolean): String {
+    if (!enabled) return "Off"
+    if (state == null) return "No media session on the phone"
+    val what = state.title.takeIf { it.isNotBlank() } ?: state.applicationLabel.takeIf { it.isNotBlank() } ?: return "No media"
+    return (if (state.playing) "Playing: " else "Paused: ") + what
 }
 
 /**

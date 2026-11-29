@@ -56,6 +56,7 @@ fun HomeScreen(
     notificationAccess: () -> Boolean,
     onSelect: (Screen) -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenMedia: () -> Unit,
     onOpenInternet: () -> Unit,
     onOpenDeveloper: () -> Unit,
     onSetUpWatch: () -> Unit,
@@ -70,6 +71,9 @@ fun HomeScreen(
     val proxyEnabled by engine.proxy.enabled.collectAsStateWithLifecycle()
     val proxyStatus by engine.proxy.status.collectAsStateWithLifecycle()
     val developerMode by engine.developer.developerMode.collectAsStateWithLifecycle()
+    val mediaEnabled by engine.mediaSettings.enabled.collectAsStateWithLifecycle()
+    val media by engine.media.media.collectAsStateWithLifecycle()
+    val mediaState = media.port?.snapshot()
     // System state, re-read whenever the screen resumes (the user may come back from system settings).
     var listenerEnabled by remember { mutableStateOf(notificationAccess()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { listenerEnabled = notificationAccess() }
@@ -128,10 +132,10 @@ fun HomeScreen(
             )
             ServiceLine(
                 title = "Media control",
-                detail = "Not available yet",
-                checked = false,
-                enabled = false,
-                onCheckedChange = {},
+                detail = mediaLine(mediaState, mediaEnabled),
+                checked = mediaEnabled,
+                onCheckedChange = engine.mediaSettings::setEnabled,
+                onClick = onOpenMedia,
             )
             ServiceLine(
                 title = "Internet over Bluetooth",

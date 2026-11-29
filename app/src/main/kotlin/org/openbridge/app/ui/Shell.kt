@@ -16,7 +16,12 @@ import org.openbridge.app.engine.CompanionEngine
 import org.openbridge.app.scan.WatchScanner
 
 /** The tabs at the bottom of the shell. The Developer screen has none. */
-private val TABS = listOf(Screen.Watch to "Watch", Screen.Notifications to "Notifications", Screen.Internet to "Internet")
+private val TABS = listOf(
+    Screen.Watch to "Watch",
+    Screen.Notifications to "Notifications",
+    Screen.Media to "Media",
+    Screen.Internet to "Internet",
+)
 
 /**
  * The navigation shell: the screen of the router, the system back gesture, and the tabs at the bottom.
@@ -48,6 +53,7 @@ fun OpenBridgeShell(
                 notificationAccess = notificationAccess,
                 onSelect = router::openTab,
                 onOpenNotifications = { router.open(Screen.Notifications) },
+                onOpenMedia = { router.open(Screen.Media) },
                 onOpenInternet = { router.open(Screen.Internet) },
                 onOpenDeveloper = { router.open(Screen.Developer) },
                 onSetUpWatch = { router.open(Screen.Setup) },
@@ -69,6 +75,11 @@ fun OpenBridgeShell(
                 onOpenBluetoothSettings = onOpenBluetoothSettings,
                 onRequestNearbyPermission = onRequestNearbyPermission,
                 onDone = { router.back() },
+            )
+            Screen.Media -> MediaScreen(
+                engine = engine,
+                onSelect = router::openTab,
+                onBack = { router.back() },
             )
             Screen.Internet -> InternetScreen(
                 engine = engine,

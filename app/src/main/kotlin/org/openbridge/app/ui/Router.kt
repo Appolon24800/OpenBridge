@@ -11,6 +11,8 @@ enum class Screen {
 
     Notifications,
 
+    Media,
+
     Internet,
 
     /** Set up a watch: the bonded watches, system pairing, the permissions. Shown on top of the shell. */

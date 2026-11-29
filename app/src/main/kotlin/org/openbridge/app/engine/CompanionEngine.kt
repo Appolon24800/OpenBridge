@@ -7,15 +7,23 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import org.openbridge.app.service.CompanionService
 import org.openbridge.app.service.WatchNotificationListener
 import org.openbridge.bridges.ActiveMediaSession
 import org.openbridge.bridges.AndroidBridger
+import org.openbridge.bridges.AndroidMediaHost
 import org.openbridge.bridges.AndroidMediaSessionSource
 import org.openbridge.bridges.NotificationAppRules
 import org.openbridge.datalayer.bridger.BridgerPublisher
 import org.openbridge.datalayer.companion.CompanionAdvertiser
 import org.openbridge.datalayer.companion.CompanionProfile
+import org.openbridge.datalayer.media.MediaBridge
+import org.openbridge.datalayer.media.MediaCommand
 import org.openbridge.datalayer.session.CsvFrameDump
 import org.openbridge.datalayer.session.FrameDirection
 import org.openbridge.datalayer.session.FrameListener
@@ -25,6 +33,9 @@ import org.openbridge.transport.TransportLogger
 import org.openbridge.transport.TransportListener
 import org.openbridge.transport.bt.SamsungAdvertisement
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Wires the owners to the data layer. There is one per process (OpenBridgeApp).
@@ -60,6 +71,22 @@ class CompanionEngine(context: Context) {
         onEnabledChanged = { enabled -> if (enabled) bridger.refresh() else bridgerPublisher.clear() },
     )
 
+    val mediaSettings = MediaSettings(settings, log)
+
+    /** The phone's side of the media bridge: the active session and its controls. */
+    val mediaHost = AndroidMediaHost { media.media.value.port }
+
+    /**
+     * Media control from the watch (docs/samsung/media-bridge.md). It is the last link of the listener
+     * chain: the companion advertiser and the notification bridge look at a request first.
+     */
+    val mediaBridge = MediaBridge(
+        owner = CompanionProfile.SAMSUNG_PLUGIN,
+        host = mediaHost,
+        enabled = { mediaSettings.enabled.value },
+        log = log.infoLine(),
+    )
+
     /**
      * The phone's notifications on the watch. It is in the listener chain below the companion advertiser,
      * so it syncs after the capability records, as the stock plugin sends its items after its records.
@@ -69,7 +96,7 @@ class CompanionEngine(context: Context) {
         seqIds = developer.seqIds,
         store = PrefsKeyValueStore(appContext.getSharedPreferences(BRIDGER_PREFS, Context.MODE_PRIVATE)),
         nodeId = { developer.identity.value.nodeId },
-        delegate = object : TransportListener {},
+        delegate = mediaBridge,
         log = log.infoLine(),
     )
 
@@ -125,7 +152,15 @@ class CompanionEngine(context: Context) {
         logcat = { error, message -> Log.println(if (error) Log.WARN else Log.INFO, ProxyController.TAG, message) },
     )
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mediaPusher = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "openbridge-media-push").apply { isDaemon = true }
+    }
+    private var mediaPush: ScheduledFuture<*>? = null
+
     init {
+        // A change of the phone's media session goes to the watch, 250 ms after the last of a burst.
+        scope.launch { media.media.drop(1).collect { scheduleMediaPush() } }
         // Every frame, both directions, in the testserver's two-line console format.
         session.addFrameListener(
             FrameListener { e ->
@@ -133,6 +168,25 @@ class CompanionEngine(context: Context) {
                 log.log(kind, e.headerLine(HEX_CAP) + "\n    " + e.describe().take(DESCRIBE_CAP))
             },
         )
+    }
+
+    // ------------------------------------------------------------------ media
+
+    private fun scheduleMediaPush() {
+        synchronized(mediaPusher) {
+            mediaPush?.cancel(false)
+            mediaPush = mediaPusher.schedule({ session.connection?.let(mediaBridge::push) }, MEDIA_DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    /**
+     * Runs a media command on the phone's session, the way the watch's does, and tells the watch. The
+     * buttons of the Media screen use it to check the bridge.
+     */
+    fun mediaCommand(command: MediaCommand): Boolean {
+        val ok = runCatching { mediaHost.apply(null, command) }.onFailure { log.error("Media command failed: $it") }.getOrDefault(false)
+        scheduleMediaPush()
+        return ok
     }
 
     // ------------------------------------------------------------------ commands from the screens
@@ -285,6 +339,7 @@ class CompanionEngine(context: Context) {
         const val KEEP_DUMPS = 30
         const val HEX_CAP = 48
         const val DESCRIBE_CAP = 600
+        const val MEDIA_DEBOUNCE_MILLIS = 250L
 
         /** Deletes the oldest dump files in [dir] so that at most [keep] remain. Returns what was deleted. */
         internal fun pruneFrameDumps(dir: File, keep: Int): List<File> {

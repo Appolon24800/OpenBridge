@@ -5,6 +5,7 @@ import org.junit.Test
 import org.openbridge.app.engine.ProxyStatus
 import org.openbridge.app.engine.ProxyStatusKind
 import org.openbridge.datalayer.session.SessionState
+import org.openbridge.bridges.MediaState
 import org.openbridge.proxy.ActiveNetworkState
 import org.openbridge.transport.proto.Connect
 
@@ -59,6 +60,16 @@ class HomeModelTest {
         assertEquals("1.0 GB", formatBytes(1_000_000_000))
         assertEquals("1.0 TB", formatBytes(1_000_000_000_000))
         assertEquals("0 B", formatBytes(-5))
+    }
+
+    @Test
+    fun theMediaLineNamesTheSession() {
+        assertEquals("Off", mediaLine(MediaState(true, title = "Song"), enabled = false))
+        assertEquals("No media session on the phone", mediaLine(null, enabled = true))
+        assertEquals("Playing: Song", mediaLine(MediaState(true, title = "Song"), true))
+        assertEquals("Paused: Song", mediaLine(MediaState(false, title = "Song"), true))
+        assertEquals("Paused: Player", mediaLine(MediaState(false, title = "", applicationLabel = "Player"), true))
+        assertEquals("No media", mediaLine(MediaState(false), true))
     }
 
     @Test
