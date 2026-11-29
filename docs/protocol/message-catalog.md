@@ -345,6 +345,11 @@ on 2026-11-29.
 
 ## 9. L3 — Channels
 
+Section 9.4 holds the channel protocol of the stock watch, read from its Play services and seen on the wire
+on 2026-11-29. Sections 9.1 to 9.3 and 9.5 describe the sketch of microG PR #3473 that OpenBridge's channel
+code was first written against; where they disagree with 9.4, 9.4 is right: the control types, the answer to
+an open, the kind of the channel id, the required fields of the envelope, and flow control.
+
 Channels travel as `RootMessage.channelRequest = Request{ …, request = ChannelRequest{…} }` (`DIFF:2477-2483`, `CM:564-575`). Inbound, `MessageHandler.onChannelRequest` takes `sourceNodeId` from the request (falling back to `peerNodeId`) and calls `ChannelManager.handleIncomingChannelMessage` (`DIFF:2257-2261`).
 
 ### 9.1 Schemas (names VERIFIED, numbers UNKNOWN)
@@ -409,7 +414,80 @@ Java types (`Integer`, `Long`, `Boolean`, `ByteString`) are VERIFIED from null-c
 | API-level event types (not on the wire): OPENED=1, CLOSED=2, INPUT_CLOSED=3, OUTPUT_CLOSED=4 | VERIFIED | `CM:57-60` |
 | API status codes (AIDL, not on the wire): `0` success, `8` failure in Open/Close/GetStream/SendFile/ReceiveFile responses | VERIFIED | `DIFF:2838-2840`, `DIFF:2852`, `DIFF:2873-2875`, `DIFF:2902`, `DIFF:2913` |
 
-### 9.4 Wire sketch — phone opens a channel
+### 9.4 The channel protocol of the stock watch (2026-11-29)
+
+Read from the watch's Play services (`analysis/watch/jadx/GmsCore-full/sources`, alias `G/`) with
+`tools/nano_schema.py`, and seen on the wire in `captures/2026-11-29_health-sync/` (frames of the phone's
+session `20261129-165636_rfcomm_s01.frames.csv`, the watch's logcat `watch-logcat-1736.log`). OpenBridge's
+transport was wrong on four points and no channel had ever run against a real watch: Samsung Health's first
+data chunk could not be delivered until they were fixed (`core/transport/.../Channels.kt`).
+
+Schemas, recovered from `G/defpackage/dgbk.java` (control), `dgbm.java` (header), `dgbn.java` (data),
+`dgbl.java` (ack), `dgbp.java` (channel request) and `dgfa.java` (envelope):
+
+```protobuf
+message ChannelControlRequest {            // dgbk
+  optional int32   type                = 1;  // a closed enum: 1 open, 2 the answer to an open, 3 close
+  optional fixed64 channelId           = 2;  // fixed64 on the wire, not a varint
+  optional bool    fromChannelOperator = 3;
+  optional string  packageName         = 4;
+  optional string  signatureDigest     = 5;
+  optional string  path                = 6;
+  optional int32   closeErrorCode      = 7;
+  optional bool    j                   = 8;  // the channel's flag of the state machine, 1 on the watch
+  optional bytes   k                   = 9;  // not read
+}
+message ChannelDataHeader {                // dgbm
+  optional fixed64 channelId           = 1;
+  optional bool    fromChannelOperator = 2;
+  optional int64   requestId           = 3;  // a varint; counts the packets of one direction, from 0
+}
+message ChannelDataRequest  { optional ChannelDataHeader header = 1; optional bytes payload = 2; optional bool finalMessage = 3; }  // dgbn
+message ChannelDataAckRequest { optional ChannelDataHeader header = 1; optional bool finalMessage = 2; }                               // dgbl
+message ChannelRequest {                                                                                                             // dgbp
+  optional ChannelControlRequest channelControlRequest = 2;
+  optional ChannelDataRequest    channelDataRequest    = 3;
+  optional ChannelDataAckRequest channelDataAckRequest = 4;
+  optional int32 version = 6;   // 0 or 1; anything above is dropped
+  optional int32 origin  = 7;   // 0 the Channel API, 1 the large asset API; anything else is dropped
+}
+message Request {                         // dgfa: the envelope of an RPC and of a channel request
+  required int32  requestId       = 1;    // required with a presence check, as the next five
+  required string packageName     = 2;
+  required string signatureDigest = 3;
+  required string targetNodeId    = 4;
+  required int32  unknown5        = 5;
+  required string path            = 6;    // an empty string on a channel request
+  optional bytes  rawData         = 7;
+  optional string sourceNodeId    = 8;
+  optional ChannelRequest request = 9;
+  optional int32  generation      = 10;
+  optional bool   m               = 11;   // not read
+  optional int32  n               = 12;   // not read
+  optional int32  priority        = 13;   // a closed enum: 1 normal, 2 high
+}
+```
+
+| Fact | Evidence |
+| --- | --- |
+| The opener sends an open, waits 5 s for the answer and sends the open again; without the answer `openChannel` fails with `TimeoutException`. | watch log 17:42:29 to 17:42:34 and 17:52:10 to 17:52:15; the timeout is set in `G/defpackage/degg.java` |
+| The answer is a control request with type 2, the same channel id and `fromChannelOperator` false. | sent by `G/defpackage/dehg.java:484-510` (`l()`); the router maps type 2 to the handler of the answer at `G/defpackage/dfqz.java:1019-1041`, `G/defpackage/dgbj.java` |
+| A node that receives an open marks the channel established, tells the app and sends the answer. A repeated open for a known channel with the same path sends the answer again. | `G/defpackage/dego.java` |
+| 0 and 1 both open; every value from 3 closes. | `G/defpackage/dgbj.java`, `dfqz.java:1021-1031` |
+| The channel id is a fixed64: frame 626 carries the eight bytes under tag `0x11`. | `20261129-165157_rfcomm_s01.frames.csv`, frame 626 |
+| The six first fields of the envelope are required. A channel request carries an empty `path`, `generation` 0 (the peer delivers it at once, out of its reordering queue) and `priority` 1. | schema of `dgfa`; frame 626: `5: 0`, `6: ''`, `10: 0`, `13: 1` |
+| Data is stop and wait. A packet is at most 65536 bytes. The receiver answers it once it wrote it to the app's stream: same `requestId`, `fromChannelOperator` of its own side, `finalMessage` as received; then it expects the next id. A second packet before the answer is an error. | `G/defpackage/dege.java` (states 9 and 10), `G/defpackage/degv.java:146-186` (the answer) |
+| A message is matched to its channel by node, channel id and operator, and the operator flag is the opposite of the message's `fromChannelOperator`. | `degc.java`, `dege.java` (`deha.d.b(node, id, !fromChannelOperator)`) |
+| The first chunk of Samsung Health: 699 KB compressed, sent as 12 packets of about 65 KB in 6 s, each followed by the phone's answer. | frames 626 to 708 of `20261129-165636`; `health-20261129-175634.jsonl` |
+
+What OpenBridge does since (`core/transport/src/main/kotlin/org/openbridge/transport/Channels.kt` and
+`WearableConnection.kt`): it answers an open at once and again on a repeat, then tells the listener; type 3
+closes and every other value above 2 is taken for a close; every channel request carries the six required
+fields (the package and the digest of the channel's app, else empty strings), `priority` 1 and `generation` 0,
+with its id from the RPC sequence of the connection; it answers each data packet after the listener returned.
+`WatchOpenReplayTest` replays frame 626 and checks the answer.
+
+### 9.5 Wire sketch — phone opens a channel
 
 ```
 00 00 00 NN                                   u32 BE frame length

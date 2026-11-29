@@ -5,10 +5,10 @@ Recorded 2026-11-29 by a research pass over the watch's Samsung Health app
 this protocol was ever captured. Every statement about message contents comes from decompiled code, and three
 coroutines of the sync did not decompile (listed in `N` under "What could not be read"). Raw extracts with line numbers:
 `analysis/health/samsung-health-sync-notes.md`, alias `N` below. OpenBridge implements the phone side
-since 2026-11-29 (section 9) and ran it on the watch the same day (section 6a): the capability exchange,
-the answers and the requests of the phone work on the wire; a run the phone asks for is accepted and
-sends no chunk yet. The list of what the sync carries, metric by metric, is
-[watch-metrics.md](watch-metrics.md).
+since 2026-11-29 (section 9) and ran it on the watch the same day (section 6a): the first data chunk
+arrived at 17:56, 859 rows from 93 tables, after the channel protocol of the transport was corrected. The
+rows are kept in a capture file; nothing writes them into Health Connect yet. The list of what the sync
+carries, metric by metric, is [watch-metrics.md](watch-metrics.md).
 
 Aliases used in the evidence column:
 
@@ -620,12 +620,17 @@ phone.
 | The watch keeps the phone's capability across connections and sends no request then. OpenBridge's probe (a capability request 5 s after the sync) gets its capability. | Second connection. |
 | The watch's real capability: 38 keys in `tracker_feature`, a `request_data_manifest` with a duration and a query per data type, `device_type` 10059, `device_category` 107. | First line of the first capture |
 
-Open: the accepted run sends no chunk in 150 s. No `SYNC_DATA`, no channel. Three candidates from the
-code: the marking table is still empty when the chunk step reads it (`nf4.java:267-272`); the flow
-manager still counts the run of the connect as in progress, so the request of the phone waits for a
-watchdog of 120 s that only a later request triggers (`ge2.java:38-59`, `250-275`); or the chunk step
-waits on something else. The second connection sent no `REQUEST_DATA` from the watch at all, which
-points to the second. The watch's logcat settles it: the tags are in the status record.
+Runs 3 and 4, with the watch on ADB, showed what went wrong in the runs without chunks: the run started
+at once, the marking table was filled by the reset, and the chunk was built (949 KB of JSON, 699 KB
+compressed). It goes through a channel, because a message is limited to 92160 characters, and the watch's
+`openChannel` timed out: OpenBridge never answered the open. The cause was in `core/transport`, described
+with the stock protocol in `docs/protocol/message-catalog.md` section 9.4, and fixed.
+
+Run 5 (17:56) delivered the chunk: 712023 bytes in 12 packets over the channel, answered `SUCCESS`, the
+run closed with `SEND_SUCCESS`, then `LOG_DATA` (empty). What arrived, table by table, is in the status
+record: 859 rows, among them 321 step bins, 141 heart rate hours, 111 stress hours, 19 workouts, 18
+floors, 10 HRV, sleep, SpO2, respiration, skin temperature, weight and height. The columns confirm the
+units the document inferred: meters, kcal, bpm, percent, per minute, degrees.
 
 Three other modules of the watch speak on the same path once the node is connected, each to its own
 counterpart address: `wearing_status` requests from `com.samsung.wear.app.shealth.wearableframework`,
@@ -639,7 +644,10 @@ from `com.samsung.wear.app.shealth.home`. None was read. OpenBridge leaves them 
 | Which app key does the watch accept from OpenBridge: its own (option A) or only the trusted peer (option B)? | Settled 2026-11-29: option B (section 6a). Play services scopes records by app key and mutual trust (`G/defpackage/dgin.java:449-489`). | done |
 | Does the watch's listener get messages sent as `com.samsung.android.wear.shealth`? | The manifest filter is the path prefix only (`M:2526-2533`). | Send the capability of step 3 as `REQUEST_CAPABILITY` and look for the watch's response |
 | Does the data sync manager exist when OpenBridge connects? | Settled 2026-11-29: yes, it answers the poll (section 6a). Created by a screen, a local write with a connected node, or a message for the sync manager (section 1.4). | done |
-| Why does a run the phone asks for send no chunk? | The request is answered `SUCCESS`; nothing follows in 150 s (section 6a). Three candidates in the code. | The watch's logcat on the tags of the status record: `DataSyncManager`, `DataMarkingTable`, `DataSyncHelper`, `ProcessSyncRequest` |
+| Why does a run the phone asks for send no chunk? | Settled 2026-11-29 17:56: the channel protocol of OpenBridge's transport (section 6a, message-catalog 9.4). | done |
+| Is the first chunk a channel or a message? | Settled: a channel, 12 packets of at most 64000 bytes, each acked. | done |
+| What do `binning_data`, `live_data` and the other blobs contain? | Seen on real rows: gzip over Base64, inflated to JSON by name (`heart_rate`, `score`, `rmssd`, `floor`). `live_data` of a workout was not inflated yet. | `tools/health_trace.py --blobs` |
+| Does the phone's `REQUEST_DATA` with `last_sync_time` 0 resend everything after every reconnect? | Yes in practice: every run of 2026-11-29 started from 0 and the watch built the same 949 KB. The marking table is reset by the status check too. | a store of the rows (plan 3a.2, D3) gives the poll its last sync time |
 | Is the first chunk a channel or a message? | Message under 92160 characters after compression, else channel (`S/defpackage/rlf.java:266`). | Log line `Message sent: <id>, node : ...` or `PERF_GMS openChannel() START` |
 | What do `binning_data`, `live_data`, `location_data` and the other blobs contain? | Inflated to text with `blob_compression` false, base64 of gzip with true. | First capture with `blob_compression` false |
 | How does the watch resume a data type cut across chunks? | Skip count and `_sync_status` filter both exist; the commit job is not decompiled. | A capture with more than one chunk; dedupe rows by `datauuid` meanwhile |
@@ -711,8 +719,9 @@ Reading the result:
 
 ## 9. What OpenBridge does (2026-11-29)
 
-Built and unit tested on 2026-11-29, and run on the watch at 17:25 and 17:29 (section 6a). The
-capability exchange, the answers and the requests of the phone are seen on the wire. No chunk yet.
+Built and unit tested on 2026-11-29, and run on the watch five times from 17:25 to 17:57 (section 6a).
+The capability exchange, the answers and the requests of the phone are seen on the wire, and since the
+channel fix the first data chunk arrives whole. OpenBridge answers it, and keeps it in the capture.
 
 | Piece | Where | What it does |
 | --- | --- | --- |
@@ -726,7 +735,9 @@ capability exchange, the answers and the requests of the phone are seen on the w
 What `SamsungHealthSync` does, in the order it happens on a connection:
 
 1. It records every exchange under `/samsung_health/`: a message (RPC), a data item, or a channel the
-   watch opened, read to its end. Unknown paths of the prefix are recorded and left alone.
+   watch opened, read to its end. The channel needs the transport of 2026-11-29 17:55: an open is answered
+   with a control request of type 2, the channel id is a fixed64, and every channel request carries the six
+   required envelope fields. Unknown paths of the prefix are recorded and left alone.
 2. It answers the watch's capability request with the phone's capability (step 3 of the recipe), as
    `com.sec.android.app.shealth`.
 3. Five seconds after the sync, when the watch sent no capability at all, it sends the capability as a
@@ -743,9 +754,10 @@ What `SamsungHealthSync` does, in the order it happens on a connection:
 6. `request(connection, action, lastSyncTime)` sends a request of the phone (recipe step 10). The
    sync itself uses it for the run request after the status answer.
 
-Not done: a store of the rows by `datauuid`, the mapping into Health Connect (section 4.6, which needs
-the units and the code tables of exercise type and sleep stage), the database export of step 11, and the
-twelve other tracker addresses the watch listens on.
+Not done: a store of the rows by `datauuid` (the rows exist only in the capture files), the mapping into
+Health Connect (section 4.6; the units are confirmed by the capture, the code tables of exercise type and
+sleep stage are not), the database export of step 11, and the twelve other tracker addresses the watch
+listens on.
 
 The first capture, in order:
 

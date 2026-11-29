@@ -366,5 +366,83 @@ class DataBundleTest(unittest.TestCase):
                 sys.stdout = out
 
 
+class ChannelTraceTest(unittest.TestCase):
+    """The channel frames of the watch, from the session of 2026-11-29 17:56 (a private capture, not in Git)."""
+
+    WATCH_OPEN = (
+        "0afb018201f701080b1220636f6d2e73616d73756e672e616e64726f69642e776561722e736865616c74681a28396361"
+        "353137306633383139313964666530343436666364616231386231396131343362333136332208323365356339336428"
+        "003200420837336265386665344a8a011283010801113f281834a68e150c18012220636f6d2e73616d73756e672e616e"
+        "64726f69642e776561722e736865616c74682a2839636135313730663338313931396466653034343666636461623138"
+        "62313961313433623331363332262f73616d73756e675f6865616c74682f7765617261626c655f6d6573736167652f31"
+        "3030313840013000380050006801121b6e464367626331676b6e715a67776b666f6b5f62686c39324368411801200128"
+        "09"
+    )
+    PHONE_OPEN_ACK = (
+        "0a7e82017b08111220636f6d2e73616d73756e672e616e64726f69642e776561722e736865616c74681a283963613531"
+        "373066333831393139646665303434366663646162313862313961313433623331363322083733626538666534280032"
+        "00420832336535633933644a0f120d0802113f281834a68e150c180068015000121b456146756c6d4e38314c6c636549"
+        "533235457179306c376a61306718012001"
+    )
+    PHONE_DATA_ACK = (
+        "0a820182017f08121220636f6d2e73616d73756e672e616e64726f69642e776561722e736865616c74681a2839636135"
+        "313730663338313931396466653034343666636461623138623139613134336233313633220837336265386665342800"
+        "3200420832336535633933644a1322110a0d093f281834a68e150c10001800100068015000121b47395f5249306c7143"
+        "5963585752356c4666626b6e74436c52764918012001"
+    )
+
+    def messages(self):
+        rows = [
+            ("626", "RX", self.WATCH_OPEN), ("627", "TX", self.PHONE_OPEN_ACK),
+            ("634", "TX", self.PHONE_DATA_ACK),
+        ]
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False) as handle:
+            handle.write("seq,dir,len,hex\n")
+            for seq, direction, hexa in rows:
+                handle.write(f"{seq},{direction},{len(hexa) // 2},{hexa}\n")
+            name = handle.name
+        return d.messages_from_csv(name)
+
+    def test_open_and_its_answer(self):
+        messages = self.messages()
+        self.assertEqual(["channel", "channel", "channel"], [m.kind for m in messages])
+        opened = d.channel(messages[0])
+        self.assertEqual(11, opened["id"])
+        self.assertEqual(0, opened["unknown5"])
+        self.assertEqual("", d._text(opened["path"]))
+        self.assertEqual(1, opened["priority"])
+        self.assertEqual(0, opened["generation"])
+        self.assertEqual("com.samsung.android.wear.shealth", d._text(opened["package"]))
+        self.assertEqual("open", opened["control"]["type"])
+        self.assertEqual("0c158ea63418283f", opened["control"]["channel"])
+        self.assertTrue(opened["control"]["from_operator"])
+        self.assertEqual("/samsung_health/wearable_message/10018", opened["control"]["path"])
+
+        answer = d.channel(messages[1])
+        self.assertEqual("open_ack", answer["control"]["type"])
+        self.assertEqual("0c158ea63418283f", answer["control"]["channel"])
+        self.assertFalse(answer["control"]["from_operator"])
+        self.assertEqual(17, answer["id"])
+        self.assertEqual(0, answer["generation"])
+        self.assertEqual("", d._text(answer["path"]))
+        line = d.describe(messages[1])
+        self.assertIn("P->W channel       #17 gen=0 to=73be8fe4 open_ack id=0c158ea63418283f from=0 pkg=com.samsung.android.wear.shealth", line)
+        self.assertIn("W->P channel       #11 gen=0 to=23e5c93d open id=0c158ea63418283f from=1 path=/samsung_health/wearable_message/10018 pkg=com.samsung.android.wear.shealth", d.describe(messages[0]))
+
+        # A data packet of 64000 bytes travels as six pieces, so it is not among the single frames here.
+        ack = d.channel(messages[2])
+        self.assertEqual({"channel": "0c158ea63418283f", "from_operator": False, "request": 0, "final": False}, ack["ack"])
+        self.assertIn("ack id=0c158ea63418283f req=0 from=0 final=0", d.describe(messages[2]))
+        self.assertIn("'control'", str(d.to_jsonable(messages[0])))
+
+    def test_fixed64_and_types(self):
+        self.assertEqual("0102030405060708", d._fixed64(bytes.fromhex("0807060504030201")))
+        self.assertIsNone(d._fixed64(b"short"))
+        self.assertIsNone(d._fixed64(5))
+        self.assertEqual("close", d.CHANNEL_CONTROL_TYPES.get(3, "close"))
+        self.assertEqual("open_ack", d.CHANNEL_CONTROL_TYPES[2])
+
+
 if __name__ == "__main__":
+
     unittest.main()

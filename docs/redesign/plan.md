@@ -162,12 +162,14 @@ The metric by metric list is [watch-metrics.md](../health/watch-metrics.md).
   the trust rule), `SamsungHealthSync` (the capability answer, the `CHECK_STATUS` poll, the answers, the
   channel), the capture under `files/health`, the "Health sync" line on the Watch screen, and
   `tools/health_trace.py`. Root tests 246 (122 in core/datalayer), lint 0 errors.
-- **D2, with the watch.** The first capture, the procedure of section 9 of the protocol document. It
-  settles which app key the watch takes (OpenBridge sends as the phone's Samsung Health; the watch's own
-  key is the fallback), whether the sync manager exists, whether the first chunk comes in a channel, and
-  what the blobs hold.
-- **D3, after D2.** A store of the rows by `datauuid`, in the app, that survives reconnects and gives the
-  poll its `last_sync_time` (today 0, which makes the watch send its whole window again at each run).
+- **D2, done 2026-11-29 17:56.** The first capture
+  ([status/2026-11-29-health-sync-first-capture.md](../../status/2026-11-29-health-sync-first-capture.md)).
+  The watch takes OpenBridge as the phone's Samsung Health; the sync manager exists; the first chunk comes
+  in a channel; the blobs are gzip over Base64 and inflate to JSON with column names. The chunk arrived
+  whole (859 rows from 93 tables) after the channel protocol of `core/transport` was corrected
+  (message-catalog 9.4).
+- **D3.** A store of the rows by `datauuid`, in the app, that survives reconnects and gives the poll its
+  `last_sync_time` (today 0, which makes the watch send its whole window again at each run).
 - **D4, with the code tables.** The mapping into Health Connect (section 4.6 of the protocol document):
   steps, distance, energy, heart rate, SpO2, respiration, HRV, sleep, exercise sessions, floors, skin
   temperature, hydration, weight and height. It needs the exercise type ids (in `watch-metrics.md`
