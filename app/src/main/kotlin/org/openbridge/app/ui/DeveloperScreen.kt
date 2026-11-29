@@ -78,6 +78,8 @@ fun DeveloperScreen(
     val handshake by engine.developer.handshake.collectAsStateWithLifecycle()
     val seqIdStart by engine.developer.seqIdStart.collectAsStateWithLifecycle()
     val companionIdentity by engine.developer.companionIdentity.collectAsStateWithLifecycle()
+    val pluginHandshake by engine.developer.pluginHandshake.collectAsStateWithLifecycle()
+    val phoneName by engine.developer.phoneName.collectAsStateWithLifecycle()
     val singleAttempt by engine.developer.singleAttempt.collectAsStateWithLifecycle()
     val frameDumps by engine.developer.frameDumps.collectAsStateWithLifecycle()
     val lastTransferAccounts by engine.developer.lastTransferAccounts.collectAsStateWithLifecycle()
@@ -228,6 +230,28 @@ fun DeveloperScreen(
                         "wcs_extension/wcs_extension_for_wearable as com.samsung.wearable.watch6plugin, plus that plugin's " +
                         "trusted-peer entry for com.samsung.android.wcs.extension. The watch's extension uses the capability " +
                         "to pick its phone. Applies on the next connect.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            Section("Phone name on the watch") {
+                SwitchRow(
+                    label = "Plugin handshake",
+                    checked = pluginHandshake,
+                    onChange = engine.developer::setPluginHandshake,
+                )
+                var name by rememberSaveable(phoneName) { mutableStateOf(phoneName) }
+                OutlinedTextField(
+                    name,
+                    { name = it },
+                    label = { Text("Phone name (empty = the model of the phone)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(onClick = { engine.developer.setPhoneName(name) }, enabled = name.trim() != phoneName) { Text("Save name") }
+                Text(
+                    "After each connect OpenBridge sends the opening messages of the stock plugin, and the watch keeps " +
+                        "this name for this phone; empty means the model of the phone.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

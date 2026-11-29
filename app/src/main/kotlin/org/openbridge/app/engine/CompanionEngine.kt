@@ -22,6 +22,8 @@ import org.openbridge.bridges.NotificationAppRules
 import org.openbridge.datalayer.bridger.BridgerPublisher
 import org.openbridge.datalayer.companion.CompanionAdvertiser
 import org.openbridge.datalayer.companion.CompanionProfile
+import org.openbridge.datalayer.companion.PluginHandshake
+import org.openbridge.datalayer.companion.PluginInfo
 import org.openbridge.datalayer.media.MediaBridge
 import org.openbridge.datalayer.media.MediaCommand
 import org.openbridge.datalayer.session.CsvFrameDump
@@ -33,6 +35,8 @@ import org.openbridge.transport.TransportLogger
 import org.openbridge.transport.TransportListener
 import org.openbridge.transport.bt.SamsungAdvertisement
 import java.io.File
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -40,9 +44,10 @@ import java.util.concurrent.TimeUnit
 /**
  * Wires the owners to the data layer. There is one per process (OpenBridgeApp).
  *
- * The listener chain of the session is [CompanionAdvertiser] (the Samsung companion identity, first)
- * and below it [BridgerPublisher] (the phone's notifications). The proxy listener is [proxy]. The
- * companion service starts and stops the session through [connection] and keeps the process alive.
+ * The listener chain of the session is [CompanionAdvertiser] (the Samsung companion identity, first),
+ * then [pluginHandshake] (the opening burst of the stock plugin), then [BridgerPublisher] (the phone's
+ * notifications). The proxy listener is [proxy]. The companion service starts and stops the session
+ * through [connection] and keeps the process alive.
  *
  * The commands at the end are what the screens call. They go to the service, which is in this process
  * too, or start it.
@@ -100,6 +105,20 @@ class CompanionEngine(context: Context) {
         log = log.infoLine(),
     )
 
+    /**
+     * The opening burst of the stock plugin (docs/samsung/companion-identity.md, section 8). It is in the
+     * listener chain below the companion advertiser and sends once the handshake completed. Its first
+     * messages tell the watch the name, the locale and the time zone of this phone. The switch and the
+     * name are Developer settings; both apply on the next connect.
+     */
+    val pluginHandshake: PluginHandshake = PluginHandshake(
+        info = { pluginInfo() },
+        delegate = bridgerPublisher,
+        enabled = { developer.pluginHandshake.value },
+        watchBluetoothAddress = { connection.target.value?.address },
+        onMessage = { message -> log.info("Plugin handshake: $message") },
+    )
+
     val bridger: AndroidBridger = AndroidBridger(
         context = appContext,
         publisher = bridgerPublisher,
@@ -118,7 +137,7 @@ class CompanionEngine(context: Context) {
         listener = CompanionAdvertiser(
             profile = CompanionProfile.SAMSUNG_WATCH6_PLUGIN,
             seqIds = developer.seqIds,
-            delegate = bridgerPublisher,
+            delegate = pluginHandshake,
             enabled = { developer.companionIdentity.value },
             onRecord = { record -> log.info("Companion record published: $record") },
         ),
@@ -187,6 +206,28 @@ class CompanionEngine(context: Context) {
         val ok = runCatching { mediaHost.apply(null, command) }.onFailure { log.error("Media command failed: $it") }.getOrDefault(false)
         scheduleMediaPush()
         return ok
+    }
+
+    // ------------------------------------------------------------------ plugin handshake
+
+    /**
+     * This phone for the opening burst, read when a connection is made. The values come from Android as
+     * the stock plugin reads them: model, brand, locale, time zone, Android version and build id.
+     * inferred: the phone is not a tablet.
+     */
+    private fun pluginInfo(): PluginInfo {
+        val model = Build.MODEL.orEmpty()
+        return PluginInfo(
+            deviceName = developer.phoneNameOnWatch(model),
+            modelNumber = model,
+            vendor = Build.BRAND.orEmpty(),
+            isTablet = false,
+            locale = Locale.getDefault(),
+            timeZone = TimeZone.getDefault(),
+            devicePlatformVersion = Build.VERSION.RELEASE.orEmpty(),
+            sdkVersion = Build.VERSION.SDK_INT,
+            swVersion = Build.ID.orEmpty(),
+        )
     }
 
     // ------------------------------------------------------------------ commands from the screens
