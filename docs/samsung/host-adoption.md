@@ -294,7 +294,7 @@ experiments").
 | `HEARTBEAT_AFTER_RPC` | `true` (empty `Heartbeat` after every inbound RPC) | microG behaviour (TR) |
 | `HEARTBEAT_INTERVAL` / `PEER_TIMEOUT` | off / off | TR (interval UNKNOWN) |
 | `HANDSHAKE_TIMEOUT` | 30 000 ms | `HandshakeConfig.handshakeTimeoutMillis` |
-| `RPC_GENERATION` | `1` | `TransportConfig.rpcGeneration` |
+| `RPC_GENERATION` | `1` | `TransportConfig.rpcGeneration`, used when a connection has no `TransportConfig.rpcSequence`. The app gives every session a `PersistedRpcSequence`: the generation is a stored counter per process start and the ids count from 1 per process, as a stock node does (MC §6.1). The Developer field changes nothing on the phone-to-watch link. |
 
 ### 3.5 Test steps
 

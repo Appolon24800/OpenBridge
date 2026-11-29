@@ -264,6 +264,37 @@ message Request {                 // names VERIFIED from builder/getter use; num
 | Interception checks only the path. It does **not** check source package or signature | VERIFIED | `DIFF:2598`, `DIFF:2602` |
 | How the watch decides which watch app receives a message (by sender package + signature?) | INFERRED (public Data Layer API: same package + signing key) / UNKNOWN for the PR's GMS-package sender | — |
 
+### 6.1 Request ids and `generation` on a stock peer
+
+Read in the watch's Play services (GMS `26.45.31`, decompiled under `analysis/watch/jadx/GmsCore-full`,
+defpackage `deoo`, `dfqz`, `dgsp`) and checked against the watch on 2026-11-29.
+
+`Request` has the fields microG names and two more that matter here: field 5 and `generation` (10). Field 13 is the priority (`1` normal, `2` high). A stock node sets field 5 to `0` and the priority on every RPC. The watch's reader throws on a `Request` without field 5 (`Message was missing required fields`) and closes the link. It did so on every RPC of OpenBridge before the field was sent.
+
+For an RPC with a positive `generation` that targets the watch, `deoo.l` passes it to one reordering queue per priority class and source node (`dfqz.c` builds the key from the priority and the source node; the path is not part of it). `dgsp` keeps the generation it saw last and the id it expects next.
+
+| In `dgsp.c` | What the watch does |
+| --- | --- |
+| The generation differs from the last one | Empties the queue. The id of this message becomes the expected one. |
+| The id is the expected one | Delivers at once and expects the next id. |
+| The id is lower | Drops it (`drop: past seqId`). No app sees it. |
+| The id is higher | Holds the message until the missing ids arrive or 20 s pass, then skips the missing ids in one pass and delivers (`drop: waited too long`). |
+
+A `generation` of zero or less skips the queue: `deoo.l` delivers such a message directly.
+
+Stock nodes number their RPCs for that rule (`dfqz.h`): the generation is a counter in SharedPreferences plus one, written when the process starts (the first is 2; the watch's was 2 on 2026-11-27 and 6 on 2026-11-29), and the ids count from 1 in memory for the life of that process, over every connection and every path. The Galaxy S21 of the capture shows the one counter: ids 1 to 90, where `/settings/rpc` gets 1, 66, 68 and 70.
+
+OpenBridge numbered its RPCs as microG does, `generation = 1` and a counter from 1 on each connection. Its first session with valid RPCs (2026-11-29 13:30) took ids 1 to 48 and the watch delivered all of them. Every later connection started at 1 again, and the watch logged each of its RPCs as `inbound` with no `receive`: the media updates, and the plugin handshake (§8 of companion-identity.md) once it was wired. The same messages under a new generation are delivered at once.
+
+| Fact | Status | Evidence |
+| --- | --- | --- |
+| A `Request` without field 5 closes the link on the watch | VERIFIED | WearableService dump of 2026-11-29 13:38: every connection before 13:30 ends with `CLOSE_REASON_UNEXPECTED_EXCEPTION ... Message was missing required fields` |
+| A lower id is dropped, a higher id is held 20 s, a new generation resets the queue | VERIFIED | `dgsp.c`, `dgsp.e`; dump log: ids 1 to 48 delivered at 13:30, ids 41, 42 and 49 not delivered at 14:04 to 14:06, ids 100001 and 100002 delivered 24 s late at 14:00:44 |
+| The generation is a stored counter per process start and the ids count from 1 | VERIFIED | `dfqz.h`, `dfqx`; the watch's ids run 28 to 103 over one day and nine connections |
+| What the phone's Play services does with ids it did not expect | UNKNOWN (the same code by symmetry, not read there) | — |
+
+OpenBridge follows the stock rule since 2026-11-29: `RpcSequence` in core/transport, `PersistedRpcSequence` in core/datalayer (key `rpc_generation` of the `openbridge_seq` file), given to every session by the app. core/transport alone keeps microG's counter.
+
 ---
 
 ## 7. L3 — Data items and capabilities

@@ -38,6 +38,7 @@ class MessagingTest {
             assertEquals(WATCH_ID, request.targetNodeId)
             assertEquals(PHONE_ID, request.sourceNodeId)
             assertEquals(1, request.requestId)
+            assertEquals(0, request.unknown5)
             assertEquals(1, request.generation)
             assertEquals((1 + 527) * 31 + 1, sent.messageId)
             pair.phoneListener.await("heartbeat")
@@ -46,6 +47,26 @@ class MessagingTest {
             assertEquals("third-node", (pair.watchListener.await("unroutableRpc").value as Request).targetNodeId)
             assertEquals(1, pair.watchListener.of("rpc").size)
         }
+    }
+
+    @Test
+    fun `a rpc sequence numbers every connection of one generation without a gap`() {
+        // A stock peer drops an id below the one it waits for, so a new connection may not count from 1 again.
+        val sequence = object : RpcSequence {
+            override val generation = 7
+            private val ids = java.util.concurrent.atomic.AtomicInteger(0)
+            override fun nextRequestId(): Int = ids.incrementAndGet()
+        }
+        val config = phoneConfig { it.copy(rpcGeneration = 3, rpcSequence = sequence) }
+        val first = ConnectedPair(config).use { pair ->
+            listOf(pair.phone.sendRpc("/a", byteArrayOf(), "com.example", "sig"), pair.phone.sendRpc("/b", byteArrayOf(), "com.example", "sig"))
+        }
+        val second = ConnectedPair(config).use { pair -> pair.phone.sendRpc("/c", byteArrayOf(), "com.example", "sig") }
+
+        val requests = first + second
+        assertEquals(listOf(1, 2, 3), requests.map { it.request.requestId })
+        assertEquals(List(3) { 7 }, requests.map { it.request.generation })
+        assertEquals(listOf((7 + 527) * 31 + 1, (7 + 527) * 31 + 2, (7 + 527) * 31 + 3), requests.map { it.messageId })
     }
 
     @Test

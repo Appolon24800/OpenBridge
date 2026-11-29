@@ -134,6 +134,7 @@ class CompanionEngine(context: Context) {
         handshake = developer.handshake.value,
         reconnect = developer.reconnectPolicy(),
         seqIds = developer.seqIdProvider(),
+        rpcSequence = developer.rpcSequence,
         listener = CompanionAdvertiser(
             profile = CompanionProfile.SAMSUNG_WATCH6_PLUGIN,
             seqIds = developer.seqIds,

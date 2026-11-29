@@ -2,6 +2,7 @@ package org.openbridge.datalayer.session
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.openbridge.transport.ConnectionRole
@@ -72,6 +73,10 @@ class IdentityAndConfigTest {
         assertEquals(defaults.cloudSeqId, built.cloudSeqId)
         assertEquals(defaults.heartbeatIntervalMillis, built.heartbeatIntervalMillis)
         assertEquals(defaults.peerTimeoutMillis, built.peerTimeoutMillis)
+        assertNull(built.rpcSequence)
+        // The sequence of the app numbers the RPCs of every session; the handshake's generation is microG's.
+        val sequence = PersistedRpcSequence(MemoryKeyValueStore())
+        assertSame(sequence, HandshakeConfig().toTransportConfig(identity, SeqIdProvider { 0L }, TransportLogger.NONE, sequence).rpcSequence)
     }
 
     @Test

@@ -78,6 +78,7 @@ public class WearableConnection(
     private val queue = LinkedBlockingQueue<Outbound>()
     private val poison = Outbound(emptyList(), CompletableFuture())
     private val heartbeatFrames = encoder.encode(RootMessage(heartbeat = Heartbeat()))
+    /** Used only without [TransportConfig.rpcSequence]: microG's counter, from 1 on each connection. */
     private val rpcRequestIds = AtomicInteger(0)
     private val connectSent = AtomicBoolean(false)
     private val terminated = CountDownLatch(3) // reader exit, writer exit, shutdown done
@@ -159,15 +160,18 @@ public class WearableConnection(
         signatureDigest: String?,
         targetNodeId: String?,
     ): SentRpc {
+        val sequence = config.rpcSequence
         val request = Request(
-            requestId = rpcRequestIds.incrementAndGet(),
+            requestId = sequence?.nextRequestId() ?: rpcRequestIds.incrementAndGet(),
             packageName = packageName,
             signatureDigest = signatureDigest,
             targetNodeId = targetNodeId ?: peerNodeId,
+            // The stock watch requires this field even when its value is zero.
+            unknown5 = 0,
             path = path,
             rawData = data.toByteString(),
             sourceNodeId = localNodeId,
-            generation = config.rpcGeneration,
+            generation = sequence?.generation ?: config.rpcGeneration,
         )
         return SentRpc(request, send(RootMessage(rpcRequest = request)))
     }

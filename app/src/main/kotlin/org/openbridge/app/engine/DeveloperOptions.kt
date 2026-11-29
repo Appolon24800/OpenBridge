@@ -8,8 +8,10 @@ import org.openbridge.datalayer.session.KeyValueStore
 import org.openbridge.datalayer.session.NodeIdentity
 import org.openbridge.datalayer.session.NodeIdentityStore
 import org.openbridge.datalayer.session.NodeIds
+import org.openbridge.datalayer.session.PersistedRpcSequence
 import org.openbridge.datalayer.session.ReconnectPolicy
 import org.openbridge.datalayer.session.SeqIdStore
+import org.openbridge.transport.RpcSequence
 import org.openbridge.transport.SeqIdProvider
 
 /**
@@ -18,8 +20,8 @@ import org.openbridge.transport.SeqIdProvider
  * apply on the next connect.
  *
  * Three stores with their own files, as before: [store] is the app settings, [nodeStore] keeps the node
- * id (`cw_node`) and [seqStore] the sequence ids (`openbridge_seq`, written synchronously so an id is
- * never handed out twice after a crash).
+ * id (`cw_node`) and [seqStore] the sequence ids and the RPC generation (`openbridge_seq`, written
+ * synchronously so a value is never handed out twice after a crash).
  */
 class DeveloperOptions(
     private val store: SettingsStore,
@@ -29,6 +31,12 @@ class DeveloperOptions(
 ) {
     /** Sequence ids of the data items this node publishes; advertised for the node in our `SyncStart`. */
     val seqIds: SeqIdStore = SeqIdStore(seqStore)
+
+    /**
+     * The generation and request ids of our RPCs, one per process. The stock watch drops an id below the
+     * one it waits for, so a connection must not count from 1 again under a generation it has seen.
+     */
+    val rpcSequence: RpcSequence = PersistedRpcSequence(seqStore)
 
     private val identityStore = NodeIdentityStore(
         nodeStore,

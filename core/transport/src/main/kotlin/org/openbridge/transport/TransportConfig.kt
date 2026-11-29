@@ -71,8 +71,14 @@ public data class TransportConfig(
     val maxAssetSize: Int = 64 * 1024 * 1024,
     /** Chunk size for outbound asset `FilePiece`s (microG WearableImpl.syncAssetToPeer uses 12215). */
     val assetPieceSize: Int = 12215,
-    /** `Request.generation` stamped on outbound RPCs. */
+    /** `Request.generation` stamped on outbound RPCs that take no id from [rpcSequence]. */
     val rpcGeneration: Int = 1,
+    /**
+     * The generation and the request ids of outbound RPCs. `null` is microG's behaviour: [rpcGeneration]
+     * and a counter from 1 on each connection. A stock peer drops such ids once it has seen them, so a
+     * phone that talks to one supplies a sequence ([RpcSequence]).
+     */
+    val rpcSequence: RpcSequence? = null,
     val logger: TransportLogger = TransportLogger.NONE,
     /** Account names supplied by the owner for a one-time phone transfer. Kept only in memory. */
     val transferAccounts: Set<String>? = null,

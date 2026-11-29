@@ -191,8 +191,8 @@ one `/battery/refresh` of the two. The rest is open.
 
 The plugin talks to the watch as `com.samsung.wearable.watch6plugin` with `signatureDigest`
 `9ca5170f381919dfe0446fcdab18b19a143b3163` (40 hex in `Request.signatureDigest`). Every stock RPC also
-sets `generation = 2` and `unknown5 = 0`. OpenBridge's default `rpcGeneration` is 1 and it omits
-`unknown5`.
+sets `generation = 2` and `unknown5 = 0`. OpenBridge's default `rpcGeneration` is 1. OpenBridge sends
+`unknown5 = 0` because the stock Watch6 rejects RPCs that omit this field.
 
 | Order | Path | Direction | Content |
 | --- | --- | --- | --- |
@@ -296,12 +296,38 @@ Inferred, where the capture shows only the S21's value:
 - The time zone body follows the plugin's own time sync (bundled library, package
   `com.google.android.libraries.wear.companion.timesync.impl`): the next transition from java.time, and the
   offset ten days ahead.
-- The envelope of each RPC is OpenBridge's: `generation` 1, no `unknown5`, no field 13. The stock sends
-  2, 0 and 1.
+- The envelope of each RPC carries `unknown5` 0, as the stock sends. The generation is a stored one per
+  process and the ids count from 1 per process, as a stock node does (message-catalog §6.1). The priority
+  (field 13) is not sent.
 
 Verification without hardware: `PluginHandshakeTest` (core/datalayer) compares eight constant bodies, and the
 time zone body and the status exchange at the clock of the capture (packets 1749 and 1772), with the S21 bytes,
 and runs the handshake against the loopback watch. Nothing of it ran on a device.
 
-Not verified: whether the label on the watch changes at once or at the next connection, and what the watch
-sends after the burst on a connection of OpenBridge.
+Not verified: whether the label on the watch changes at once or at the next connection. What the watch
+sends after the burst is in section 9.
+
+## 9. Hardware run of 2026-11-29, 14:25
+
+`PluginHandshake` in the listener chain (commit `e73c3af`), build `f86c25ec…` on the Pixel 10a, with
+`unknown5 = 0` and the request ids of message-catalog §6.1 on every RPC. The phone's capture
+`20261129-132500_rfcomm_s01.frames.csv` (UTC in the name) holds the exchange.
+
+The phone sends the twelve messages of section 8 in wire order, ids 1 to 12, right after its `Connect`
+and before its `SyncStart`, as the S21 does. The watch's extension answers within its sync:
+
+| Path from the watch | Bytes | `msgId`, `msgType` |
+| --- | --- | --- |
+| `/wcs_extension/internal/feature` | 1526 | `feature_exchange`, 4: the watch's model, build, battery |
+| `/wcs_extension/internal/status` | 442 | `status_exchange`, 4: `countryCode` `FR`, Wear OS 6.0, Play services 26.45.31 |
+| `/wcs_extension/internal/packages` | 11975 | `wappslist`, 3: the app list |
+| `/wcs_extension/internal/text_template` | 751, 767 | the quick replies and the emoji |
+| `/wcs_extension/quickaction/info` | 1840 | `quick_settings`, 3: the order of the quick settings |
+| `/wcs_extension/internal/connection` | 108 | `set_device_activation`, 3, `result` 0 |
+| `/wcs_extension/sysui/notification/bridge` | 171 | `notification_feature_exchange` from the watch |
+| `/wcs_extension/sysui/nowbar/settings` | 594 | `update_package_list_to_phone` |
+
+The same burst went out at 13:33 under ids 1 to 12 that the watch had already taken, and reached no
+app (§6.1). OpenBridge answers none of these messages. They are the input for the features behind
+them. Whether the watch shows the phone as "Pixel 10a" now was not checked: the watch's wireless
+debugging went off at 14:17.

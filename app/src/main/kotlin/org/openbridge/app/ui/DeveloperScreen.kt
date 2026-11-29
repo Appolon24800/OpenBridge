@@ -425,7 +425,7 @@ private fun HandshakeSection(engine: CompanionEngine, config: HandshakeConfig, s
         Text("Empty field = unset (the default for that field). Defaults: docs/samsung/host-adoption.md section 3.4.", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(syncVersion, { syncVersion = it }, label = { Text("syncStartVersion") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(rpcGeneration, { rpcGeneration = it }, label = { Text("rpcGeneration") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(rpcGeneration, { rpcGeneration = it }, label = { Text("rpcGeneration (not used: RPCs take a stored generation per process)") }, singleLine = true, modifier = Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(unknown4, { unknown4 = it }, label = { Text("Connect.unknown4") }, singleLine = true, modifier = Modifier.weight(1f))

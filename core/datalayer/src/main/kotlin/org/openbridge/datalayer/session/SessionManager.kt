@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.openbridge.transport.MigrationModeMismatchException
+import org.openbridge.transport.RpcSequence
 import org.openbridge.transport.SeqIdProvider
 import org.openbridge.transport.TransferRefusedException
 import org.openbridge.transport.StreamFrameLink
@@ -44,6 +45,8 @@ public class SessionManager(
     @Volatile public var handshake: HandshakeConfig = HandshakeConfig(),
     @Volatile public var reconnect: ReconnectPolicy = ReconnectPolicy(),
     private val seqIds: SeqIdProvider = SeqIdProvider { 0L },
+    /** Numbers the RPCs of every session; null is microG's counter from 1 on each connection. A stock watch needs a sequence ([RpcSequence]). */
+    private val rpcSequence: RpcSequence? = null,
     /** Upper-layer callbacks (data layer engine, tests). Called on the transport threads. */
     private val listener: TransportListener = object : TransportListener {},
     private val logger: TransportLogger = TransportLogger.NONE,
@@ -245,7 +248,7 @@ public class SessionManager(
             handshake.copy(isMigrating = transferAccounts != null)
         } else handshake
         val config = try {
-            attemptHandshake.toTransportConfig(identity(), seqIds, logger).copy(transferAccounts = transferAccounts)
+            attemptHandshake.toTransportConfig(identity(), seqIds, logger, rpcSequence).copy(transferAccounts = transferAccounts)
         } catch (e: IllegalArgumentException) {
             return Outcome.Fatal("invalid handshake/identity config: ${e.message}", e)
         }

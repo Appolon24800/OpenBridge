@@ -2,6 +2,7 @@
 package org.openbridge.datalayer.session
 
 import org.openbridge.transport.ConnectionRole
+import org.openbridge.transport.RpcSequence
 import org.openbridge.transport.SeqIdProvider
 import org.openbridge.transport.TransportConfig
 import org.openbridge.transport.TransportLogger
@@ -60,11 +61,12 @@ public data class HandshakeConfig(
             isMigrating = isMigrating.takeIf { it },
         )
 
-    /** The PHONE-role [TransportConfig] for one session. */
+    /** The PHONE-role [TransportConfig] for one session. [rpcSequence] numbers the RPCs over every session; null is microG's per-connection counter. */
     public fun toTransportConfig(
         identity: NodeIdentity,
         seqIds: SeqIdProvider,
         logger: TransportLogger,
+        rpcSequence: RpcSequence? = null,
     ): TransportConfig = TransportConfig(
         role = ConnectionRole.PHONE,
         localConnect = buildConnect(identity),
@@ -78,6 +80,7 @@ public data class HandshakeConfig(
         heartbeatIntervalMillis = heartbeatIntervalMillis,
         peerTimeoutMillis = peerTimeoutMillis,
         rpcGeneration = rpcGeneration,
+        rpcSequence = rpcSequence,
         maxOutboundPieceSize = maxOutboundPieceSize,
         logger = logger,
     )
