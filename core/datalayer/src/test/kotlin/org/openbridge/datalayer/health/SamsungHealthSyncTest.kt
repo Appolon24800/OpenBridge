@@ -345,6 +345,21 @@ class SamsungHealthSyncTest {
         Thread.sleep(600)
         assertEquals("no status check after the answer", before, rig.watchListener.requests.size)
         assertTrue("at least the two the test read", rig.sync.pollsSent >= 2)
+
+        // Then this phone asks for a run: REQUEST_DATA with the time of the last chunk stored, 0 here.
+        val deadline2 = System.currentTimeMillis() + 5_000
+        var runRequest: Request? = null
+        while (runRequest == null && System.currentTimeMillis() < deadline2) {
+            val next = rig.watchListener.requests.poll(5, TimeUnit.SECONDS) ?: break
+            val envelope = decode(next)
+            if (envelope.message == "REQUEST" && HealthBodies.action(envelope) == SamsungHealth.ACTION_REQUEST_DATA) runRequest = next
+        }
+        val asked = decode(runRequest ?: throw AssertionError("no run request"))
+        assertEquals(SamsungHealth.ACTION_REQUEST_DATA, HealthBodies.action(asked))
+        assertEquals(0L, HealthBodies.lastSyncTime(asked.bodyJson))
+        assertEquals(SamsungHealth.WATCH_SYNC_ADDRESS, asked.receiver)
+        assertEquals(SamsungHealth.messagePath(asked.sequence), runRequest!!.path)
+        assertTrue("after the status checks", asked.sequence > 1)
     }
 
     @Test

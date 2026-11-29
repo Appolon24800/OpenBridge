@@ -278,6 +278,10 @@ public class SamsungHealthSync(
                 }
             }
             log("The watch's Samsung Health answered the status check")
+            // That answer reset the marking table of the watch. Only a request of this phone starts a run
+            // on a filled table (`y38.java:1602-1607`); the one the watch starts by itself at the connect
+            // finds the table empty and sends nothing.
+            askForRun(connection, watch)
             return
         }
         if (!enabled() || !acknowledge()) return
@@ -382,6 +386,15 @@ public class SamsungHealthSync(
 
     private fun record(exchange: HealthCapture) {
         runCatching { capture(exchange) }.onFailure { log("Health capture failed: $it") }
+    }
+
+    /** Asks the watch for a run, for the data since [lastSyncTime]. Returns the sequence of the request, or -1. */
+    private fun askForRun(connection: TransportConnection, watch: String?): Int {
+        if (watch == null || !connection.isOpen) return -1
+        return runCatching { request(connection, SamsungHealth.ACTION_REQUEST_DATA, lastSyncTime()) }
+            .onSuccess { sequence -> log("Samsung Health asked the watch for a run since ${lastSyncTime()} (request $sequence)") }
+            .onFailure { log("Samsung Health run request failed: $it") }
+            .getOrDefault(-1)
     }
 
     /** A request of the phone, with its own sequence number. For later use (`REQUEST_DATA`). */
