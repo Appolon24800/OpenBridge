@@ -46,6 +46,10 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
+    // The watch's health data goes into Health Connect (docs/health/samsung-health-sync.md).
+    implementation(libs.health.connect)
+    // The bodies of the sync's chunks, read by core/datalayer's HealthRows.
+    implementation(libs.gson)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)

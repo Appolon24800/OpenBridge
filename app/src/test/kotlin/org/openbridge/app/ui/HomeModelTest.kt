@@ -2,6 +2,7 @@ package org.openbridge.app.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.openbridge.app.engine.HealthStatus
 import org.openbridge.app.engine.ProxyStatus
 import org.openbridge.app.engine.ProxyStatusKind
 import org.openbridge.datalayer.session.SessionState
@@ -93,5 +94,19 @@ class HomeModelTest {
         assertEquals("Listening, 2 session(s). 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.LISTENING, activeSessions = 2, relayedBytes = 5_000), true))
         assertEquals("Error: Bluetooth is off. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.ERROR, error = "Bluetooth is off"), true))
         assertEquals("Error: unknown error. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.ERROR), true))
+    }
+
+    @Test
+    fun theHealthLineFollowsTheSwitchAndWhatArrived() {
+        assertEquals("Off", healthLine(HealthStatus(watch = "SM-R960", messages = 3), enabled = false, nowMillis = 0L))
+        assertEquals("Waiting for the watch's Samsung Health", healthLine(HealthStatus(), enabled = true, nowMillis = 0L))
+        assertEquals("Watch SM-R960. No health data received yet", healthLine(HealthStatus(watch = "SM-R960"), enabled = true, nowMillis = 0L))
+
+        val status = HealthStatus(watch = "SM-R960", messages = 2, lastMessage = "REQUEST sleep", lastAtMillis = 100_000L)
+        assertEquals("Watch SM-R960. 2 message(s) from the watch, the last just now (REQUEST sleep)", healthLine(status, enabled = true, nowMillis = 100_000L))
+        assertEquals("Watch SM-R960. 2 message(s) from the watch, the last 1 minute ago (REQUEST sleep)", healthLine(status, enabled = true, nowMillis = 160_000L))
+        assertEquals("Watch SM-R960. 2 message(s) from the watch, the last 3 minutes ago (REQUEST sleep)", healthLine(status, enabled = true, nowMillis = 280_000L))
+        // A clock that went backwards is not an age below zero.
+        org.junit.Assert.assertTrue(healthLine(status, enabled = true, nowMillis = 50_000L).contains("just now"))
     }
 }

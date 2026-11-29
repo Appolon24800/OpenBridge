@@ -80,6 +80,7 @@ public class WearableConnection(
     private val heartbeatFrames = encoder.encode(RootMessage(heartbeat = Heartbeat()))
     /** Used only without [TransportConfig.rpcSequence]: microG's counter, from 1 on each connection. */
     private val rpcRequestIds = AtomicInteger(0)
+    private val channelRequestIds = AtomicInteger(0)
     private val connectSent = AtomicBoolean(false)
     private val terminated = CountDownLatch(3) // reader exit, writer exit, shutdown done
     private var transferStage = config.transferAccounts?.let { TransferStage.CONNECT }
@@ -102,17 +103,29 @@ public class WearableConnection(
         override val connection: TransportConnection get() = this@WearableConnection
         override val config: TransportConfig get() = this@WearableConnection.config
         override fun isReaderThread(): Boolean = Thread.currentThread() === readerThread
-        override fun sendChannelRequest(path: String, request: ChannelRequest): CompletableFuture<Unit> =
-            send(
-                RootMessage(
-                    channelRequest = Request(
-                        targetNodeId = peerNodeId,
-                        sourceNodeId = localNodeId,
-                        path = path,
-                        request = request,
-                    ),
+        override fun sendChannelRequest(
+            request: ChannelRequest,
+            packageName: String?,
+            signatureDigest: String?,
+        ): CompletableFuture<Unit> = send(
+            RootMessage(
+                channelRequest = Request(
+                    requestId = config.rpcSequence?.nextRequestId() ?: channelRequestIds.incrementAndGet(),
+                    // Required on a stock peer, like the next four: present even when empty.
+                    packageName = packageName ?: "",
+                    signatureDigest = signatureDigest ?: "",
+                    targetNodeId = peerNodeId,
+                    // The stock watch requires this field even when its value is zero.
+                    unknown5 = 0,
+                    path = "",
+                    request = request,
+                    priority = REQUEST_PRIORITY_NORMAL,
+                    // Zero makes the peer deliver the request at once, out of its reordering queue.
+                    generation = 0,
+                    sourceNodeId = localNodeId,
                 ),
-            )
+            ),
+        )
         override fun notifyListener(block: (TransportListener) -> Unit) = callListener(block)
         override fun reportError(error: ProtocolError) = this@WearableConnection.reportError(error)
     }
@@ -489,6 +502,9 @@ public class WearableConnection(
 
     public companion object {
         private const val ACCOUNT_MATCHING = 5
+
+        /** `Request.priority` of a stock node for ordinary work (1; 2 is high). */
+        public const val REQUEST_PRIORITY_NORMAL: Int = 1
 
         /** A connection framed over [socket] (the upstream `SocketWearableConnection`). Call [start] next. */
         @JvmStatic

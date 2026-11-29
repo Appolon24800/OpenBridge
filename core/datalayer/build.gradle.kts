@@ -49,5 +49,8 @@ dependencies {
     // StateFlow only (JVM artifact; no Android dispatcher needed here).
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.coroutines.get()}")
 
+    // JSON trees: the messages of Samsung Health's phone sync are JSON (docs/health/samsung-health-sync.md).
+    implementation(libs.gson)
+
     testImplementation(libs.junit)
 }

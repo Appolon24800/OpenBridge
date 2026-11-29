@@ -10,6 +10,9 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.openbridge.app.service.CompanionService
@@ -26,6 +29,11 @@ import org.openbridge.datalayer.companion.CompanionAdvertiser
 import org.openbridge.datalayer.companion.CompanionProfile
 import org.openbridge.datalayer.companion.PluginHandshake
 import org.openbridge.datalayer.companion.PluginInfo
+import org.openbridge.datalayer.health.HealthCapability
+import org.openbridge.datalayer.health.HealthEnvelope
+import org.openbridge.datalayer.health.SamsungHealth
+import org.openbridge.datalayer.health.SamsungHealthSync
+import org.openbridge.app.health.HealthImport
 import org.openbridge.datalayer.media.LegacyMediaControl
 import org.openbridge.datalayer.media.MediaBridge
 import org.openbridge.datalayer.media.MediaCommand
@@ -34,6 +42,7 @@ import org.openbridge.datalayer.session.FrameDirection
 import org.openbridge.datalayer.session.FrameListener
 import org.openbridge.datalayer.session.SessionManager
 import org.openbridge.datalayer.session.isActive
+import org.openbridge.transport.TransportConnection
 import org.openbridge.transport.TransportLogger
 import org.openbridge.transport.TransportListener
 import org.openbridge.transport.bt.SamsungAdvertisement
@@ -49,9 +58,9 @@ import java.util.concurrent.TimeUnit
  *
  * The listener chain of the session is [CompanionAdvertiser] (the Samsung companion identity, first),
  * then [pluginHandshake] (the opening burst of the stock plugin), then [BridgerPublisher] (the phone's
- * notifications), then [mediaBridge] and [legacyMediaControl] (what the watch asks of the phone's media).
- * The proxy listener is [proxy]. The companion service starts and stops the session through
- * [connection] and keeps the process alive.
+ * notifications), then [mediaBridge] and [legacyMediaControl] (what the watch asks of the phone's media),
+ * and [healthSync] (Samsung Health's sync) last. The proxy listener is [proxy]. The companion service
+ * starts and stops the session through [connection] and keeps the process alive.
  *
  * The commands at the end are what the screens call. They go to the service, which is in this process
  * too, or start it.
@@ -82,11 +91,57 @@ class CompanionEngine(context: Context) {
 
     val mediaSettings = MediaSettings(settings, log)
 
+    val healthSettings = HealthSettings(settings, log)
+
+    /**
+     * The watch's health data on its way into Health Connect (docs/health/samsung-health-sync.md):
+     * the chunks the sync receives, what was written of them, and the time the next run asks from.
+     */
+    val healthImport = HealthImport(
+        appContext,
+        writeEnabled = { healthSettings.write.value },
+        appLog = log.infoLine(),
+    )
+
+    /** What the health sync did since the process started, for the Watch screen. */
+    private val _health = MutableStateFlow(HealthStatus())
+    val health: StateFlow<HealthStatus> = _health.asStateFlow()
+
+    /** Every exchange of the health sync, in `files/health`. */
+    private val healthCapture = HealthCaptureLog(File(appContext.filesDir, "health"))
+
     /** The phone's side of the media bridge: the active session and its controls. */
     val mediaHost = AndroidMediaHost { media.media.value.port }
 
     /** The phone's side of the older media control: the volume, the outputs and the same session. */
     val legacyHost = AndroidLegacyMediaHost(appContext, active = { media.media.value.port }, log = log.infoLine())
+
+    /**
+     * Samsung Health's sync (docs/health/samsung-health-sync.md): the watch's health data on its way
+     * to this phone. It is the last link of the listener chain and answers the watch's capability
+     * request as the phone's Samsung Health, when the Health switch is on. A chunk goes to
+     * [healthImport] before it is answered.
+     */
+    val healthSync = SamsungHealthSync(
+        nodeId = { developer.identity.value.nodeId },
+        capability = { if (healthSettings.enabled.value) healthCapability() else null },
+        acknowledge = { healthImport.acknowledge },
+        lastSyncTime = { healthImport.lastSyncTime() },
+        capture = healthCapture,
+        log = log.infoLine(),
+    ).apply {
+        host = object : SamsungHealthSync.Host {
+            override fun onCapability(connection: TransportConnection, source: String?, capability: HealthCapability) {
+                _health.value = _health.value.described(capability)
+                healthImport.describeWatch(capability.modelNumber)
+            }
+
+            override fun onMessage(connection: TransportConnection, source: String?, envelope: HealthEnvelope) {
+                _health.value = _health.value.received(envelope)
+                healthImport.onMessage(envelope)
+            }
+        }
+    }
 
     /**
      * The plugin's older media control (docs/samsung/media-bridge.md, section 5), under the media bridge
@@ -97,12 +152,14 @@ class CompanionEngine(context: Context) {
         owner = CompanionProfile.SAMSUNG_PLUGIN,
         host = legacyHost,
         enabled = { mediaSettings.enabled.value },
+        delegate = healthSync,
         log = log.infoLine(),
     )
 
     /**
-     * Media control from the watch (docs/samsung/media-bridge.md). The older media control is below it
-     * in the listener chain: the companion advertiser and the notification bridge look at a request first.
+     * Media control from the watch (docs/samsung/media-bridge.md). The older media control and the
+     * health sync are below it in the listener chain, in that order: the companion advertiser and the
+     * notification bridge look at a request first.
      */
     val mediaBridge = MediaBridge(
         owner = CompanionProfile.SAMSUNG_PLUGIN,
@@ -163,6 +220,7 @@ class CompanionEngine(context: Context) {
             seqIds = developer.seqIds,
             delegate = pluginHandshake,
             enabled = { developer.companionIdentity.value },
+            extras = { if (healthSettings.enabled.value) CompanionProfile.SAMSUNG_HEALTH else CompanionProfile() },
             onRecord = { record -> log.info("Companion record published: $record") },
         ),
         logger = TransportLogger { level, message, error ->
@@ -207,6 +265,11 @@ class CompanionEngine(context: Context) {
     private var outputsPush: ScheduledFuture<*>? = null
 
     init {
+        // The health import asks the watch through the sync, on the session's connection.
+        healthImport.connection = { session.connection }
+        healthImport.requester = { connection, since ->
+            healthSync.request(connection, SamsungHealth.ACTION_REQUEST_DATA, since)
+        }
         // A change of the phone's media session goes to the watch, 250 ms after the last of a burst.
         scope.launch { media.media.drop(1).collect { scheduleMediaPush() } }
         // Every frame, both directions, in the testserver's two-line console format.
@@ -274,6 +337,25 @@ class CompanionEngine(context: Context) {
         scheduleMediaPush()
         return ok
     }
+
+    // ------------------------------------------------------------------ health
+
+    /** The session is starting: the health capture opens its file. */
+    fun startHealthCapture() {
+        healthCapture.start()?.let { log.info("Health capture: ${it.name}") }
+    }
+
+    /** The session ended: the health capture closes its file. */
+    fun stopHealthCapture() = healthCapture.stop()
+
+    /**
+     * This phone as the Samsung Health of the watch, read when the watch asks. The node is the id of
+     * this phone on the data layer, as the watch identifies its phone by it.
+     */
+    private fun healthCapability(): HealthCapability = HealthCapability.phone(
+        nodeId = developer.identity.value.nodeId,
+        modelName = Build.MODEL.orEmpty(),
+    )
 
     // ------------------------------------------------------------------ plugin handshake
 

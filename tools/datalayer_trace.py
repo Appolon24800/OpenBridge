@@ -75,7 +75,11 @@ KINDS = {
 ITEM_FIELDS = {1: "package", 2: "uri", 3: "unknown3", 4: "data", 5: "seq", 6: "deleted",
                7: "source", 8: "assets", 9: "digest", 10: "last_modified"}
 RPC_FIELDS = {1: "id", 2: "package", 3: "digest", 4: "target", 5: "unknown5", 6: "path",
-              7: "data", 8: "source", 9: "request", 10: "generation"}
+              7: "data", 8: "source", 9: "request", 10: "generation", 13: "priority"}
+
+# ChannelControlRequest.type on a stock node (the watch's Play services, `dgbj.a`): 0 and 1 open, 2 is the
+# answer to an open, the rest closes. The channel id is a fixed64.
+CHANNEL_CONTROL_TYPES = {0: "open", 1: "open", 2: "open_ack"}
 CONNECT_FIELDS = {1: "id", 2: "name", 3: "android_id", 4: "unknown4", 5: "version",
                   6: "min_version", 7: "network_id", 9: "migrating", 10: "f10", 11: "f11",
                   12: "f12"}
@@ -457,6 +461,58 @@ def rpc(message: Message) -> dict | None:
     return None if fields is None else _named(fields, RPC_FIELDS)
 
 
+def _fixed64(value) -> str | None:
+    """A fixed64 on the wire (eight raw bytes) as 16 hex digits, big-endian as written."""
+    return None if not isinstance(value, bytes) or len(value) != 8 else value[::-1].hex()
+
+
+def channel(message: Message) -> dict | None:
+    """Decoded channel request (field 16): the envelope, and one of ``control``, ``data``, ``ack``.
+
+    Layout of the stock watch (docs/protocol/message-catalog.md section 9.4): ``ChannelRequest`` holds
+    ``channelControlRequest`` (2), ``channelDataRequest`` (3) or ``channelDataAckRequest`` (4); a data or
+    ack message carries a header with the channel id (fixed64), ``fromChannelOperator`` and ``requestId``.
+    """
+    request = message.payload(16)
+    if request is None:
+        return None
+    out = _named(request, RPC_FIELDS)
+    inner = request.get(9)
+    body = decode_protobuf(inner[-1]) if inner and isinstance(inner[-1], bytes) else {}
+    out["version"], out["origin"] = next(iter(body.get(6, [None])), None), next(iter(body.get(7, [None])), None)
+    control = body.get(2)
+    data = body.get(3)
+    ack = body.get(4)
+    if control:
+        c = decode_protobuf(control[-1])
+        kind = next(iter(c.get(1, [0])), 0)
+        out["control"] = {
+            "type": CHANNEL_CONTROL_TYPES.get(kind, "close"), "type_number": kind,
+            "channel": _fixed64(next(iter(c.get(2, [])), None)),
+            "from_operator": bool(next(iter(c.get(3, [0])), 0)),
+            "path": _text(next(iter(c.get(6, [])), None)),
+            "error": next(iter(c.get(7, [None])), None),
+        }
+    elif data or ack:
+        d = decode_protobuf((data or ack)[-1])
+        raw_header = d.get(1)
+        header = decode_protobuf(raw_header[-1]) if raw_header and isinstance(raw_header[-1], bytes) else {}
+        item = {
+            "channel": _fixed64(next(iter(header.get(1, [])), None)),
+            "from_operator": bool(next(iter(header.get(2, [0])), 0)),
+            "request": as_int64(next(iter(header.get(3, [0])), 0)),
+        }
+        if data:
+            payload = next(iter(d.get(2, [b""])), b"")
+            item["size"] = len(payload)
+            item["final"] = bool(next(iter(d.get(3, [0])), 0))
+            out["data"] = item
+        else:
+            item["final"] = bool(next(iter(d.get(2, [0])), 0))
+            out["ack"] = item
+    return out
+
+
 def connect_fields(message: Message) -> dict | None:
     """Decoded ``Connect``, or None."""
     fields = message.payload(7)
@@ -509,15 +565,23 @@ def describe(message: Message, time_offset_hours: float = 0.0) -> str:
         assert start is not None
         detail = f"version={start['version']} table={start['table']}"
     elif kind == "channel":
-        request = message.payload(16)
-        control = message.payload(16)
-        if request is not None and request.get(2):
-            inner = decode_protobuf(request[2][-1]) if isinstance(request[2][-1], bytes) else {}
-            control_type = next(iter(inner.get(1, [])), None)
-            path = _text(next(iter(inner.get(6, [])), None))
-            detail = f"type={control_type} path={path}"
-        elif control is not None:
-            detail = f"fields={sorted(control)}"
+        request = channel(message)
+        assert request is not None
+        detail = f"#{request.get('id', 0)} gen={request.get('generation', 0)} to={_text(request.get('target')) or 'self'}"
+        if "control" in request:
+            control = request["control"]
+            detail += (f" {control['type']} id={control['channel']} from={int(control['from_operator'])}"
+                       + (f" path={control['path']}" if control.get("path") else "")
+                       + (f" error={control['error']}" if control.get("error") is not None else ""))
+        elif "data" in request:
+            item = request["data"]
+            detail += f" data id={item['channel']} req={item['request']} from={int(item['from_operator'])} size={item['size']} final={int(item['final'])}"
+        elif "ack" in request:
+            item = request["ack"]
+            detail += f" ack id={item['channel']} req={item['request']} from={int(item['from_operator'])} final={int(item['final'])}"
+        package = _text(request.get("package"))
+        if package:
+            detail += f" pkg={package}"
     return f"{message.seq:>6} {_clock(message.time_us, time_offset_hours)} {arrow} {kind:<13} {detail}".rstrip()
 
 
@@ -541,6 +605,8 @@ def to_jsonable(message: Message, time_offset_hours: float = 0.0) -> dict:
         decoded = data_item(message)
     elif kind == "rpc":
         decoded = rpc(message)
+    elif kind == "channel":
+        decoded = channel(message)
     elif kind == "connect":
         decoded = connect_fields(message)
     elif kind == "sync_start":

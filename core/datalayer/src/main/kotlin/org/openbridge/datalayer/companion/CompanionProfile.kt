@@ -79,6 +79,31 @@ public class CompanionProfile(
          * node that has it, and keeps the last one it found otherwise.
          */
         public const val LEGACY_MEDIA_CONTROL: String = "w_apps_media_controller"
+
+        /**
+         * Samsung Health on the phone. The watch's Samsung Health names it in its manifest as its trusted
+         * peer (`wear-trusted-peer-packages`) and sends its health data to the phone node that looks
+         * like it.
+         */
+        public val SAMSUNG_HEALTH_PHONE: AppIdentity =
+            AppIdentity("com.sec.android.app.shealth", "9741a0f330dc2e8619b76a2597f308c37dbe30a2")
+
+        /** Samsung Health on the watch. */
+        public val SAMSUNG_HEALTH_WATCH: AppIdentity =
+            AppIdentity("com.samsung.android.wear.shealth", "9ca5170f381919dfe0446fcdab18b19a143b3163")
+
+        /** Name of the capability by which the watch's Samsung Health finds its phone (`h9c.java:889`). */
+        public const val SAMSUNG_HEALTH_SYNC: String = "samsung_health_wearable_interaction_protocol"
+
+        /**
+         * What makes this phone the phone of the watch's Samsung Health: that capability, and the trust
+         * of the phone's app in the watch's app. It goes with the code that answers what the watch then
+         * sends (`org.openbridge.datalayer.health.SamsungHealthSync`). Record: docs/health/samsung-health-sync.md.
+         */
+        public val SAMSUNG_HEALTH: CompanionProfile = CompanionProfile(
+            capabilities = listOf(Capability(SAMSUNG_HEALTH_PHONE, SAMSUNG_HEALTH_SYNC)),
+            trustedPeers = listOf(TrustRule(SAMSUNG_HEALTH_PHONE, listOf(SAMSUNG_HEALTH_WATCH))),
+        )
     }
 }
 

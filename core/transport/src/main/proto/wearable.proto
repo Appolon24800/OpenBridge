@@ -54,8 +54,10 @@ message AssetEntry {
 }
 
 message ChannelControlRequest {
+    // 1 open, 2 the answer to an open, 3 close (a closed enum in the watch's Play services, `dgbk`).
     optional int32 type = 1;
-    optional int64 channelId = 2;
+    // fixed64 on the wire, not a varint (schema of `dgbk`, 2026-11-29).
+    optional fixed64 channelId = 2;
     optional bool fromChannelOperator = 3;
     optional string packageName = 4;
     optional string signatureDigest = 5;
@@ -69,7 +71,8 @@ message ChannelDataAckRequest {
 }
 
 message ChannelDataHeader {
-    optional int64 channelId = 1;
+    // fixed64 on the wire, as in ChannelControlRequest (schema of `dgbm`).
+    optional fixed64 channelId = 1;
     optional bool fromChannelOperator = 2;
     optional int64 requestId = 3;
 }
@@ -126,6 +129,8 @@ message MessagePiece {
 }
 
 message Request {
+    // The first six fields are required in the watch's Play services (`dgfa`, 2026-11-29): a request
+    // without one of them, the path included, fails its presence check and is dropped.
     optional int32 requestId = 1;
     optional string packageName = 2;
     optional string signatureDigest = 3;
@@ -135,6 +140,9 @@ message Request {
     optional bytes rawData = 7;
     optional string sourceNodeId = 8;
     optional ChannelRequest request = 9;
+    // OpenBridge addition, 2026-11-29: a stock node writes 1 (normal) or 2 (high) on every request it
+    // sends, and 0 on the requests of the peer that are plain RPCs of an older peer.
+    optional int32 priority = 13;
     optional int32 generation = 10;
 }
 

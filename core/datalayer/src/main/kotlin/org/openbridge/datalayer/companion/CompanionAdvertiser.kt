@@ -26,6 +26,12 @@ public class CompanionAdvertiser(
     private val seqIds: SeqIdStore,
     private val delegate: TransportListener = object : TransportListener {},
     private val enabled: () -> Boolean = { true },
+    /**
+     * Records to add to [profile] when it is published: those of a feature that depends on a switch,
+     * read at that moment. They are sent after the profile's own capability, and their trust rules join
+     * the profile's in one `trusted_packages` record.
+     */
+    private val extras: () -> CompanionProfile = { CompanionProfile() },
     private val clock: () -> Long = System::currentTimeMillis,
     /** One line per record handed to the connection, for the app log. */
     private val onRecord: (String) -> Unit = {},
@@ -52,18 +58,21 @@ public class CompanionAdvertiser(
         if (!enabled() || !connection.isOpen || !published.compareAndSet(null, connection)) return emptyList()
         val nodeId = connection.localNodeId
         val owner = profile.recordOwner
+        val extra = extras()
+        val capabilities = profile.capabilities + extra.capabilities
+        val trustedPeers = profile.trustedPeers + extra.trustedPeers
         var floor = connection.config.seqIds.currentSeqId(nodeId)
-        val writes = profile.capabilities.map { capability ->
+        val writes = capabilities.map { capability ->
             val seqId = seqIds.next(nodeId, floor)
             floor = seqId
             val record = CompanionRecords.capability(nodeId, owner, capability, present = true, seqId, clock())
             onRecord("capability ${capability.name} as ${capability.app.packageName} (seq $seqId)")
             connection.sendDataItem(record)
         }
-        if (profile.trustedPeers.isEmpty()) return writes
+        if (trustedPeers.isEmpty()) return writes
         val seqId = seqIds.next(nodeId, floor)
-        val record = CompanionRecords.trustedPackagesItem(nodeId, owner, profile.trustedPeers, seqId, clock())
-        onRecord("trusted_packages: ${profile.trustedPeers.joinToString { rule -> describe(rule) }} (seq $seqId)")
+        val record = CompanionRecords.trustedPackagesItem(nodeId, owner, trustedPeers, seqId, clock())
+        onRecord("trusted_packages: ${trustedPeers.joinToString { rule -> describe(rule) }} (seq $seqId)")
         return writes + connection.sendDataItem(record)
     }
 

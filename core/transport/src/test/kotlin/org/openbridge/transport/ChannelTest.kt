@@ -133,6 +133,35 @@ class ChannelTest {
             assertNotSame(mine, theirs)
             assertEquals(2, phone.channels.size)
 
+            // The phone answers the open before anything else: that answer is what completes the peer's
+            // openChannel. Same channel id, fromChannelOperator false, and the envelope a stock watch
+            // requires: field 5 set, the priority, a generation of 0.
+            val answer = watch.read().channelRequest!!
+            val openAck = assertNotNull(answer.request?.channelControlRequest)
+            assertEquals(ChannelControlType.OPEN_ACK, openAck.type)
+            assertEquals(1L, openAck.channelId)
+            assertEquals(false, openAck.fromChannelOperator)
+            assertEquals(0, answer.unknown5)
+            assertEquals(WearableConnection.REQUEST_PRIORITY_NORMAL, answer.priority)
+            assertEquals(0, answer.generation)
+            assertEquals(WATCH_ID, answer.targetNodeId)
+            assertEquals(PHONE_ID, answer.sourceNodeId)
+            assertTrue(answer.path.isNullOrEmpty())
+
+            // A repeated open for the same channel is answered again and opens nothing.
+            watch.send(
+                channel(
+                    ChannelRequest(
+                        channelControlRequest = ChannelControlRequest(
+                            type = ChannelControlType.OPEN, channelId = 1L, fromChannelOperator = true, path = "/theirs",
+                        ),
+                    ),
+                ),
+            )
+            val again = assertNotNull(watch.read().channelRequest?.request?.channelControlRequest)
+            assertEquals(ChannelControlType.OPEN_ACK, again.type)
+            assertEquals(2, phone.channels.size)
+
             // Data on THEIR channel 1 (sender is operator).
             watch.send(
                 channel(

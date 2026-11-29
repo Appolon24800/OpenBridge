@@ -26,10 +26,16 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-/** `ChannelControlRequest.type` values (from the PR; unverified against a watch, see message-catalog §9). */
+/**
+ * `ChannelControlRequest.type` values, as the watch's Play services reads them (`dgbj.a`, router `dfqz`):
+ * 0 and 1 open a channel, 2 is the answer to an open, anything else closes it. The PR OpenBridge was
+ * written against took 2 for a close and never answered an open, so a stock peer's `openChannel` timed
+ * out (2026-11-29 17:42, the first health capture).
+ */
 public object ChannelControlType {
     public const val OPEN: Int = 1
-    public const val CLOSE: Int = 2
+    public const val OPEN_ACK: Int = 2
+    public const val CLOSE: Int = 3
 }
 
 /** What a [WearableChannel] needs from its connection. */
@@ -37,7 +43,17 @@ internal interface ChannelHost {
     val connection: TransportConnection
     val config: TransportConfig
     fun isReaderThread(): Boolean
-    fun sendChannelRequest(path: String, request: ChannelRequest): CompletableFuture<Unit>
+
+    /**
+     * Queues a channel request as the watch's Play services sends its own: in a `Request` with field 5
+     * set to 0 (the watch closes the link without it), the priority, and a generation of 0, which makes
+     * the peer deliver it at once instead of through its reordering queue.
+     */
+    fun sendChannelRequest(
+        request: ChannelRequest,
+        packageName: String?,
+        signatureDigest: String?,
+    ): CompletableFuture<Unit>
     fun notifyListener(block: (TransportListener) -> Unit)
     fun reportError(error: ProtocolError)
 }
@@ -104,7 +120,6 @@ public class WearableChannel internal constructor(
             if (finalMessage) outputFinished = true
             // Enqueue under the lock so wire order equals requestId order.
             return host.sendChannelRequest(
-                "",
                 ChannelRequest(
                     channelDataRequest = ChannelDataRequest(
                         header_ = header(requestId),
@@ -112,6 +127,8 @@ public class WearableChannel internal constructor(
                         finalMessage = finalMessage,
                     ),
                 ),
+                packageName,
+                signatureDigest,
             )
         }
     }
@@ -136,7 +153,6 @@ public class WearableChannel internal constructor(
     public fun close(errorCode: Int = 0): CompletableFuture<Unit> {
         if (!markClosed()) return failed(ConnectionClosedException("Channel $channelId already closed"))
         val future = host.sendChannelRequest(
-            "",
             ChannelRequest(
                 channelControlRequest = ChannelControlRequest(
                     type = ChannelControlType.CLOSE,
@@ -145,6 +161,8 @@ public class WearableChannel internal constructor(
                     closeErrorCode = errorCode,
                 ),
             ),
+            packageName,
+            signatureDigest,
         )
         onLocalClose?.invoke(this)
         host.notifyListener { it.onChannelClosed(this, errorCode, closedByPeer = false) }
@@ -174,6 +192,15 @@ public class WearableChannel internal constructor(
         return true
     }
 
+    /** True once the peer answered our open. A channel the peer opened is established from its first message. */
+    @Volatile internal var established: Boolean = !isOperator
+        private set
+
+    /** The peer answered our open: the channel is established on both sides. */
+    internal fun onOpenAck() {
+        established = true
+    }
+
     internal fun onInboundData(payload: ByteString?, finalMessage: Boolean, requestId: Long?) {
         if (inputFinished) {
             host.reportError(ProtocolError(ProtocolError.Kind.CHANNEL, "Data after final message on $this", null))
@@ -182,13 +209,14 @@ public class WearableChannel internal constructor(
         if (finalMessage) inputFinished = true
         host.notifyListener { it.onChannelData(this, payload?.toByteArray() ?: ByteArray(0), finalMessage) }
         host.sendChannelRequest(
-            "",
             ChannelRequest(
                 channelDataAckRequest = ChannelDataAckRequest(
                     header_ = header(requestId ?: -1L),
                     finalMessage = finalMessage,
                 ),
             ),
+            packageName,
+            signatureDigest,
         )
     }
 
@@ -230,7 +258,6 @@ internal class ChannelManager(private val host: ChannelHost) {
         } while (channels.containsKey(Key(id, operator = false)))
         val channel = register(WearableChannel(host, id, isOperator = true, path, packageName, signatureDigest))
         host.sendChannelRequest(
-            path,
             ChannelRequest(
                 channelControlRequest = ChannelControlRequest(
                     type = ChannelControlType.OPEN,
@@ -241,6 +268,8 @@ internal class ChannelManager(private val host: ChannelHost) {
                     path = path,
                 ),
             ),
+            packageName,
+            signatureDigest,
         )
         return channel
     }
@@ -277,40 +306,75 @@ internal class ChannelManager(private val host: ChannelHost) {
     }
 
     private fun onControl(control: ChannelControlRequest, request: Request) {
-        when (control.type) {
-            ChannelControlType.OPEN -> {
-                val id = control.channelId
-                if (id == null || id <= 0) {
-                    error("OPEN with invalid channel id $id")
-                    return
-                }
-                // The opener is the operator; from our side this channel is peer-opened.
-                val key = Key(id, operator = false)
-                if (channels.containsKey(key)) {
-                    error("Duplicate OPEN for peer channel $id")
-                    return
-                }
-                val channel = register(
-                    WearableChannel(
-                        host,
-                        id,
-                        isOperator = false,
-                        path = control.path ?: request.path ?: "",
-                        packageName = control.packageName ?: request.packageName,
-                        signatureDigest = control.signatureDigest ?: request.signatureDigest,
-                    ),
-                )
-                host.notifyListener { it.onChannelOpened(channel) }
+        val type = control.type
+        when {
+            // 0 and 1 both open, as in the stock router.
+            type == null || type == 0 || type == ChannelControlType.OPEN -> onOpen(control, request)
+            type == ChannelControlType.OPEN_ACK -> {
+                // The peer answers an open with the same id and `fromChannelOperator` false.
+                val channel = resolve(control.channelId, control.fromChannelOperator, "open ack") ?: return
+                channel.onOpenAck()
             }
-            ChannelControlType.CLOSE -> {
+            // 3 closes; the stock router takes every other value for a close too.
+            else -> {
                 val channel = resolve(control.channelId, control.fromChannelOperator, "close") ?: return
                 channels.remove(Key(channel.channelId, channel.isOperator), channel)
                 if (channel.markClosed()) {
                     host.notifyListener { it.onChannelClosed(channel, control.closeErrorCode, closedByPeer = true) }
                 }
             }
-            else -> error("Unknown channel control type ${control.type} for channel ${control.channelId}")
         }
+    }
+
+    /**
+     * The peer opened a channel. It waits for the answer before its `openChannel` returns, five seconds
+     * at most, and sends the open again when none comes: so the answer goes out before the listener
+     * hears of the channel, and a repeated open for the same channel is answered again.
+     */
+    private fun onOpen(control: ChannelControlRequest, request: Request) {
+        val id = control.channelId
+        if (id == null || id <= 0) {
+            error("OPEN with invalid channel id $id")
+            return
+        }
+        // The opener is the operator; from our side this channel is peer-opened.
+        val key = Key(id, operator = false)
+        val path = control.path ?: request.path ?: ""
+        val channel = channels[key]
+        if (channel != null) {
+            if (channel.path != path) {
+                error("Two opens for peer channel $id with different paths: ${channel.path} and $path")
+                return
+            }
+            sendOpenAck(channel)
+            return
+        }
+        val opened = register(
+            WearableChannel(
+                host,
+                id,
+                isOperator = false,
+                path = path,
+                packageName = control.packageName ?: request.packageName,
+                signatureDigest = control.signatureDigest ?: request.signatureDigest,
+            ),
+        )
+        sendOpenAck(opened)
+        host.notifyListener { it.onChannelOpened(opened) }
+    }
+
+    private fun sendOpenAck(channel: WearableChannel) {
+        host.sendChannelRequest(
+            ChannelRequest(
+                channelControlRequest = ChannelControlRequest(
+                    type = ChannelControlType.OPEN_ACK,
+                    channelId = channel.channelId,
+                    fromChannelOperator = false,
+                ),
+            ),
+            channel.packageName,
+            channel.signatureDigest,
+        )
     }
 
     /**
