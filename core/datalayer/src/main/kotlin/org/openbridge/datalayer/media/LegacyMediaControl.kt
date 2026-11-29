@@ -91,9 +91,19 @@ public class LegacyMediaControl(
         /** Until when that state holds. The watch says it again every 59 s while its controller is up. */
         var activeUntil: Long = 0L
 
+        /** The last notify sent per `msgId`. The stock plugin sends a notify only when it differs from the last one. */
+        val lastNotify = HashMap<String, Json.Obj>()
+
         fun isActive(now: Long): Boolean = state != LegacyMessages.WATCH_OFF && now < activeUntil
 
         fun asksFor(msgId: String): Boolean = requested.any { msgId.contains(it, ignoreCase = true) }
+
+        /** Whether [data] differs from the last notify of [msgId]; remembers it when it does. */
+        fun takeChange(msgId: String, data: Json.Obj): Boolean = synchronized(this) {
+            if (lastNotify[msgId] == data) return false
+            lastNotify[msgId] = data
+            true
+        }
     }
 
     private val lock = Any()
@@ -126,7 +136,7 @@ public class LegacyMediaControl(
         when (val id = message.msgId) {
             LegacyMessages.REQUEST_DATA -> requestData(connection, data, answer)
             LegacyMessages.VOLUME -> answer(id, LegacyMessages.RESPONSE, volumeData())
-            LegacyMessages.CONTROL_VOLUME -> controlVolume(data, answer)
+            LegacyMessages.CONTROL_VOLUME -> controlVolume(connection, data, answer)
             LegacyMessages.AUDIO_OUTPUT -> audioOutput(message.msgType, data, answer)
             LegacyMessages.ONEUI_VERSION -> answer(id, LegacyMessages.RESPONSE, LegacyMessages.oneUiVersion(call("read the One UI version") { host.oneUiVersion() }.orEmpty()))
             LegacyMessages.PLAYBACK_STATE -> info(data, answer, id) { wanted -> LegacyMessages.playback(call("read the playback state") { host.playback(wanted) }) }
@@ -156,7 +166,7 @@ public class LegacyMediaControl(
         val state = data.str("watchState") ?: return
         val timeOut = data.long("timeOut") ?: 0L
         val requested = data.strings("request").map { it.lowercase(Locale.ROOT) }
-        val watch = synchronized(lock) { watches.getOrPut(connection) { Watch() } }
+        val watch = watch(connection)
         val woke = synchronized(lock) {
             val previous = watch.state
             watch.state = state
@@ -169,13 +179,17 @@ public class LegacyMediaControl(
         if (woke) answer(LegacyMessages.VOLUME, LegacyMessages.RESPONSE, volumeData())
     }
 
-    private fun controlVolume(data: Json.Obj, answer: Answer) {
+    private fun controlVolume(connection: TransportConnection, data: Json.Obj, answer: Answer) {
         val command = data.str("command") ?: return
         val value = data.int("value") ?: 0
         val applied = call("set the volume") { host.controlVolume(command, value) } == true
         log("Volume command $command $value from the watch: ${if (applied) "applied" else "refused"}")
+        if (!applied) return
         // The stock plugin sends the new volume from its listener on the phone's volume; this is that push.
-        if (applied) answer(LegacyMessages.VOLUME, LegacyMessages.NOTIFY, volumeData())
+        val payload = volumeData()
+        answer(LegacyMessages.VOLUME, LegacyMessages.NOTIFY, payload)
+        // The phone's own volume broadcasts follow a moment later: that volume was just sent.
+        watch(connection).takeChange(LegacyMessages.VOLUME, payload)
     }
 
     private fun audioOutput(msgType: String, data: Json.Obj, answer: Answer) {
@@ -249,12 +263,19 @@ public class LegacyMediaControl(
     public fun pushAudioOutputs(connection: TransportConnection): Unit =
         push(connection, LegacyMessages.AUDIO_OUTPUT) { LegacyMessages.audioOutputs(host.audioOutputs()) }
 
-    /** Sends [body] as a notify to the watch on [connection] when it is on and asked for [msgId]. */
+    private fun watch(connection: TransportConnection): Watch = synchronized(lock) { watches.getOrPut(connection) { Watch() } }
+
+    /**
+     * Sends [body] as a notify to the watch on [connection] when it is on, asked for [msgId], and the
+     * data differs from the last notify of that id. A volume change on the phone is announced by the
+     * system more than once, and the volume a command just set is already known to the watch.
+     */
     private fun push(connection: TransportConnection, msgId: String, body: () -> Json.Obj) {
         if (!enabled() || !connection.isOpen) return
         val watch = synchronized(lock) { watches[connection] } ?: return
         if (!watch.isActive(clock()) || !watch.asksFor(msgId)) return
         val data = call("read $msgId", body) ?: return
+        if (!watch.takeChange(msgId, data)) return
         connection.sendRpc(LegacyMessages.ROOT + msgId, LegacyMessages.encode(msgId, LegacyMessages.NOTIFY, connection.localNodeId, data), owner.packageName, owner.signatureDigest)
     }
 

@@ -280,6 +280,11 @@ class LegacyMediaControlTest {
         assertEquals(LegacyMessages.NOTIFY, reply.message.msgType)
         assertEquals("12", reply.message.data.str("volume"))
         assertEquals(listOf("volume 0 12"), rig.host.asked.toList())
+
+        // The phone's volume broadcasts follow a command: that volume was just sent, also to a watch that is on.
+        rig.say(wake)
+        rig.next("the watch waking")
+        rig.control.pushVolume(rig.manager.connection!!)
         rig.silent()
 
         rig.host.refuseVolume = true
@@ -470,5 +475,23 @@ class LegacyMediaControlTest {
         const val NODE = "23e5c93d"
         const val WATCH = "73be8fe4"
         const val APP = "com.juananzzz.resonus"
+    }
+
+    @Test
+    fun aVolumeThatDidNotChangeIsNotPushedTwice() {
+        val rig = connect(RecordingHost())
+        rig.say(wake)
+        rig.next("the watch waking")
+
+        // The phone announces one volume change more than once.
+        rig.control.pushVolume(rig.manager.connection!!)
+        rig.next("the first notify goes out")
+        rig.control.pushVolume(rig.manager.connection!!)
+        rig.silent()
+
+        rig.host.volume = rig.host.volume.copy(volume = 11)
+        rig.control.pushVolume(rig.manager.connection!!)
+        rig.next("a changed volume goes out")
+        rig.silent()
     }
 }
