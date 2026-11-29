@@ -174,6 +174,32 @@ class AndroidMediaHostTest {
     }
 
     @Test
+    fun theQueueGoesWithTheIndexOfItsCurrentItem() {
+        fun item(id: Long, title: String) = QueueItemInfo(id = id, title = title, subtitle = "Artist")
+        val queue = List(30) { item(100L + it, "Track ${it + 1}") }
+
+        val shown = toSessionInfo(state().copy(queue = queue, queueItemId = 104L))
+        assertEquals(4, shown.currentMediaItemIndex)
+        assertEquals(List(30) { "Track ${it + 1}" }, shown.queue.map { it.title })
+        assertEquals("Artist", shown.queue[0].subtitle)
+
+        // No item named by the playback state: nothing goes, and the watch shows the current track alone.
+        val none = toSessionInfo(state().copy(queue = queue, queueItemId = -1L))
+        assertNull(none.currentMediaItemIndex)
+        assertTrue(none.queue.isEmpty())
+
+        // A long queue is cut to a window around the current item, and the index follows.
+        val long = List(1000) { item(it.toLong(), "T$it") }
+        val (window, index) = queueWindow(state().copy(queue = long, queueItemId = 900L))
+        assertEquals(100, window.size)
+        assertEquals("T850", window.first().title)
+        assertEquals(50, index)
+        val nearTop = queueWindow(state().copy(queue = long, queueItemId = 3L))
+        assertEquals(0L, nearTop.first.first().id)
+        assertEquals(3, nearTop.second)
+    }
+
+    @Test
     fun aCommandForAnotherSessionOrWithoutASessionDoesNothing() {
         var current: MediaControllerPort? = null
         val host = AndroidMediaHost { current }

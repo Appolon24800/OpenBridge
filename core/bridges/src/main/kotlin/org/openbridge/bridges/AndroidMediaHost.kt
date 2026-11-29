@@ -10,6 +10,7 @@ import org.openbridge.datalayer.media.MediaMessages
 import org.openbridge.datalayer.media.MediaMetadata
 import org.openbridge.datalayer.media.MediaSessionInfo
 import org.openbridge.datalayer.media.PlayerCommands
+import org.openbridge.datalayer.media.QueueItem
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
@@ -59,7 +60,35 @@ public fun toSessionInfo(state: MediaState): MediaSessionInfo = MediaSessionInfo
     playerCommands = playerCommands(state.actions, state.customActions),
     mediaNotificationActive = null,
     isPlaying = state.playing,
+    currentMediaItemIndex = queueWindow(state).second,
+    queue = queueWindow(state).first.map { item ->
+        QueueItem(
+            title = item.title.ifEmpty { null },
+            subtitle = item.subtitle.ifEmpty { null },
+            description = item.description.ifEmpty { null },
+            mediaUri = item.mediaUri.ifEmpty { null },
+        )
+    },
 )
+
+/**
+ * The part of the session's queue that goes on the wire, and the index of the current item in it.
+ *
+ * The watch shows a list only when the index lies inside it (`p081j2.E.o`). The current item is the one
+ * whose queue id is the `activeQueueItemId` of the playback state. Without such an item nothing goes, and
+ * the watch shows the current track alone. At most [QUEUE_MAX_ITEMS] go, in a window centred on the
+ * current item: a Wear message takes 100 KB, and the update carries the album art as well.
+ */
+public fun queueWindow(state: MediaState): Pair<List<QueueItemInfo>, Int?> {
+    val current = state.queue.indexOfFirst { it.id == state.queueItemId }
+    if (current < 0) return emptyList<QueueItemInfo>() to null
+    val start = (current - QUEUE_MAX_ITEMS / 2).coerceIn(0, (state.queue.size - QUEUE_MAX_ITEMS).coerceAtLeast(0))
+    val end = minOf(start + QUEUE_MAX_ITEMS, state.queue.size)
+    return state.queue.subList(start, end) to (current - start)
+}
+
+/** The most queue items in one update. A choice of OpenBridge, not a captured value. */
+public const val QUEUE_MAX_ITEMS: Int = 100
 
 /** The largest side of the album art on the wire, in pixels. The watch face is 480 pixels. */
 public const val ARTWORK_MAX_SIDE: Int = 400

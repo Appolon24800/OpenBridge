@@ -3,6 +3,7 @@ package org.openbridge.datalayer.media
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -116,6 +117,38 @@ class MediaMessagesTest {
         assertEquals("icon-key", fields.getValue(5).bytes.toString(Charsets.UTF_8))
         val metadata = ProtoReader.read(fields.getValue(13).bytes).associateBy { it.number }
         assertEquals("art-key", metadata.getValue(6).bytes.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun theQueueAndItsCurrentItemAreFields12And14() {
+        // Not captured. The numbers are the named fields of the watch's `C0015h`: 12 currentMediaItemIndex_,
+        // 14 queue_ { repeated QueueItem 1 isSeekable_, 2 isPlaceholder_, 3 mediaMetadata_ }.
+        fun sessionFields(info: MediaSessionInfo): Map<Int, ProtoField> {
+            val update = MediaMessages.encodeMediaUpdate(MediaStateUpdate(sessions = listOf(info)))
+            val list = ProtoReader.read(update).single { it.number == 2 }
+            val session = ProtoReader.read(list.bytes).single()
+            return ProtoReader.read(session.bytes).associateBy { it.number }
+        }
+        val items = listOf("One", "Two", "Three").map { QueueItem(title = it, subtitle = "Artist", durationMillis = 180_000L, mediaUri = "song://$it") }
+        val fields = sessionFields(MediaSessionInfo(sessionId = "s", packageName = "p", currentMediaItemIndex = 1, queue = items))
+
+        assertEquals(1L, fields.getValue(12).varint)
+        val queue = ProtoReader.read(fields.getValue(14).bytes)
+        assertEquals(listOf(1, 1, 1), queue.map { it.number })
+        val first = ProtoReader.read(queue[0].bytes)
+        assertEquals(listOf(1L, 0L), first.take(2).map { it.varint })
+        val metadata = ProtoReader.read(first[2].bytes)
+        assertEquals(listOf(1, 2, 5, 8), metadata.map { it.number })
+        assertEquals("One", metadata[0].bytes.toString(Charsets.UTF_8))
+        assertEquals(180_000L, SecondsNanos.decode(metadata[2].bytes).toMillis())
+        assertEquals("song://One", metadata[3].bytes.toString(Charsets.UTF_8))
+
+        // An index outside the queue, or a queue without one, sends neither field.
+        val session = MediaSessionInfo(sessionId = "s", packageName = "p", currentMediaItemIndex = 1, queue = items)
+        for (broken in listOf(session.copy(currentMediaItemIndex = 3), session.copy(currentMediaItemIndex = null))) {
+            val plain = sessionFields(broken)
+            assertFalse(plain.any { it.key == 12 || it.key == 14 })
+        }
     }
 
     @Test
