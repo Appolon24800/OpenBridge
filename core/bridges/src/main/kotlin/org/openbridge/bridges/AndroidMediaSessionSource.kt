@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.net.Uri
+import android.os.SystemClock
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -131,32 +132,64 @@ public interface MediaSessionSource {
     public fun stop()
 }
 
-/** Android adapter around MediaSessionManager and the active MediaController. */
+/**
+ * One active session of the phone, as [chooseSession] compares them.
+ *
+ * @property playing it plays, buffers, fast-forwards or rewinds now.
+ * @property lastChange when its playback or metadata changed last, in ms, from any common origin.
+ * @property rank its place in Android's list, which puts the session that was active last first.
+ */
+public data class SessionCandidate(val port: MediaControllerPort, val playing: Boolean, val lastChange: Long, val rank: Int)
+
+/**
+ * The session the watch shows, among the phone's active ones: one that plays now, else the one that
+ * changed last, else the first of Android's list. Several players can be active at once and stay so
+ * while paused (2026-11-29: Resonus and YouTube both `active=true`), and Android announces a change
+ * of the list's members only, not that one of them started to play.
+ */
+public fun chooseSession(candidates: List<SessionCandidate>): MediaControllerPort? =
+    (candidates.filter { it.playing }.maxByOrNull { it.lastChange }
+        ?: candidates.maxByOrNull { it.lastChange })?.port
+        ?: candidates.firstOrNull()?.port
+
+/** Whether a `PlaybackState` state means the session plays now. */
+public fun isSessionPlaying(state: Int?): Boolean = state != null && (
+    state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING ||
+        state == PlaybackState.STATE_FAST_FORWARDING || state == PlaybackState.STATE_REWINDING ||
+        state == PlaybackState.STATE_SKIPPING_TO_NEXT || state == PlaybackState.STATE_SKIPPING_TO_PREVIOUS
+    )
+
+/**
+ * Android adapter around MediaSessionManager and the active MediaControllers. It follows every active
+ * session, and reports again when any of them changes its playback or metadata, with the session
+ * [chooseSession] picks.
+ */
 public class AndroidMediaSessionSource(
     context: Context,
     private val listenerComponent: ComponentName,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) : MediaSessionSource {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(MediaSessionManager::class.java)
     private val audio = appContext.getSystemService(AudioManager::class.java)
     private val packages = appContext.packageManager
     private var activeListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
-    private var callback: MediaController.Callback? = null
-    private var attached: MediaController? = null
+
+    /** Every active session, by controller, in the order Android lists them. */
+    private val followed = LinkedHashMap<MediaController, Followed>()
+    private val changed = HashMap<MediaController, Long>()
     private var stateListener: ((MediaControllerPort?) -> Unit)? = null
 
     override fun start(listener: (MediaControllerPort?) -> Unit) {
         stateListener = listener
         val msm = manager ?: return
-        val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { sessions ->
-            attach(sessions?.firstOrNull())
-        }
+        val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { sessions -> follow(sessions.orEmpty()) }
         activeListener = sessionsListener
         try {
             msm.addOnActiveSessionsChangedListener(sessionsListener, listenerComponent)
-            attach(msm.getActiveSessions(listenerComponent).firstOrNull())
+            follow(runCatching { msm.getActiveSessions(listenerComponent) }.getOrDefault(emptyList()))
         } catch (_: SecurityException) {
-            attach(null)
+            follow(emptyList())
         }
     }
 
@@ -164,44 +197,49 @@ public class AndroidMediaSessionSource(
         manager?.let { msm ->
             activeListener?.let { runCatching { msm.removeOnActiveSessionsChangedListener(it) } }
         }
-        detach()
+        follow(emptyList())
         activeListener = null
         stateListener = null
     }
 
-    private fun attach(controller: MediaController?) {
-        detach()
-        attached = controller
-        if (controller == null) {
-            stateListener?.invoke(null)
-            return
+    /** Follows the sessions in [sessions] and no other, then reports the one that is picked. */
+    private fun follow(sessions: List<MediaController>) {
+        for (controller in followed.keys.filter { it !in sessions }.toList()) {
+            runCatching { controller.unregisterCallback(followed.getValue(controller).callback) }
+            followed.remove(controller)
+            changed.remove(controller)
         }
-        val port = AndroidMediaControllerPort(controller, appContext, audio, packages, appContext.packageName)
-        val controllerCallback = object : MediaController.Callback() {
-            override fun onPlaybackStateChanged(state: PlaybackState?) {
-                stateListener?.invoke(port)
-            }
-
-            override fun onMetadataChanged(metadata: android.media.MediaMetadata?) {
-                stateListener?.invoke(port)
-            }
-
-            override fun onSessionDestroyed() {
-                stateListener?.invoke(null)
-                detach()
-            }
+        val now = clock()
+        // In the order Android lists them, so the list's first session stays the first followed.
+        val order = LinkedHashMap<MediaController, Followed>()
+        for (controller in sessions) {
+            order[controller] = followed[controller] ?: Followed(controller, now).also { changed[controller] = now }
         }
-        callback = controllerCallback
-        controller.registerCallback(controllerCallback)
-        stateListener?.invoke(port)
+        followed.clear()
+        followed.putAll(order)
+        report()
     }
 
-    private fun detach() {
-        attached?.let { controller ->
-            callback?.let { runCatching { controller.unregisterCallback(it) } }
-        }
-        attached = null
-        callback = null
+    /** A session newly followed: its port and the callback that reports its changes. */
+    private inner class Followed(controller: MediaController, now: Long) {
+        val port: MediaControllerPort = AndroidMediaControllerPort(controller, appContext, audio, packages, appContext.packageName)
+        val callback: MediaController.Callback = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) = changed(controller)
+            override fun onMetadataChanged(metadata: android.media.MediaMetadata?) = changed(controller)
+        }.also { runCatching { controller.registerCallback(it) } }
+    }
+
+    private fun changed(controller: MediaController) {
+        changed[controller] = clock()
+        report()
+    }
+
+    private fun report() {
+        val sessions = followed.entries.toList()
+        val picked = chooseSession(sessions.mapIndexed { rank, (controller, entry) ->
+            SessionCandidate(entry.port, isSessionPlaying(runCatching { controller.playbackState?.state }.getOrNull()), changed[controller] ?: 0L, rank)
+        })
+        stateListener?.invoke(picked)
     }
 }
 
@@ -252,12 +290,7 @@ private class AndroidMediaControllerPort(
         val playback = runCatching { controller.playbackState }.getOrNull()
         val metadata = runCatching { controller.metadata }.getOrNull()
         val state = playback?.state ?: 0
-        val playing = state == PlaybackState.STATE_PLAYING ||
-            state == PlaybackState.STATE_BUFFERING ||
-            state == PlaybackState.STATE_FAST_FORWARDING ||
-            state == PlaybackState.STATE_REWINDING ||
-            state == PlaybackState.STATE_SKIPPING_TO_NEXT ||
-            state == PlaybackState.STATE_SKIPPING_TO_PREVIOUS
+        val playing = isSessionPlaying(state)
         val max = maxVolume()
         return MediaState(
             playing = playing,

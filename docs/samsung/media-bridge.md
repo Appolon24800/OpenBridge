@@ -422,3 +422,20 @@ Tests: `MediaMessagesTest.theQueueAndItsCurrentItemAreFields12And14`,
 
 Not yet seen on the watch: a run with these fields (the watch's debugging was off at 18:27), and what
 the controller draws for a list of more items than its window.
+
+## 7. Which session goes to the watch
+
+Added 2026-11-29 (19:10), after the user reported that YouTube is not detected on the watch.
+
+**Cause.** Several players can be active at once and stay so while paused: on the Pixel at 19:02,
+`app.morphe.android.youtube` and `com.juananzzz.resonus` were both `active=true`, both paused.
+`AndroidMediaSessionSource` followed the first of Android's list only, and chose again only when
+Android announced a change of the list's members. That announcement does not come when one of two
+already active sessions starts to play, so the watch stayed on the session picked earlier.
+
+**Fix.** The source now follows every active session, with a callback on each, and reports again on
+any change of their playback or metadata. `chooseSession` picks the session for the watch: one that
+plays now, else the one that changed last, else the first of Android's list. The time of the last
+change is the source's own, from `SystemClock.elapsedRealtime()` at each callback.
+
+Test: `AndroidMediaHostTest.theSessionThatPlaysWinsOverTheOthers`.
