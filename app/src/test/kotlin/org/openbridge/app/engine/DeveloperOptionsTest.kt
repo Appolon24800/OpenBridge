@@ -30,6 +30,30 @@ class DeveloperOptionsTest {
         assertTrue(options.seqOverrides.isEmpty())
         assertFalse("the developer screen stays closed", options.developerMode.value)
         assertTrue("frame dumps stay on, as before", options.frameDumps.value)
+        assertTrue("the burst of the stock plugin goes out on each connection", options.pluginHandshake.value)
+        assertEquals("no name of its own: the model of the phone", "", options.phoneName.value)
+        assertEquals("Pixel 10a", options.phoneNameOnWatch("Pixel 10a"))
+    }
+
+    @Test
+    fun thePluginHandshakeAndThePhoneNameAreKept() {
+        val options = options()
+        options.setPluginHandshake(false)
+        options.setPhoneName("  Pixel 10 ")
+        assertEquals("Pixel 10", options.phoneName.value)
+        assertEquals("Pixel 10", options.phoneNameOnWatch("Pixel 10a"))
+
+        val restarted = options()
+        assertFalse(restarted.pluginHandshake.value)
+        assertEquals("Pixel 10", restarted.phoneName.value)
+        assertEquals("Pixel 10", restarted.phoneNameOnWatch("Pixel 10a"))
+        assertEquals("false", store.getString("plugin_handshake"))
+        assertEquals("Pixel 10", store.getString("phone_name"))
+
+        // A blank name means the model again.
+        restarted.setPhoneName("   ")
+        assertEquals("", restarted.phoneName.value)
+        assertEquals("Pixel 10a", restarted.phoneNameOnWatch("Pixel 10a"))
     }
 
     @Test

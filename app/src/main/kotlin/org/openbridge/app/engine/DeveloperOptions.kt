@@ -51,6 +51,17 @@ class DeveloperOptions(
     private val _companionIdentity = MutableStateFlow(store.getBoolean(KEY_COMPANION_IDENTITY, true))
     val companionIdentity: StateFlow<Boolean> = _companionIdentity.asStateFlow()
 
+    /**
+     * Whether each connection sends the opening burst of the stock plugin, which tells the watch the
+     * name of this phone (docs/samsung/companion-identity.md, section 8).
+     */
+    private val _pluginHandshake = MutableStateFlow(store.getBoolean(KEY_PLUGIN_HANDSHAKE, true))
+    val pluginHandshake: StateFlow<Boolean> = _pluginHandshake.asStateFlow()
+
+    /** The name the watch shows for this phone. Empty means the model of the phone ([phoneNameOnWatch]). */
+    private val _phoneName = MutableStateFlow(store.getString(KEY_PHONE_NAME).orEmpty())
+    val phoneName: StateFlow<String> = _phoneName.asStateFlow()
+
     /** End a session whose first reconnect fails, instead of retrying with backoff. Off by default. */
     private val _singleAttempt = MutableStateFlow(store.getString(KEY_HS_SINGLE_ATTEMPT)?.toBooleanStrictOrNull() == true)
     val singleAttempt: StateFlow<Boolean> = _singleAttempt.asStateFlow()
@@ -121,6 +132,23 @@ class DeveloperOptions(
         store.putString(KEY_HS_SINGLE_ATTEMPT, enabled.toString())
         log.info(if (enabled) "A session ends after its first failed reconnect" else "A session reconnects with backoff")
     }
+
+    /** Send the opening burst of the stock plugin on the next connection (each connection sends it once). */
+    fun setPluginHandshake(enabled: Boolean) {
+        _pluginHandshake.value = enabled
+        store.putBoolean(KEY_PLUGIN_HANDSHAKE, enabled)
+        log.info("Plugin handshake ${if (enabled) "enabled" else "disabled"} (applies on next connect)")
+    }
+
+    /** The name the watch shows for this phone. A blank name means the model of the phone. Applies on the next connect. */
+    fun setPhoneName(name: String) {
+        _phoneName.value = name.trim()
+        store.putString(KEY_PHONE_NAME, _phoneName.value)
+        log.info("Phone name on the watch: ${_phoneName.value.ifEmpty { "the model of the phone" }} (applies on next connect)")
+    }
+
+    /** The name the burst tells the watch: the setting, else the [model] of the phone (`Build.MODEL`). */
+    fun phoneNameOnWatch(model: String): String = _phoneName.value.ifEmpty { model }
 
     fun setLastTransferAccounts(accounts: Set<String>) {
         _lastTransferAccounts.value = accounts.joinToString("\n")
@@ -202,6 +230,8 @@ internal fun parseSeqOverrides(text: String?): Map<String, Long> =
 private const val KEY_SEQ_ID_START = "sync_seq_id_start"
 private const val KEY_SEQ_OVERRIDES = "seq_overrides"
 private const val KEY_COMPANION_IDENTITY = "companion_identity"
+private const val KEY_PLUGIN_HANDSHAKE = "plugin_handshake"
+private const val KEY_PHONE_NAME = "phone_name"
 private const val KEY_HS_SINGLE_ATTEMPT = "hs_single_attempt"
 private const val KEY_LAST_TRANSFER_ACCOUNTS = "last_transfer_accounts"
 private const val KEY_FRAME_DUMPS = "frame_dumps"
