@@ -243,9 +243,11 @@ notifications, ongoing and foreground service notifications, `FLAG_LOCAL_ONLY`, 
 channel below default importance is sent as silent. Icons are not sent yet.
 
 `WatchNotificationListener` feeds it and calls `cancelNotification(key)` for a dismissal from the watch.
-`BridgeController` puts the publisher below `CompanionAdvertiser` in the listener chain, so items follow
-the capability records. The Settings screen has the switch "Show phone notifications on the watch"
-(default on). The loopback bridge of the Dev TCP mode now runs in that mode only.
+The listener feeds the bridger whenever it is bound; the items only go out while a data-layer session is up.
+`CompanionEngine` (app, since the rebuild of 2026-11-29) puts the publisher below `CompanionAdvertiser` in
+the listener chain, so items follow the capability records. The home screen has the switch of the
+Notifications line (`bridger_enabled`, default on). The loopback bridge of the former Dev TCP mode is gone
+from the app and from `core/bridges`.
 
 ## 9. Not done
 

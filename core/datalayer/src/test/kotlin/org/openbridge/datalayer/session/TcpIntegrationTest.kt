@@ -19,7 +19,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * End-to-end over real TCP sockets through [TcpStreamPairFactory] (the app's DEV-TCP transport):
+ * End-to-end over real TCP sockets through [TcpStreamPairFactory]:
  * 1. against the S1.3 fake watch started as a separate process (`testserver --scenario echo`);
  * 2. against core/transport's own [TcpConnectionServer] in watch role (always runs, no external process).
  */

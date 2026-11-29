@@ -47,7 +47,7 @@ public interface StreamPairFactory {
     public fun cancel() {}
 }
 
-/** Plain TCP client link (DEV-TCP mode: the S1.3 fake watch, via `adb reverse tcp:5601 tcp:5601` on a device). */
+/** Plain TCP client link, used by the JVM tests and tools with the fake watch of testserver/. The app itself only opens RFCOMM links. */
 public class TcpStreamPairFactory(
     public val host: String,
     public val port: Int,

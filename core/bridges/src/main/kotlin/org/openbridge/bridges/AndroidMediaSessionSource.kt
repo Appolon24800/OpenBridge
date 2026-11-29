@@ -5,15 +5,23 @@ import android.content.Context
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
-import android.os.Build
 import android.view.KeyEvent
-import androidx.annotation.RequiresApi
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
-/** Snapshot and command operations needed by [MediaBridge]. */
+/** A media session snapshot of the phone: what is playing and where. */
+public data class MediaState(
+    public val playing: Boolean,
+    public val title: String = "",
+    public val artist: String = "",
+    public val album: String = "",
+    public val positionMillis: Long = -1L,
+    public val durationMillis: Long = -1L,
+) {
+    public companion object {
+        public val EMPTY: MediaState = MediaState(false)
+    }
+}
+
+/** Snapshot and command operations on one media session. */
 public interface MediaControllerPort {
     public fun snapshot(): MediaState
     public fun play()
@@ -23,95 +31,14 @@ public interface MediaControllerPort {
     public fun dispatchMediaKey(keyCode: Int)
 }
 
-/** Source adapter for Android media sessions, replaceable by a JVM fake in tests. */
+/** Source of the phone's active media session, replaceable by a JVM fake in tests. */
 public interface MediaSessionSource {
+    /** Calls [listener] with the active session, or null when there is none, now and on every change. */
     public fun start(listener: (MediaControllerPort?) -> Unit)
     public fun stop()
 }
 
-/**
- * Debounces active-session updates and forwards media commands.
- *
- * The bridge sends only the update that caused a callback. It does not replay a state when a data-layer
- * connection reconnects.
- */
-public class MediaBridge(
-    private val session: BridgeSession,
-    private val source: MediaSessionSource,
-    private val codec: BridgeCodec = LoopbackCodec(),
-    private val debounceMillis: Long = 250L,
-    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
-        Thread(runnable, "openbridge-media").apply { isDaemon = true }
-    },
-) : AutoCloseable {
-    private val lock = Any()
-    private var controller: MediaControllerPort? = null
-    private var pending: MediaControllerPort? = null
-    private var pendingFuture: ScheduledFuture<*>? = null
-    private var running = false
-
-    public fun start() {
-        synchronized(lock) {
-            if (running) return
-            running = true
-        }
-        source.start { updateController(it) }
-    }
-
-    public fun stop() {
-        synchronized(lock) {
-            if (!running) return
-            running = false
-            controller = null
-            pending = null
-            pendingFuture?.cancel(false)
-            pendingFuture = null
-        }
-        source.stop()
-    }
-
-    public fun onCommand(payload: ByteArray) {
-        val command = codec.decodeMediaCommand(payload) ?: return
-        val active = synchronized(lock) { controller } ?: return
-        when (command) {
-            MediaCommand.PLAY -> active.play()
-            MediaCommand.PAUSE -> active.pause()
-            MediaCommand.NEXT -> active.next()
-            MediaCommand.PREVIOUS -> active.previous()
-            MediaCommand.VOLUME_UP -> active.dispatchMediaKey(KeyEvent.KEYCODE_VOLUME_UP)
-            MediaCommand.VOLUME_DOWN -> active.dispatchMediaKey(KeyEvent.KEYCODE_VOLUME_DOWN)
-        }
-    }
-
-    override fun close() {
-        stop()
-        scheduler.shutdownNow()
-    }
-
-    private fun updateController(value: MediaControllerPort?) {
-        synchronized(lock) {
-            if (!running) return
-            controller = value
-            pending = value
-            pendingFuture?.cancel(false)
-            pendingFuture = scheduler.schedule({ flush() }, debounceMillis, TimeUnit.MILLISECONDS)
-        }
-    }
-
-    private fun flush() {
-        synchronized(lock) {
-            pendingFuture = null
-            if (!running || pending == null && controller != null) return
-            val value = pending
-            pending = null
-            val state = value?.snapshot() ?: MediaState.EMPTY
-            session.send(BridgePaths.MEDIA, codec.encodeMediaState(state))
-        }
-    }
-}
-
 /** Android adapter around MediaSessionManager and the active MediaController. */
-@RequiresApi(Build.VERSION_CODES.LOLLIPOP)
 public class AndroidMediaSessionSource(
     context: Context,
     private val listenerComponent: ComponentName,
@@ -183,7 +110,6 @@ public class AndroidMediaSessionSource(
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.LOLLIPOP)
 private class AndroidMediaControllerPort(private val controller: MediaController) : MediaControllerPort {
     override fun snapshot(): MediaState {
         val playback = controller.playbackState
