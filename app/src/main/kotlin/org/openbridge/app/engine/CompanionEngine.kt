@@ -107,9 +107,9 @@ class CompanionEngine(context: Context) {
 
     /**
      * The opening burst of the stock plugin (docs/samsung/companion-identity.md, section 8). It is in the
-     * listener chain below the companion advertiser and sends once the handshake completed. Its first
-     * messages tell the watch the name, the locale and the time zone of this phone. The switch and the
-     * name are Developer settings; both apply on the next connect.
+     * listener chain below the companion advertiser and sends once the handshake completed. Its messages
+     * tell the watch the name, the locale and the time zone of this phone. The switch and the name are
+     * Developer settings; both apply on the next connect.
      */
     val pluginHandshake: PluginHandshake = PluginHandshake(
         info = { pluginInfo() },
