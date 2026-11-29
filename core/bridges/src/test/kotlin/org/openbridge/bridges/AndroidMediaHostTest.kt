@@ -200,6 +200,39 @@ class AndroidMediaHostTest {
     }
 
     @Test
+    fun theSessionThatPlaysWinsOverTheOthers() {
+        // Resonus and YouTube both active and paused, 2026-11-29. Android's list puts YouTube first.
+        val resonus = FakeController(state(PlaybackState.STATE_PAUSED))
+        val youtube = FakeController(state(PlaybackState.STATE_PAUSED))
+        fun candidate(port: FakeController, playing: Boolean, lastChange: Long, rank: Int) =
+            SessionCandidate(port, playing, lastChange, rank)
+
+        // None plays: the one that changed last.
+        assertEquals(
+            resonus,
+            chooseSession(listOf(candidate(youtube, false, 10L, 0), candidate(resonus, false, 20L, 1))),
+        )
+        // YouTube starts: it wins, whatever changed last and wherever it sits in the list.
+        assertEquals(
+            youtube,
+            chooseSession(listOf(candidate(youtube, true, 30L, 0), candidate(resonus, false, 40L, 1))),
+        )
+        // Two play: the one that changed last.
+        assertEquals(
+            resonus,
+            chooseSession(listOf(candidate(youtube, true, 30L, 0), candidate(resonus, true, 50L, 1))),
+        )
+        // Nothing changed yet: Android's order.
+        assertEquals(youtube, chooseSession(listOf(candidate(youtube, false, 0L, 0), candidate(resonus, false, 0L, 1))))
+        assertNull(chooseSession(emptyList()))
+
+        assertTrue(isSessionPlaying(PlaybackState.STATE_PLAYING))
+        assertTrue(isSessionPlaying(PlaybackState.STATE_BUFFERING))
+        assertFalse(isSessionPlaying(PlaybackState.STATE_PAUSED))
+        assertFalse(isSessionPlaying(null))
+    }
+
+    @Test
     fun aCommandForAnotherSessionOrWithoutASessionDoesNothing() {
         var current: MediaControllerPort? = null
         val host = AndroidMediaHost { current }
