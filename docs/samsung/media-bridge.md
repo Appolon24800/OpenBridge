@@ -425,7 +425,7 @@ the controller draws for a list of more items than its window.
 
 ## 7. Which session goes to the watch
 
-Added 2026-11-29 (19:10), after the user reported that YouTube is not detected on the watch.
+Added 2026-11-29 (19:02), after the user reported that YouTube is not detected on the watch.
 
 **Cause.** Several players can be active at once and stay so while paused: on the Pixel at 19:02,
 `app.morphe.android.youtube` and `com.juananzzz.resonus` were both `active=true`, both paused.
