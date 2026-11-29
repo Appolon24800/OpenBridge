@@ -9,7 +9,9 @@ import android.os.Build
 import android.util.Log
 import org.openbridge.app.service.CompanionService
 import org.openbridge.app.service.WatchNotificationListener
+import org.openbridge.bridges.ActiveMediaSession
 import org.openbridge.bridges.AndroidBridger
+import org.openbridge.bridges.AndroidMediaSessionSource
 import org.openbridge.bridges.NotificationAppRules
 import org.openbridge.datalayer.bridger.BridgerPublisher
 import org.openbridge.datalayer.companion.CompanionAdvertiser
@@ -101,6 +103,11 @@ class CompanionEngine(context: Context) {
                 TransportLogger.Level.WARN -> log.error(text)
             }
         },
+    )
+
+    /** The phone's active media session, followed while the companion service is up. */
+    val media = ActiveMediaSession(
+        AndroidMediaSessionSource(appContext, android.content.ComponentName(appContext, WatchNotificationListener::class.java)),
     )
 
     val connection = ConnectionController(

@@ -94,6 +94,7 @@ class CompanionService : Service() {
         engine.connection.setTransferRunning(false)
         engine.proxy.serviceStopped()
         engine.stopNetworkMonitor()
+        engine.media.stop()
         engine.stopFrameDump()
         // The system stopped us, or a session was left behind: a session never runs without this service.
         if (engine.connection.state.value.isActive) engine.connection.endSession()
@@ -131,6 +132,7 @@ class CompanionService : Service() {
     private fun sessionUp() {
         engine.proxy.serviceStarted()
         engine.startNetworkMonitor()
+        engine.media.start()
         engine.startFrameDump()
         observe()
     }
@@ -155,6 +157,7 @@ class CompanionService : Service() {
         stopping = true
         engine.proxy.serviceStopped()
         engine.stopNetworkMonitor()
+        engine.media.stop()
         engine.stopFrameDump()
         observer?.cancel()
         observer = null
