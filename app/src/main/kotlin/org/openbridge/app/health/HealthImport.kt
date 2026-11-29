@@ -8,6 +8,7 @@ import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,8 +76,11 @@ class HealthImport(
         /** The `last_sync_time` of the last chunk written, in ms. 0 when none was. */
         val lastSyncTime: Long = 0L,
         val lastChunkAt: Long = 0L,
-        /** Records OpenBridge has in Health Connect, by record type. */
+        /** Records OpenBridge has in Health Connect, by record type (kept in the store). */
         val counts: Map<String, Int> = emptyMap(),
+        /** The rows of these records, and their number. */
+        val storedRows: Int = 0,
+        val storedRecords: Int = 0,
     ) {
         val allGranted: Boolean get() = granted >= needed && needed > 0
     }
@@ -255,6 +259,12 @@ class HealthImport(
             try {
                 // Once more when chunks arrived while this ran: the run ended for a reason that no longer holds.
                 while (drainOnce()) Unit
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (unexpected: Exception) {
+                // A bug in the write must not take the process down: the chunk stays in the inbox.
+                log("Health Connect: the write failed: $unexpected")
+                _status.update { it.copy(lastError = "Health Connect: $unexpected") }
             } finally {
                 draining.set(false)
                 publish()
@@ -339,6 +349,7 @@ class HealthImport(
         val available = sdk == HealthConnectClient.SDK_AVAILABLE
         val granted = if (available) runCatching { writer.granted() }.getOrDefault(emptySet()) else emptySet()
         val needed = if (available) writer.permissions.size else 0
+        val counts = store.counters()
         _status.update {
             it.copy(
                 sdk = sdk,
@@ -348,7 +359,9 @@ class HealthImport(
                 needed = needed,
                 pending = pending().size,
                 lastSyncTime = lastSyncTime(),
-                counts = store.counters(),
+                counts = counts,
+                storedRows = store.writtenCount(),
+                storedRecords = counts.values.sum(),
             )
         }
     }

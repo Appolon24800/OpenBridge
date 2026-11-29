@@ -76,14 +76,24 @@
             </intent-filter>
         </activity>
 
-        <!-- Health Connect opens this when the user asks why OpenBridge needs its permissions. Android 14
-             and later resolve the permission screen only for apps that declare it. -->
+        <!-- Health Connect opens this when the user asks why OpenBridge needs its permissions, and
+             answers its request only for apps that have it: its HealthPermissionReader looks for an
+             activity of the app that takes VIEW_PERMISSION_USAGE with the category HEALTH_PERMISSIONS
+             (Android 14 and later, the flag MATCH_DEFAULT_ONLY), or ACTION_SHOW_PERMISSIONS_RATIONALE
+             (Android 13 and the Health Connect app). Only the system may start it. -->
         <activity
             android:name=".health.HealthPermissionsRationaleActivity"
             android:exported="true"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
             tools:ignore="ExportedActivity">
             <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

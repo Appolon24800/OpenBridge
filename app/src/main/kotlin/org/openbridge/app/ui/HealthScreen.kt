@@ -121,15 +121,21 @@ fun HealthScreen(
             Section("Status") {
                 StatusRow("Health sync", if (enabled) "On" else "Off")
                 StatusRow("Last sync", if (health.lastSyncTime > 0L) time(health.lastSyncTime) else "Nothing written yet")
-                StatusRow("Rows received", health.receivedRows.toString())
-                StatusRow("Rows written", "${health.writtenRows} as ${health.records} records")
+                if (health.storedRows > 0) StatusRow("Rows in Health Connect", "${health.storedRows} as ${health.storedRecords} records")
                 if (health.pending > 0) StatusRow("Chunks waiting", health.pending.toString())
                 if (health.busy) StatusRow("Writing", "in progress")
-                if (health.duplicates > 0) StatusRow("Already written", health.duplicates.toString())
-                if (health.replaced > 0) StatusRow("Replaced", health.replaced.toString())
-                if (health.removed > 0) StatusRow("Removed", health.removed.toString())
-                if (health.refused > 0) StatusRow("Refused by Health Connect", health.refused.toString())
-                if (health.unsupported > 0) StatusRow("Not supported by this phone", health.unsupported.toString())
+                // What this process did: the service writes before the screen is open, so these stay empty
+                // until a chunk arrives while OpenBridge runs.
+                if (health.receivedRows > 0 || health.writtenRows > 0 || health.refused > 0 || health.unsupported > 0) {
+                    Text("Since OpenBridge started", style = MaterialTheme.typography.titleSmall)
+                    StatusRow("Rows received", health.receivedRows.toString())
+                    StatusRow("Rows written", "${health.writtenRows} as ${health.records} records")
+                    if (health.duplicates > 0) StatusRow("Already written", health.duplicates.toString())
+                    if (health.replaced > 0) StatusRow("Replaced", health.replaced.toString())
+                    if (health.removed > 0) StatusRow("Removed", health.removed.toString())
+                    if (health.refused > 0) StatusRow("Refused by Health Connect", health.refused.toString())
+                    if (health.unsupported > 0) StatusRow("Not supported by this phone", health.unsupported.toString())
+                }
                 health.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
             Section("In Health Connect from OpenBridge") {

@@ -115,9 +115,6 @@ class HealthConnectWriter(private val appContext: Context) {
         }
     }
 
-    /** The records of one row, and how many were not offered. */
-    private class Built(val records: List<Record>, val unsupported: Int = 0)
-
     /** The watch the data comes from, for the device of the records. Null until the watch said it. */
     @Volatile
     var watchModel: String? = null
@@ -165,6 +162,7 @@ class HealthConnectWriter(private val appContext: Context) {
             }
             val built = build(entry, now)
             outcome.unsupported += built.unsupported
+            outcome.refused += built.refused
             if (built.records.isEmpty()) {
                 store.put(entry.dataUuid, entry.updateTime, emptyList())
                 continue
@@ -259,99 +257,137 @@ class HealthConnectWriter(private val appContext: Context) {
     }
 
     /** The records of one row. A bin that is still running ends now. */
-    private fun build(entry: HealthEntry, now: Long): Built {
-        val offset = offsetOf(entry.zoneOffsetMs)
-        val metadata = Metadata.autoRecorded(Device(Device.TYPE_WATCH, WATCH_MANUFACTURER, watchModel ?: WATCH_MODEL_DEFAULT))
-        fun at(ms: Long): Instant = Instant.ofEpochMilli(ms)
-        /** The end of an interval that ends at [endMs], not before its start and not after now. */
-        fun endOf(startMs: Long, endMs: Long): Long = endMs.coerceAtMost(now).coerceAtLeast(startMs + 1)
-        val records = ArrayList<Record>()
-        var unsupported = 0
-        fun add(record: Record?) {
-            if (record != null) records += record
-        }
-        when (val v = entry.value) {
-            is Steps -> {
-                val end = endOf(v.startMs, v.endMs)
-                if (v.count > 0) add(StepsRecord(at(v.startMs), offset, at(end), offset, v.count.toLong(), metadata))
-                v.distanceMeters?.let { add(DistanceRecord(at(v.startMs), offset, at(end), offset, Length.meters(it), metadata)) }
-                v.kilocalories?.let { add(ActiveCaloriesBurnedRecord(at(v.startMs), offset, at(end), offset, Energy.kilocalories(it), metadata)) }
-            }
-            is HeartRate -> records += heartRate(v.samples, offset, metadata, now)
-            is HeartRateVariability -> for (sample in v.samples) {
-                if (sample.value in MIN_HRV..MAX_HRV && sample.timeMs <= now + CLOCK_SKEW) {
-                    add(HeartRateVariabilityRmssdRecord(at(sample.timeMs), offset, sample.value, metadata))
-                }
-            }
-            is OxygenSaturation -> for (sample in v.samples) {
-                add(OxygenSaturationRecord(at(sample.timeMs), offset, Percentage(sample.value), metadata))
-            }
-            is RespiratoryRate -> for (sample in v.samples) {
-                add(RespiratoryRateRecord(at(sample.timeMs), offset, sample.value, metadata))
-            }
-            is SkinTemperature -> if (skinTemperature) {
-                val end = endOf(v.startMs, v.endMs)
-                val deltas = v.samples.filter { it.timeMs in v.startMs..end }.map {
-                    SkinTemperatureRecord.Delta(at(it.timeMs), TemperatureDelta.celsius(it.value - v.meanCelsius))
-                }
-                // The watch sends no baseline. The mean of the night is what its samples are relative to.
-                add(SkinTemperatureRecord(at(v.startMs), offset, at(end), offset, metadata, deltas, Temperature.celsius(v.meanCelsius), SkinTemperatureRecord.MEASUREMENT_LOCATION_WRIST))
-            } else {
-                unsupported += v.samples.size
-            }
-            is SleepSession -> if (v.endMs > v.startMs) {
-                val end = endOf(v.startMs, v.endMs)
-                add(SleepSessionRecord(at(v.startMs), offset, at(end), offset, metadata, stages = listOf(SleepSessionRecord.Stage(at(v.startMs), at(end), SleepSessionRecord.STAGE_TYPE_UNKNOWN))))
-            }
-            is Workout -> if (v.endMs > v.startMs) {
-                val end = endOf(v.startMs, v.endMs)
-                add(ExerciseSessionRecord(at(v.startMs), offset, at(end), offset, metadata, exerciseType(v.typeCode)))
-                v.kilocalories?.let { add(ActiveCaloriesBurnedRecord(at(v.startMs), offset, at(end), offset, Energy.kilocalories(it), metadata)) }
-                records += heartRate(v.heartRate, offset, metadata, now)
-            }
-            is FloorsClimbed -> if (v.endMs > v.startMs) {
-                val end = endOf(v.startMs, v.endMs)
-                add(FloorsClimbedRecord(at(v.startMs), offset, at(end), offset, v.floors, metadata))
-            }
-            is Weight -> {
-                add(WeightRecord(at(v.timeMs), offset, Mass.kilograms(v.kilograms), metadata))
-                v.bodyFatPercent?.let { add(BodyFatRecord(at(v.timeMs), offset, Percentage(it), metadata)) }
-                v.basalMetabolicRate?.let { add(BasalMetabolicRateRecord(at(v.timeMs), offset, Power.kilocaloriesPerDay(it), metadata)) }
-            }
-            is Height -> add(HeightRecord(at(v.timeMs), offset, Length.meters(v.centimeters / 100.0), metadata))
-        }
-        return Built(records, unsupported)
-    }
-
-    /** One record for the samples a watch measured, in beats per minute between 1 and 300. */
-    private fun heartRate(samples: List<HeartRateSample>, offset: ZoneOffset, metadata: Metadata, now: Long): List<Record> {
-        val valid = samples.filter { it.bpm in MIN_BPM..MAX_BPM && it.timeMs <= now + CLOCK_SKEW }.sortedBy { it.timeMs }
-        if (valid.isEmpty()) return emptyList()
-        val start = valid.first().timeMs
-        val end = valid.last().timeMs.coerceAtLeast(start + 1)
-        return listOf(HeartRateRecord(Instant.ofEpochMilli(start), offset, Instant.ofEpochMilli(end), offset, valid.map { HeartRateRecord.Sample(Instant.ofEpochMilli(it.timeMs), it.bpm.toLong()) }, metadata))
-    }
+    private fun build(entry: HealthEntry, now: Long): BuiltRecords = buildRecords(entry, now, skinTemperature, watchModel)
 
     private companion object {
         /** Records per call: Health Connect takes a call whole or not at all. */
         const val BATCH = 100
 
-        /** How far ahead of this phone the watch's clock may run. */
-        const val CLOCK_SKEW = 5 * 60_000L
-
-        /** The range Health Connect accepts for the RMSSD, in milliseconds (its own constants are internal). */
-        const val MIN_HRV = 1.0
-        const val MAX_HRV = 200.0
-
-        /** The range Health Connect accepts for a heart rate. */
-        const val MIN_BPM = 1
-        const val MAX_BPM = 300
-
-        const val WATCH_MANUFACTURER = "Samsung"
-        const val WATCH_MODEL_DEFAULT = "Galaxy Watch"
-
         /** The `update_time` of a row that was written only in part. */
         const val PARTIAL = -1L
+    }
+}
+
+private const val WATCH_MANUFACTURER = "Samsung"
+private const val WATCH_MODEL_DEFAULT = "Galaxy Watch"
+
+/** The records of one row, and how many were not offered to Health Connect. */
+internal class BuiltRecords(val records: List<Record>, val unsupported: Int = 0, val refused: Int = 0)
+
+/**
+ * The records of one row of the watch. A bin that is still running ends at [now]. A record whose
+ * constructor refuses it is counted as refused, so that one bad record does not stop the row: the
+ * constructors check the times, and every sample of a skin temperature record must come strictly
+ * before its end. Health Connect checks the values at the write. Skin temperature is built only where
+ * the phone has it ([skinTemperature]); elsewhere its samples are counted as unsupported.
+ */
+internal fun buildRecords(entry: HealthEntry, now: Long, skinTemperature: Boolean, watchModel: String?): BuiltRecords {
+    val offset = offsetOf(entry.zoneOffsetMs)
+    val metadata = Metadata.autoRecorded(Device(Device.TYPE_WATCH, WATCH_MANUFACTURER, watchModel ?: WATCH_MODEL_DEFAULT))
+    fun at(ms: Long): Instant = Instant.ofEpochMilli(ms)
+
+    /** The end of an interval that ends at [endMs], not before its start and not after now. */
+    fun endOf(startMs: Long, endMs: Long): Long = endMs.coerceAtMost(now).coerceAtLeast(startMs + 1)
+
+    val records = ArrayList<Record>()
+    var unsupported = 0
+
+    /** How many records Health Connect refused to build, in `[0]`: the functions below share it. */
+    val refused = intArrayOf(0)
+
+    /** Adds the record, or counts it refused when Health Connect refuses its values. */
+    fun add(record: () -> Record) {
+        try {
+            records += record()
+        } catch (rejected: IllegalArgumentException) {
+            refused[0]++
+        }
+    }
+
+    when (val v = entry.value) {
+        is Steps -> {
+            val end = endOf(v.startMs, v.endMs)
+            if (v.count > 0) add { StepsRecord(at(v.startMs), offset, at(end), offset, v.count.toLong(), metadata) }
+            v.distanceMeters?.let { meters -> add { DistanceRecord(at(v.startMs), offset, at(end), offset, Length.meters(meters), metadata) } }
+            v.kilocalories?.let { kilocalories -> add { ActiveCaloriesBurnedRecord(at(v.startMs), offset, at(end), offset, Energy.kilocalories(kilocalories), metadata) } }
+        }
+        is HeartRate -> addHeartRate(v.samples, offset, metadata, now, ::add)
+        is HeartRateVariability -> for (sample in v.samples) {
+            if (sample.value in MIN_HRV..MAX_HRV) add { HeartRateVariabilityRmssdRecord(at(sample.timeMs), offset, sample.value, metadata) }
+        }
+        is OxygenSaturation -> for (sample in v.samples) {
+            add { OxygenSaturationRecord(at(sample.timeMs), offset, Percentage(sample.value), metadata) }
+        }
+        is RespiratoryRate -> for (sample in v.samples) {
+            add { RespiratoryRateRecord(at(sample.timeMs), offset, sample.value, metadata) }
+        }
+        is SkinTemperature -> if (skinTemperature) {
+            // Every sample must be after the start of the record and before its end. The last
+            // bin of a night starts when the night ends, so the record ends a millisecond later.
+            val samples = v.samples.filter { it.timeMs >= v.startMs && it.timeMs < now }
+            val end = maxOf(endOf(v.startMs, v.endMs), (samples.lastOrNull()?.timeMs ?: 0L) + 1)
+            val deltas = samples.map { SkinTemperatureRecord.Delta(at(it.timeMs), TemperatureDelta.celsius(it.value - v.meanCelsius)) }
+            // The watch sends no baseline. The mean of the night is what its samples are relative to.
+            add {
+                SkinTemperatureRecord(at(v.startMs), offset, at(end), offset, metadata, deltas, Temperature.celsius(v.meanCelsius), SkinTemperatureRecord.MEASUREMENT_LOCATION_WRIST)
+            }
+        } else {
+            unsupported += v.samples.size
+        }
+        is SleepSession -> if (v.endMs > v.startMs) {
+            val end = endOf(v.startMs, v.endMs)
+            add {
+                SleepSessionRecord(
+                    at(v.startMs), offset, at(end), offset, metadata,
+                    stages = listOf(SleepSessionRecord.Stage(at(v.startMs), at(end), SleepSessionRecord.STAGE_TYPE_UNKNOWN)),
+                )
+            }
+        }
+        is Workout -> if (v.endMs > v.startMs) {
+            val end = endOf(v.startMs, v.endMs)
+            add { ExerciseSessionRecord(at(v.startMs), offset, at(end), offset, metadata, exerciseType(v.typeCode)) }
+            v.kilocalories?.let { kilocalories -> add { ActiveCaloriesBurnedRecord(at(v.startMs), offset, at(end), offset, Energy.kilocalories(kilocalories), metadata) } }
+            addHeartRate(v.heartRate, offset, metadata, now, ::add)
+        }
+        is FloorsClimbed -> if (v.endMs > v.startMs) {
+            val end = endOf(v.startMs, v.endMs)
+            add { FloorsClimbedRecord(at(v.startMs), offset, at(end), offset, v.floors, metadata) }
+        }
+        is Weight -> {
+            add { WeightRecord(at(v.timeMs), offset, Mass.kilograms(v.kilograms), metadata) }
+            v.bodyFatPercent?.let { percent -> add { BodyFatRecord(at(v.timeMs), offset, Percentage(percent), metadata) } }
+            v.basalMetabolicRate?.let { rate -> add { BasalMetabolicRateRecord(at(v.timeMs), offset, Power.kilocaloriesPerDay(rate), metadata) } }
+        }
+        is Height -> add { HeightRecord(at(v.timeMs), offset, Length.meters(v.centimeters / 100.0), metadata) }
+    }
+    return BuiltRecords(records, unsupported, refused[0])
+}
+
+/** How far ahead of this phone the watch's clock may run. */
+private const val CLOCK_SKEW = 5 * 60_000L
+
+/** The range Health Connect accepts for the RMSSD, in milliseconds (its own constants are internal). */
+private const val MIN_HRV = 1.0
+private const val MAX_HRV = 200.0
+
+/** The range Health Connect accepts for a heart rate. */
+private const val MIN_BPM = 1
+private const val MAX_BPM = 300
+
+/**
+ * One record for the samples a watch measured, in beats per minute between 1 and 300. A sample
+ * later than now (a clock ahead by more than five minutes) is left out.
+ */
+private fun addHeartRate(samples: List<HeartRateSample>, offset: ZoneOffset, metadata: Metadata, now: Long, add: (() -> Record) -> Unit) {
+    val valid = samples.filter { it.bpm in MIN_BPM..MAX_BPM && it.timeMs <= now + CLOCK_SKEW }.sortedBy { it.timeMs }
+    if (valid.isEmpty()) return
+    val start = valid.first().timeMs
+    val end = valid.last().timeMs.coerceAtLeast(start + 1)
+    add {
+        HeartRateRecord(
+            Instant.ofEpochMilli(start), offset, Instant.ofEpochMilli(end), offset,
+            valid.map { HeartRateRecord.Sample(Instant.ofEpochMilli(it.timeMs), it.bpm.toLong()) }, metadata,
+        )
     }
 }
 

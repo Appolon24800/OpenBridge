@@ -14,9 +14,11 @@ import androidx.compose.ui.unit.dp
 import org.openbridge.app.ui.OpenBridgeTheme
 
 /**
- * What Health Connect opens when the user asks why OpenBridge needs its permissions. Android 14 and
- * later resolve the permission screen only for apps that declare this activity
- * (`androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE`).
+ * What Health Connect and the permission screen open when the user asks why OpenBridge needs its
+ * permissions. Health Connect answers a request only for apps that have such an activity: its
+ * `HealthPermissionReader` looks for one that takes `VIEW_PERMISSION_USAGE` with the category
+ * `HEALTH_PERMISSIONS` (Android 14 and later), or `ACTION_SHOW_PERMISSIONS_RATIONALE` (Android 13 and
+ * the Health Connect app). Only the system holds the permission to start it.
  */
 class HealthPermissionsRationaleActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
