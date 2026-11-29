@@ -27,6 +27,8 @@ import org.openbridge.app.R
 import org.openbridge.app.engine.CompanionDecision
 import org.openbridge.app.engine.CompanionEngine
 import org.openbridge.app.engine.LogKind
+import org.openbridge.app.engine.SessionAction
+import org.openbridge.app.engine.SessionFollowUp
 import org.openbridge.app.engine.engine
 import org.openbridge.app.engine.hasConnectPermission
 import org.openbridge.app.ui.MainActivity
@@ -42,6 +44,9 @@ import org.openbridge.datalayer.session.isActive
  * START_STICKY: when the system kills the process, the service comes back with a null intent and
  * [onStartCommand] applies the same rule as after a boot. Swiping the app away does not stop it.
  *
+ * [SessionFollowUp] decides what each session state means for the service (keep it, or stop it); the
+ * rules are tested there.
+ *
  * The engine and this service are in one process, so the screens command the running service through
  * [instance] and start it through [start] when it is not running.
  */
@@ -49,8 +54,8 @@ class CompanionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observer: Job? = null
     private var transferClient: TransferGattClient? = null
-    /** A resume arrived while an earlier session was still ending: connect once the session is idle. */
-    private var connectWhenIdle = false
+    /** Turns the session state into the service's next step. */
+    private lateinit var followUp: SessionFollowUp
 
     /** stopSelf was called and the instance is going away: a new request must start a new service. */
     @Volatile
@@ -64,6 +69,7 @@ class CompanionService : Service() {
     override fun onCreate() {
         super.onCreate()
         engine = applicationContext.engine
+        followUp = SessionFollowUp(engine.connection, engine.log)
         instance = this
     }
 
@@ -108,7 +114,7 @@ class CompanionService : Service() {
         if (!goForeground()) return
         if (engine.connection.resume() == CompanionDecision.CONNECT) {
             // A run of a moment ago may still be ending; there is room for the new one once it is idle.
-            connectWhenIdle = !engine.connection.startSession() && engine.connection.state.value.isActive
+            if (!engine.connection.startSession() && engine.connection.state.value.isActive) followUp.connectOnceIdle()
             sessionUp()
         } else {
             stopNow()
@@ -134,23 +140,9 @@ class CompanionService : Service() {
         if (observer != null) return
         val job = scope.launch(start = CoroutineStart.LAZY) {
             engine.connection.state.collect { state ->
-                engine.connection.noteState(state)
-                when {
-                    state.isActive -> updateNotification()
-                    state is SessionState.Failed -> {
-                        engine.log.error("Session failed: ${state.reason}")
-                        engine.connection.sessionFailed()
-                        stopNow()
-                    }
-                    connectWhenIdle -> {
-                        connectWhenIdle = false
-                        if (engine.connection.startSession() && engine.connection.state.value.isActive) {
-                            updateNotification()
-                        } else {
-                            stopNow()
-                        }
-                    }
-                    else -> stopNow()
+                when (followUp.onState(state)) {
+                    SessionAction.UPDATE_NOTIFICATION -> updateNotification()
+                    SessionAction.STOP -> stopNow()
                 }
             }
         }
@@ -159,7 +151,7 @@ class CompanionService : Service() {
     }
 
     private fun stopNow() {
-        connectWhenIdle = false
+        followUp.reset()
         stopping = true
         engine.proxy.serviceStopped()
         engine.stopNetworkMonitor()
