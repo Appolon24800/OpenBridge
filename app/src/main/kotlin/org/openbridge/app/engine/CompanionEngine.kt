@@ -130,10 +130,14 @@ class CompanionEngine(context: Context) {
 
     // ------------------------------------------------------------------ commands from the screens
 
+    /** The running service, when it is staying: commands go to it directly. */
+    private val runningService: CompanionService?
+        get() = CompanionService.instance?.takeIf { !it.stopping }
+
     /** The user tapped Connect. With accounts, the session is a phone-switching one. */
     fun connect(transferAccounts: Set<String>? = null) {
         if (transferAccounts != null) developer.setLastTransferAccounts(transferAccounts)
-        CompanionService.instance?.connect(transferAccounts)
+        runningService?.connect(transferAccounts)
             ?: CompanionService.start(appContext, CompanionService.ACTION_CONNECT) {
                 transferAccounts?.let { putStringArrayListExtra(CompanionService.EXTRA_TRANSFER_ACCOUNTS, ArrayList(it)) }
             }
@@ -146,7 +150,7 @@ class CompanionEngine(context: Context) {
 
     /** After a boot, an app update, or when the app is opened: connect when the connection setting is on. */
     fun startIfEnabled() {
-        if (CompanionService.instance != null || connection.state.value.isActive) return
+        if (runningService != null || connection.state.value.isActive) return
         if (connection.resume() == CompanionDecision.CONNECT) {
             CompanionService.start(appContext, CompanionService.ACTION_RESUME)
         }
@@ -175,7 +179,7 @@ class CompanionEngine(context: Context) {
         }
         // Do not leave a previous RFCOMM failure displayed while the independent BLE transfer session is running.
         connection.endSession()
-        CompanionService.instance?.transfer(leAddress ?: device.address)
+        runningService?.transfer(leAddress ?: device.address)
             ?: CompanionService.start(appContext, CompanionService.ACTION_TRANSFER) {
                 putExtra(CompanionService.EXTRA_ADDRESS, leAddress ?: device.address)
             }

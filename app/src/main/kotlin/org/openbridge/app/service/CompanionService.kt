@@ -51,6 +51,12 @@ class CompanionService : Service() {
     private var transferClient: TransferGattClient? = null
     /** A resume arrived while an earlier session was still ending: connect once the session is idle. */
     private var connectWhenIdle = false
+
+    /** stopSelf was called and the instance is going away: a new request must start a new service. */
+    @Volatile
+    var stopping: Boolean = false
+        private set
+
     private lateinit var engine: CompanionEngine
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -154,6 +160,7 @@ class CompanionService : Service() {
 
     private fun stopNow() {
         connectWhenIdle = false
+        stopping = true
         engine.proxy.serviceStopped()
         engine.stopNetworkMonitor()
         engine.stopFrameDump()
