@@ -80,6 +80,23 @@ Each stage ends with a build that still connects, bridges notifications and rela
 4. **The rest.** Watch faces, tiles, apps, software update, accounts: each after its feasibility and size
    are known.
 
+## 3a. Health data into Health Connect (added 2026-11-29 02:15)
+
+The user asked for the watch's health data (sleep, heart rate and the rest) on the phone, where the
+Heartwood viewer (`dev.easonhuang.heartwood`) reads Android Health Connect. The Pixel has Health Connect
+(`com.android.healthconnect.controller`) and Heartwood; nothing writes into Health Connect today.
+
+On the stock setup the flow is: watch, Samsung Health on the phone, Health Connect, third-party apps. For
+OpenBridge there are two doors:
+
+| Door | Carries | State |
+| --- | --- | --- |
+| Google's fitness sync. The watch's Play services sends Health Services data to the phone node that advertises `com.google.android.gms.fitness.service.wearable.RECEIVE_WEAR_DATA_CAPABILITY` (the S21 advertised it; the watch keeps the record). | Steps, distance, calories, floors, heart rate and what else Health Services holds. Probably not sleep stages and stress. | The sender's classes keep their names in the watch's decompiled Play services (`com/google/android/gms/fitness/service/wearable/`). Research running since 02:13: `docs/health/google-fitness-sync.md`. |
+| Samsung's health sync. The watch's Samsung Health (`com.samsung.android.wear.shealth`) advertises `samsung_health_wearable_interaction_protocol`. | Everything Samsung Health tracks: sleep stages, stress, SpO2, energy score, workouts. | Neither end is on disk: the watch's app can only be pulled from the watch, and the phone side is Samsung Health with its watch plugin. Research needs one of them. |
+
+Stage: after media. OpenBridge then needs the Health Connect client library (`androidx.health.connect:connect-client`)
+and the write permissions for the record types it inserts.
+
 ## 4. Defaults chosen
 
 The user can change any of these:
