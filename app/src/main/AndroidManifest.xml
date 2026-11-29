@@ -31,6 +31,9 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Setting and adjusting the media volume from the watch (core/bridges AndroidMediaSessionSource and
+         AndroidLegacyMediaHost). A normal permission. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- CompanionDeviceManager association with the android.app.role.COMPANION_DEVICE_WATCH profile. -->
     <uses-permission android:name="android.permission.REQUEST_COMPANION_PROFILE_WATCH" />
 

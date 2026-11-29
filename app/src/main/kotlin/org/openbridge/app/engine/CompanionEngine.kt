@@ -16,14 +16,17 @@ import org.openbridge.app.service.CompanionService
 import org.openbridge.app.service.WatchNotificationListener
 import org.openbridge.bridges.ActiveMediaSession
 import org.openbridge.bridges.AndroidBridger
+import org.openbridge.bridges.AndroidLegacyMediaHost
 import org.openbridge.bridges.AndroidMediaHost
 import org.openbridge.bridges.AndroidMediaSessionSource
+import org.openbridge.bridges.AudioChanges
 import org.openbridge.bridges.NotificationAppRules
 import org.openbridge.datalayer.bridger.BridgerPublisher
 import org.openbridge.datalayer.companion.CompanionAdvertiser
 import org.openbridge.datalayer.companion.CompanionProfile
 import org.openbridge.datalayer.companion.PluginHandshake
 import org.openbridge.datalayer.companion.PluginInfo
+import org.openbridge.datalayer.media.LegacyMediaControl
 import org.openbridge.datalayer.media.MediaBridge
 import org.openbridge.datalayer.media.MediaCommand
 import org.openbridge.datalayer.session.CsvFrameDump
@@ -46,8 +49,9 @@ import java.util.concurrent.TimeUnit
  *
  * The listener chain of the session is [CompanionAdvertiser] (the Samsung companion identity, first),
  * then [pluginHandshake] (the opening burst of the stock plugin), then [BridgerPublisher] (the phone's
- * notifications). The proxy listener is [proxy]. The companion service starts and stops the session
- * through [connection] and keeps the process alive.
+ * notifications), then [mediaBridge] and [legacyMediaControl] (what the watch asks of the phone's media).
+ * The proxy listener is [proxy]. The companion service starts and stops the session through
+ * [connection] and keeps the process alive.
  *
  * The commands at the end are what the screens call. They go to the service, which is in this process
  * too, or start it.
@@ -81,13 +85,29 @@ class CompanionEngine(context: Context) {
     /** The phone's side of the media bridge: the active session and its controls. */
     val mediaHost = AndroidMediaHost { media.media.value.port }
 
+    /** The phone's side of the older media control: the volume, the outputs and the same session. */
+    val legacyHost = AndroidLegacyMediaHost(appContext, active = { media.media.value.port }, log = log.infoLine())
+
     /**
-     * Media control from the watch (docs/samsung/media-bridge.md). It is the last link of the listener
-     * chain: the companion advertiser and the notification bridge look at a request first.
+     * The plugin's older media control (docs/samsung/media-bridge.md, section 5), under the media bridge
+     * in the listener chain. The watch's media controller sends its volume changes, its ask for the
+     * phone's audio outputs and the "resume playback" of its source picker here.
+     */
+    val legacyMediaControl = LegacyMediaControl(
+        owner = CompanionProfile.SAMSUNG_PLUGIN,
+        host = legacyHost,
+        enabled = { mediaSettings.enabled.value },
+        log = log.infoLine(),
+    )
+
+    /**
+     * Media control from the watch (docs/samsung/media-bridge.md). The older media control is below it
+     * in the listener chain: the companion advertiser and the notification bridge look at a request first.
      */
     val mediaBridge = MediaBridge(
         owner = CompanionProfile.SAMSUNG_PLUGIN,
         host = mediaHost,
+        delegate = legacyMediaControl,
         enabled = { mediaSettings.enabled.value },
         log = log.infoLine(),
     )
@@ -160,6 +180,9 @@ class CompanionEngine(context: Context) {
         AndroidMediaSessionSource(appContext, android.content.ComponentName(appContext, WatchNotificationListener::class.java)),
     )
 
+    /** The phone's media volume and outputs, followed while the companion service is up. */
+    val audioChanges = AudioChanges(appContext) { outputs -> scheduleAudioPush(outputs) }
+
     val connection = ConnectionController(
         store = settings,
         session = session,
@@ -180,6 +203,8 @@ class CompanionEngine(context: Context) {
         Thread(runnable, "openbridge-media-push").apply { isDaemon = true }
     }
     private var mediaPush: ScheduledFuture<*>? = null
+    private var volumePush: ScheduledFuture<*>? = null
+    private var outputsPush: ScheduledFuture<*>? = null
 
     init {
         // A change of the phone's media session goes to the watch, 250 ms after the last of a burst.
@@ -198,8 +223,46 @@ class CompanionEngine(context: Context) {
     private fun scheduleMediaPush() {
         synchronized(mediaPusher) {
             mediaPush?.cancel(false)
-            mediaPush = mediaPusher.schedule({ session.connection?.let(mediaBridge::push) }, MEDIA_DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS)
+            // The volume names the app of the active session, so it follows a change of session too.
+            mediaPush = mediaPusher.schedule(
+                { session.connection?.let { mediaBridge.push(it); legacyMediaControl.pushVolume(it) } },
+                MEDIA_DEBOUNCE_MILLIS,
+                TimeUnit.MILLISECONDS,
+            )
         }
+    }
+
+    /**
+     * The phone's volume changed, and with [outputs] true its outputs too: the watch hears of it after
+     * the last of a burst. Plugging a headset in changes both, so each has its own wait.
+     */
+    private fun scheduleAudioPush(outputs: Boolean) {
+        synchronized(mediaPusher) {
+            volumePush?.cancel(false)
+            volumePush = mediaPusher.schedule(
+                { session.connection?.let(legacyMediaControl::pushVolume) },
+                MEDIA_DEBOUNCE_MILLIS,
+                TimeUnit.MILLISECONDS,
+            )
+            if (!outputs) return
+            outputsPush?.cancel(false)
+            outputsPush = mediaPusher.schedule(
+                { session.connection?.let(legacyMediaControl::pushAudioOutputs) },
+                MEDIA_DEBOUNCE_MILLIS,
+                TimeUnit.MILLISECONDS,
+            )
+        }
+    }
+
+    /** The companion service is up: follow the phone's media session, volume and outputs. */
+    fun startMedia() {
+        media.start()
+        audioChanges.start()
+    }
+
+    fun stopMedia() {
+        media.stop()
+        audioChanges.stop()
     }
 
     /**

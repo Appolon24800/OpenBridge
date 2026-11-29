@@ -106,16 +106,20 @@ companion advertised the same record the S21 did.
 
 `core/datalayer/src/main/kotlin/org/openbridge/datalayer/companion/CompanionAdvertiser.kt` publishes
 `CompanionProfile.SAMSUNG_WATCH6_PLUGIN` once per connection, when the peer's `SyncStart` arrives. That
-is the S21's order in section 2. Two records:
+is the S21's order in section 2. Four records:
 
 1. The capability record for `wcs_extension/wcs_extension_for_wearable` under
    `com.samsung.wearable.watch6plugin` / `9ca5170f…`, payload `s`.
-2. `/trusted_packages` with the plugin's trust in `com.samsung.android.wcs.extension`.
+2. The capability record for `w_apps_media_controller` under the same app, payload `s`: the older media
+   control the watch's media controller sends its volume to ([media-bridge.md](media-bridge.md), section 5).
+3. The capability record for `adaptive_media_bridging` under the same app, payload `s`: the media bridge
+   the watch's media app subscribes on ([media-bridge.md](media-bridge.md)).
+4. `/trusted_packages` with the plugin's trust in `com.samsung.android.wcs.extension`.
 
-Only these two. The watch log names that capability as the selection key. The other 49 plugin
-capabilities promise features OpenBridge does not implement (`contacts_sync_phone`, `w_media_control`,
-`samsung_weather_capability`), so each one belongs in the profile together with the code that answers
-what the watch sends for it.
+The watch log names the first capability as the selection key. The other 47 plugin capabilities promise
+features OpenBridge does not implement (`contacts_sync_phone`, `w_media_control`, which is the media
+control for watches before One UI 5 Watch, `samsung_weather_capability`), so each one belongs in the
+profile together with the code that answers what the watch sends for it.
 
 Every record takes its `seqId` from `SeqIdStore` (prefs file `openbridge_seq`, written synchronously).
 The first record of a session gets an id above the value the session advertised for its own node in

@@ -50,8 +50,10 @@ public class CompanionProfile(
 
         /**
          * What OpenBridge advertises: the capability the watch needs to pick its phone, the plugin's
-         * trust declaration for the watch extension, and, since 2026-11-29, the media bridge the watch's
-         * media app looks for (`adaptive_media_bridging`, docs/samsung/media-bridge.md).
+         * trust declaration for the watch extension, and the two media bridges of the watch's media apps:
+         * `adaptive_media_bridging`, which its media app looks for (docs/samsung/media-bridge.md), and
+         * `w_apps_media_controller`, which its media controller asks for its volume and audio outputs
+         * (section 5 of the same document).
          * The stock plugin advertises 50 capabilities (S21 capture, packets 1804-1838); the others promise
          * features (contacts sync, weather) and belong here once they exist.
          *
@@ -62,6 +64,7 @@ public class CompanionProfile(
         public val SAMSUNG_WATCH6_PLUGIN: CompanionProfile = CompanionProfile(
             capabilities = listOf(
                 Capability(SAMSUNG_PLUGIN, WCS_EXTENSION_FOR_WEARABLE),
+                Capability(SAMSUNG_PLUGIN, LEGACY_MEDIA_CONTROL),
                 Capability(SAMSUNG_PLUGIN, MEDIA_BRIDGING),
             ),
             trustedPeers = listOf(TrustRule(SAMSUNG_PLUGIN, listOf(SAMSUNG_WATCH_EXTENSION))),
@@ -69,6 +72,13 @@ public class CompanionProfile(
 
         /** Name of the capability by which the watch's media app finds the phone it controls. */
         public const val MEDIA_BRIDGING: String = "adaptive_media_bridging"
+
+        /**
+         * Name of the capability by which the watch's media controller finds the node it sends its volume
+         * commands and "resume playback" to (`/w_apps_media_controller/<msgId>`). The watch asks only a
+         * node that has it, and keeps the last one it found otherwise.
+         */
+        public const val LEGACY_MEDIA_CONTROL: String = "w_apps_media_controller"
     }
 }
 
