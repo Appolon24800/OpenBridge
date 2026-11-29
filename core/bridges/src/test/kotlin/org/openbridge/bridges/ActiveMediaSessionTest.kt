@@ -8,11 +8,11 @@ import org.junit.Test
 
 class ActiveMediaSessionTest {
     private class FakeSource : MediaSessionSource {
-        var listener: ((MediaControllerPort?) -> Unit)? = null
+        var listener: ((List<MediaControllerPort>) -> Unit)? = null
         var starts = 0
         var stops = 0
 
-        override fun start(listener: (MediaControllerPort?) -> Unit) {
+        override fun start(listener: (List<MediaControllerPort>) -> Unit) {
             starts++
             this.listener = listener
         }
@@ -57,12 +57,13 @@ class ActiveMediaSessionTest {
         assertEquals("started once", 1, source.starts)
         assertTrue(sessions.running.value)
 
-        source.listener!!.invoke(player)
-        assertEquals(ActiveMedia(player, 1L), sessions.media.value)
+        val other = FakeController()
+        source.listener!!.invoke(listOf(player, other))
+        assertEquals(ActiveMedia(player, 1L, listOf(other)), sessions.media.value)
         // The same session reports a change of playback: the port stays, the revision rises.
-        source.listener!!.invoke(player)
+        source.listener!!.invoke(listOf(player))
         assertEquals(ActiveMedia(player, 2L), sessions.media.value)
-        source.listener!!.invoke(null)
+        source.listener!!.invoke(emptyList())
         assertEquals(ActiveMedia(null, 3L), sessions.media.value)
 
         sessions.stop()
@@ -81,7 +82,7 @@ class ActiveMediaSessionTest {
         val late = source.listener!!
         sessions.stop()
 
-        late.invoke(player)
+        late.invoke(listOf(player))
 
         assertNull(sessions.media.value.port)
     }

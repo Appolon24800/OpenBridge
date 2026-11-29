@@ -11,6 +11,8 @@ public data class ActiveMedia(
     val port: MediaControllerPort?,
     /** Counts the reports so far. It rises on every change of playback or metadata, also when [port] stays. */
     val revision: Long,
+    /** The other active sessions of the phone, in the order of Android's list. */
+    val others: List<MediaControllerPort> = emptyList(),
 )
 
 /**
@@ -29,18 +31,18 @@ public class ActiveMediaSession(private val source: MediaSessionSource) {
     public fun start(): Unit {
         if (_running.value) return
         _running.value = true
-        source.start { port -> report(port) }
+        source.start { ports -> report(ports) }
     }
 
     public fun stop(): Unit {
         if (!_running.value) return
         _running.value = false
         source.stop()
-        _media.value = ActiveMedia(null, _media.value.revision + 1)
+        _media.value = ActiveMedia(null, _media.value.revision + 1, emptyList())
     }
 
-    private fun report(port: MediaControllerPort?) {
+    private fun report(ports: List<MediaControllerPort>) {
         if (!_running.value) return
-        _media.value = ActiveMedia(port, _media.value.revision + 1)
+        _media.value = ActiveMedia(ports.firstOrNull(), _media.value.revision + 1, ports.drop(1))
     }
 }

@@ -3,6 +3,7 @@ package org.openbridge.bridges
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -138,7 +139,7 @@ class AndroidMediaHostTest {
     fun artworkNamesAnAssetByTheHashOfItsImageAndTheHostHandsTheImageOver() {
         val image = byteArrayOf(1, 2, 3)
         val controller = FakeController(state().copy(artwork = image))
-        val host = AndroidMediaHost { controller }
+        val host = AndroidMediaHost { listOf(controller) }
 
         val info = host.sessions().single()
 
@@ -151,7 +152,7 @@ class AndroidMediaHostTest {
     @Test
     fun everyCommandReachesThePlayer() {
         val controller = FakeController(state())
-        val host = AndroidMediaHost { controller }
+        val host = AndroidMediaHost { listOf(controller) }
 
         assertTrue(host.apply("phone:org.example.player", MediaCommand.Play(false)))
         assertTrue(host.apply(null, MediaCommand.Play(true)))
@@ -233,9 +234,28 @@ class AndroidMediaHostTest {
     }
 
     @Test
+    fun everyActiveSessionGoesToTheWatchAndACommandFindsItsOwn() {
+        val first = FakeController(state().copy(artwork = byteArrayOf(1, 2, 3)))
+        val second = FakeController(state().copy(sessionId = "phone:org.youtube", packageName = "org.youtube", applicationLabel = "YouTube", artwork = byteArrayOf(9, 9)))
+        val host = AndroidMediaHost { listOf(first, second) }
+
+        val sessions = host.sessions()
+        assertEquals(listOf("phone:org.example.player", "phone:org.youtube"), sessions.map { it.sessionId })
+        assertEquals("YouTube", sessions[1].applicationLabel)
+        // Only the first session carries its art: one message holds everything.
+        assertNotNull(sessions[0].metadata?.artwork)
+        assertNull(sessions[1].metadata?.artwork)
+
+        assertTrue(host.apply("phone:org.youtube", MediaCommand.Play(true)))
+        assertEquals(listOf("play"), second.calls)
+        assertTrue(first.calls.isEmpty())
+        assertFalse(host.apply("phone:org.other", MediaCommand.Play(true)))
+    }
+
+    @Test
     fun aCommandForAnotherSessionOrWithoutASessionDoesNothing() {
         var current: MediaControllerPort? = null
-        val host = AndroidMediaHost { current }
+        val host = AndroidMediaHost { listOf(current) }
         assertFalse(host.apply(null, MediaCommand.Play(true)))
         assertTrue(host.sessions().isEmpty())
 

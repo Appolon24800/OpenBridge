@@ -439,3 +439,22 @@ plays now, else the one that changed last, else the first of Android's list. The
 change is the source's own, from `SystemClock.elapsedRealtime()` at each callback.
 
 Test: `AndroidMediaHostTest.theSessionThatPlaysWinsOverTheOthers`.
+
+### 7.1 All the active sessions go to the watch
+
+Added 2026-11-29 (19:25). The user remembered switching between the active players on the watch with
+the stock phone. The update takes a list of sessions and every command names its session, and the
+watch's media app builds one watch session per package of the list (`R3/f`: "Creating new session
+for package"). OpenBridge sent one.
+
+Now `MediaSessionSource` reports every active session, the one `chooseSession` picks first, and
+`AndroidMediaHost.sessions()` sends them all. The stock capture holds one session only, so the list is
+read from the code of both ends and not from the wire.
+
+- Only the first session carries its album art. Every image of an update goes in one message of 100 KB
+  at most, and the art can be 32 KB per session.
+- A command with no session id goes to the first session; one with an id goes to the session of that
+  id (`phone:<package>`).
+- The older control (section 5) still reads the first session only.
+
+Test: `AndroidMediaHostTest.everyActiveSessionGoesToTheWatchAndACommandFindsItsOwn`.
