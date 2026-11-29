@@ -125,10 +125,13 @@ public interface MediaControllerPort {
     public fun queue(): List<QueueItemInfo> = emptyList()
 }
 
-/** Source of the phone's active media session, replaceable by a JVM fake in tests. */
+/** Source of the phone's active media sessions, replaceable by a JVM fake in tests. */
 public interface MediaSessionSource {
-    /** Calls [listener] with the active session, or null when there is none, now and on every change. */
-    public fun start(listener: (MediaControllerPort?) -> Unit)
+    /**
+     * Calls [listener] with the active sessions, the one the watch shows first, now and on every change of
+     * any of them. Empty when there is none.
+     */
+    public fun start(listener: (List<MediaControllerPort>) -> Unit)
     public fun stop()
 }
 
@@ -178,9 +181,9 @@ public class AndroidMediaSessionSource(
     /** Every active session, by controller, in the order Android lists them. */
     private val followed = LinkedHashMap<MediaController, Followed>()
     private val changed = HashMap<MediaController, Long>()
-    private var stateListener: ((MediaControllerPort?) -> Unit)? = null
+    private var stateListener: ((List<MediaControllerPort>) -> Unit)? = null
 
-    override fun start(listener: (MediaControllerPort?) -> Unit) {
+    override fun start(listener: (List<MediaControllerPort>) -> Unit) {
         stateListener = listener
         val msm = manager ?: return
         val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { sessions -> follow(sessions.orEmpty()) }
@@ -234,12 +237,15 @@ public class AndroidMediaSessionSource(
         report()
     }
 
+    /** Reports the active sessions, the one [chooseSession] picks first, so that one is the watch's first. */
     private fun report() {
         val sessions = followed.entries.toList()
-        val picked = chooseSession(sessions.mapIndexed { rank, (controller, entry) ->
+        val candidates = sessions.mapIndexed { rank, (controller, entry) ->
             SessionCandidate(entry.port, isSessionPlaying(runCatching { controller.playbackState?.state }.getOrNull()), changed[controller] ?: 0L, rank)
-        })
-        stateListener?.invoke(picked)
+        }
+        val picked = chooseSession(candidates)
+        val ports = candidates.map { it.port }
+        stateListener?.invoke(ports.sortedBy { it !== picked })
     }
 }
 

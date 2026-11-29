@@ -99,7 +99,7 @@ class CompanionEngine(context: Context) {
     private val healthCapture = HealthCaptureLog(File(appContext.filesDir, "health"))
 
     /** The phone's side of the media bridge: the active session and its controls. */
-    val mediaHost = AndroidMediaHost { media.media.value.port }
+    val mediaHost = AndroidMediaHost { listOf(media.media.value.port) + media.media.value.others }
 
     /** The phone's side of the older media control: the volume, the outputs and the same session. */
     val legacyHost = AndroidLegacyMediaHost(appContext, active = { media.media.value.port }, log = log.infoLine())

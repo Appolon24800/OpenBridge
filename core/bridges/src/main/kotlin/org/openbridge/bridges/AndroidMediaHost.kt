@@ -19,30 +19,36 @@ import java.security.MessageDigest
  * commands of the watch on it. The mapping of the player's actions and state is pure Kotlin, so it is
  * tested; [active] is what [ActiveMediaSession] follows.
  */
-public class AndroidMediaHost(private val active: () -> MediaControllerPort?) : MediaBridge.Host {
-    /** The album art of the last snapshot, by its key on the wire, for [asset]. */
+public class AndroidMediaHost(private val all: () -> List<MediaControllerPort?>) : MediaBridge.Host {
+    /**
+     * The album art of the last snapshots, by its key on the wire, for [asset]. The largest message
+     * the Wear API takes is 100 KB and every image goes in the same update as every session, so only the
+     * first session, the one the watch shows, carries its art. The others name none.
+     */
     @Volatile
-    private var artwork: Pair<String, ByteArray>? = null
+    private var artwork: Map<String, ByteArray> = emptyMap()
 
-    override fun sessions(): List<MediaSessionInfo> = active()?.let { port ->
-        val state = port.snapshot()
-        val image = state.artwork?.let { assetKey(it) to it }
-        artwork = image
-        listOf(toSessionInfo(state))
-    } ?: emptyList()
+    override fun sessions(): List<MediaSessionInfo> {
+        val ports = all().filterNotNull()
+        val states = ports.map { it.snapshot() }
+        artwork = states.firstOrNull()?.artwork?.let { mapOf(assetKey(it) to it) }.orEmpty()
+        val art = artwork.keys.firstOrNull()
+        return states.mapIndexed { index, state -> toSessionInfo(state, artworkKey = if (index == 0) art else null) }
+    }
 
-    override fun asset(key: String): ByteArray? = artwork?.takeIf { it.first == key }?.second
+    override fun asset(key: String): ByteArray? = artwork[key]
 
     override fun apply(sessionId: String?, command: MediaCommand): Boolean {
-        val port = active() ?: return false
-        val wanted = sessionId
-        if (wanted != null && wanted != port.snapshot().sessionId) return false
+        val ports = all().filterNotNull()
+        // A null session id means the first, the one the watch shows.
+        val port = if (sessionId == null) ports.firstOrNull() else ports.firstOrNull { it.snapshot().sessionId == sessionId }
+        port ?: return false
         return applyCommand(port, command)
     }
 }
 
 /** One session of the phone in the words of the protocol (`C0015h`). */
-public fun toSessionInfo(state: MediaState): MediaSessionInfo = MediaSessionInfo(
+public fun toSessionInfo(state: MediaState, artworkKey: String? = state.artwork?.let(::assetKey)): MediaSessionInfo = MediaSessionInfo(
     sessionId = state.sessionId,
     packageName = state.packageName,
     applicationLabel = state.applicationLabel.takeIf { it.isNotEmpty() },
@@ -55,7 +61,7 @@ public fun toSessionInfo(state: MediaState): MediaSessionInfo = MediaSessionInfo
         title = state.title.takeIf { it.isNotEmpty() },
         artist = state.artist.takeIf { it.isNotEmpty() },
         durationMillis = state.durationMillis.takeIf { it > 0L },
-        artwork = state.artwork?.let(::assetKey),
+        artwork = artworkKey,
     ),
     playerCommands = playerCommands(state.actions, state.customActions),
     mediaNotificationActive = null,
