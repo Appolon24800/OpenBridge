@@ -135,6 +135,14 @@ the first thing to check on the watch. Order:
   inferred fields on real data (the unit of distance and calories, the sleep segment types), and read
   the result in Heartwood.
 
+Open point before H1. The fitness document reads payload `d` as "capability off", and both stock phones
+wrote `d` for the receive capability. The media bridge of the same capture shows the other reading: the
+S21 wrote `d` for `adaptive_media_bridging` and the watch used its media bridge
+([media-bridge.md](../samsung/media-bridge.md)). If `d` means present, the watch had a phone to sync to
+during those 70 seconds and sent nothing, for a reason that is not on the wire: no signed-in account,
+the event-driven flag off, or nothing unsynced. The first run on the watch settles it. Publish `s`, as
+the recipe says, and read the watch's `Fitness` log.
+
 Size: H1 about the size of the media bridge; H2 a screen and a store, plus the permission flow that
 Health Connect imposes (one consent per record type). What this door does not carry stays as section 3a
 says: sleep stages, stress and the energy score of Samsung Health need door 2, and neither end of it is
