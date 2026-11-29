@@ -71,9 +71,11 @@ decided feature by feature from the inventory.
 
 Each stage ends with a build that still connects, bridges notifications and relays the watch's internet.
 
-Status on 2026-11-29 at 03:00: stage 1 is built and unit tested on the Ubuntu VM, and the device-free parts
-of stage 2 (Set up a watch, the per-app Notifications screen, the phone network on the Internet screen).
-None of it ran on a device. Details and the open points: `HANDOFF.md`.
+Status on 2026-11-29 at 05:50: stage 1 is built and unit tested on the Ubuntu VM, the device-free parts
+of stage 2 (Set up a watch, the per-app Notifications screen, the phone network on the Internet screen),
+and a first media bridge (`docs/samsung/media-bridge.md`) with the Media screen. Battery and the run on
+the watch are open. None of it ran on a device. Stages 3 and 4 still wait for the feature inventory
+(`stock-features.md`), which was not written. Details and the open points: `HANDOFF.md`.
 
 1. **Foundation.** `CompanionService` with boot start and auto-reconnect; `BridgeController` split;
    navigation shell with Material 3; Watch, Developer and Internet screens; Dev TCP and loopback removed.
