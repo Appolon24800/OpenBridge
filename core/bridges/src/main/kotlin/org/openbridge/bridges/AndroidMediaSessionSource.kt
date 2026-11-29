@@ -3,11 +3,17 @@ package org.openbridge.bridges
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioManager
+import android.net.Uri
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.view.KeyEvent
+
+/** A custom action of the player: what it is called on the buttons, and the id the session knows it by. */
+public data class CustomActionInfo(val name: String, val action: String)
 
 /** A media session snapshot of the phone: what is playing, where, and what the player can do. */
 public data class MediaState(
@@ -26,9 +32,13 @@ public data class MediaState(
     public val playbackState: Int = 0,
     /** The `PlaybackState.ACTION_*` bits the player supports. */
     public val actions: Long = 0L,
+    /** The custom actions the player offers, in its order. */
+    public val customActions: List<CustomActionInfo> = emptyList(),
     public val volume: Int = 0,
     public val maxVolume: Int = 0,
     public val muted: Boolean = false,
+    /** The album art as a JPEG of at most [ARTWORK_MAX_BYTES] bytes, or null when the player shows none. */
+    public val artwork: ByteArray? = null,
 ) {
     public companion object {
         public val EMPTY: MediaState = MediaState(false)
@@ -46,8 +56,10 @@ public interface MediaControllerPort {
 
     public fun pause()
 
+    /** Skips to the next item: the session's own action when it declares one, else its custom action for it, else the media key. */
     public fun next()
 
+    /** Skips back to the previous item, found the same way as [next]. */
     public fun previous()
 
     public fun dispatchMediaKey(keyCode: Int)
@@ -132,7 +144,7 @@ public class AndroidMediaSessionSource(
             stateListener?.invoke(null)
             return
         }
-        val port = AndroidMediaControllerPort(controller, audio, packages, appContext.packageName)
+        val port = AndroidMediaControllerPort(controller, appContext, audio, packages, appContext.packageName)
         val controllerCallback = object : MediaController.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackState?) {
                 stateListener?.invoke(port)
@@ -163,6 +175,7 @@ public class AndroidMediaSessionSource(
 
 private class AndroidMediaControllerPort(
     private val controller: MediaController,
+    private val context: Context,
     private val audio: AudioManager?,
     private val packages: PackageManager,
     private val ownPackage: String,
@@ -171,6 +184,37 @@ private class AndroidMediaControllerPort(
 
     /** The session's id for the wire: the package of its app. One session per app is bridged. */
     private val sessionId: String = "phone:$packageName"
+
+    /** The last album art, with the metadata it came from. */
+    private var artworkCache: Pair<android.media.MediaMetadata, ByteArray?>? = null
+
+    /**
+     * Skips to the next item: the session's own action when it has one, else its custom action for it, else
+     * the media key. [matches] tells a custom action for this skip from the others.
+     */
+    private fun skip(actionFlag: Long, keyCode: Int, standard: () -> Unit, matches: (CustomActionInfo) -> Boolean) {
+        val playback = runCatching { controller.playbackState }.getOrNull()
+        val custom = playback?.customActions?.firstOrNull { matches(CustomActionInfo(it.name?.toString().orEmpty(), it.action)) }
+        when {
+            playback != null && playback.actions and actionFlag != 0L -> standard()
+            custom != null -> controller.transportControls.sendCustomAction(custom.action, custom.extras)
+            else -> dispatchMediaKey(keyCode)
+        }
+    }
+
+    override fun next() = skip(
+        actionFlag = PlaybackState.ACTION_SKIP_TO_NEXT,
+        keyCode = KeyEvent.KEYCODE_MEDIA_NEXT,
+        standard = controller.transportControls::skipToNext,
+        matches = ::isSkipNext,
+    )
+
+    override fun previous() = skip(
+        actionFlag = PlaybackState.ACTION_SKIP_TO_PREVIOUS,
+        keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        standard = controller.transportControls::skipToPrevious,
+        matches = ::isSkipPrevious,
+    )
 
     override fun snapshot(): MediaState {
         val playback = runCatching { controller.playbackState }.getOrNull()
@@ -195,10 +239,37 @@ private class AndroidMediaControllerPort(
             applicationLabel = applicationLabel(packageName),
             playbackState = state,
             actions = playback?.actions ?: 0L,
+            customActions = playback?.customActions.orEmpty().map { CustomActionInfo(it.name?.toString().orEmpty(), it.action) },
             volume = volume(),
             maxVolume = max,
             muted = isMuted(),
+            artwork = artworkOf(metadata),
         )
+    }
+
+    /**
+     * The album art of [metadata] as JPEG for the watch. The session's own bitmap when it carries one, else
+     * the image its URI names when this app may open it. Encoded once per metadata object, since the
+     * watch asks for a new snapshot after every change.
+     */
+    private fun artworkOf(metadata: android.media.MediaMetadata?): ByteArray? {
+        if (metadata == null) return null
+        artworkCache?.let { (source, encoded) -> if (source === metadata) return encoded }
+        val encoded = runCatching { readArtwork(metadata)?.let { encodeArtwork(it) } }.getOrNull()
+        artworkCache = metadata to encoded
+        return encoded
+    }
+
+    private fun readArtwork(metadata: android.media.MediaMetadata): Bitmap? {
+        metadata.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)?.let { return it }
+        metadata.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART)?.let { return it }
+        for (key in arrayOf(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART_URI, android.media.MediaMetadata.METADATA_KEY_ART_URI)) {
+            // A URI is the player's to share: opening it may be refused.
+            val uri = metadata.getString(key)?.let(Uri::parse) ?: continue
+            val bitmap = runCatching { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+            if (bitmap != null) return bitmap
+        }
+        return null
     }
 
     private fun applicationLabel(name: String): String = runCatching {
@@ -207,8 +278,6 @@ private class AndroidMediaControllerPort(
 
     override fun play() = controller.transportControls.play()
     override fun pause() = controller.transportControls.pause()
-    override fun next() = controller.transportControls.skipToNext()
-    override fun previous() = controller.transportControls.skipToPrevious()
 
     override fun dispatchMediaKey(keyCode: Int) {
         controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))

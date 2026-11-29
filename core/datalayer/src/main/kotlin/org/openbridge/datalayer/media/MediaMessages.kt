@@ -28,9 +28,18 @@ public data class PlayerCommands(
 /** The volume of the stream the session plays on, on the phone. */
 public data class DeviceVolume(val min: Int, val max: Int, val volume: Int, val muted: Boolean)
 
-public data class MediaMetadata(val title: String? = null, val artist: String? = null, val durationMillis: Long? = null)
+/**
+ * The metadata of the item. [artwork] is the key of the album art in [MediaStateUpdate.assets]: letters and
+ * digits, as the watch also uses it as the last path segment of a content URI.
+ */
+public data class MediaMetadata(
+    val title: String? = null,
+    val artist: String? = null,
+    val durationMillis: Long? = null,
+    val artwork: String? = null,
+)
 
-/** One media session of the phone, as the watch shows it (`C0015h`). */
+/** One media session of the phone, as the watch shows it (`C0015h`). [applicationIcon] is a key of [MediaStateUpdate.assets]. */
 public data class MediaSessionInfo(
     val sessionId: String,
     val packageName: String,
@@ -46,6 +55,7 @@ public data class MediaSessionInfo(
     val playerCommands: PlayerCommands? = null,
     val mediaNotificationActive: Boolean? = null,
     val isPlaying: Boolean? = null,
+    val applicationIcon: String? = null,
 )
 
 /** What the watch asks the phone's player to do (the oneof `P`). */
@@ -72,19 +82,26 @@ public data class SessionCommands(val sessionId: String?, val commands: List<Med
 /** The commands the watch sends (`IT`, `S`). [requestToken] is echoed back as the last command token. */
 public data class CommandRequest(val requestToken: String?, val sessions: List<SessionCommands>)
 
-/** The watch subscribes to the phone's media state (`ZU`, `U0`). Every update carries its token. */
-public data class SubscriptionRequest(val requestToken: String, val names: List<String>)
+/** The watch subscribes to the phone's media state (`ZU`, `U0`). Every update carries its token. [stateLost]: the watch lost its state and asks for all of it. */
+public data class SubscriptionRequest(val requestToken: String, val names: List<String>, val stateLost: Boolean = false)
 
 /** The watch's request on `/adaptive_media_bridging/rpc/watch_request`. One of the two parts is set. */
 public data class WatchRequest(val commands: CommandRequest?, val subscription: SubscriptionRequest?)
 
-/** The phone's update on `/adaptive_media_bridging/rpc/media_update` (`VT`, `C0002a0`). */
+/**
+ * The phone's update on `/adaptive_media_bridging/rpc/media_update` (`VT`, `C0002a0`).
+ *
+ * [assets] are images by key, for the keys the sessions name ([MediaMetadata.artwork],
+ * [MediaSessionInfo.applicationIcon]). The watch keeps them by key and looks up what a session names, so an
+ * image goes with the first update that names it and need not go again on that connection.
+ */
 public data class MediaStateUpdate(
     val activeSubscriptionRequestToken: String? = null,
     val sessions: List<MediaSessionInfo> = emptyList(),
     /** Set when the phone lost the state of the earlier subscription. */
     val stateLost: Boolean? = null,
     val lastCommandRequestToken: String? = null,
+    val assets: Map<String, ByteArray> = emptyMap(),
 )
 
 public object MediaMessages {
@@ -159,14 +176,17 @@ public object MediaMessages {
 
     private fun decodeSubscriptionRequest(bytes: ByteArray): SubscriptionRequest {
         var token = ""
+        var stateLost = false
         val names = ArrayList<String>()
         for (field in fields(bytes)) {
             when (field.number) {
                 1 -> token = field.bytes.toString(Charsets.UTF_8)
                 2 -> inner(field.bytes, 1)?.let { names += it.toString(Charsets.UTF_8) }
+                // Options { 1: bool stateLost_ }
+                3 -> stateLost = fields(field.bytes).any { it.number == 1 && it.varint != 0L }
             }
         }
-        return SubscriptionRequest(token, names)
+        return SubscriptionRequest(token, names, stateLost)
     }
 
     /** Encodes a `media_update`. */
@@ -174,6 +194,8 @@ public object MediaMessages {
         update.activeSubscriptionRequestToken?.let { string(1, it) }
         // The list is written even when empty: "no session" is a state, as the stock update shows.
         message(2) { for (session in update.sessions) message(1) { encodeSession(this, session) } }
+        // mediaAssets_: one map entry per image, in key order so the same update encodes the same bytes.
+        for ((key, image) in update.assets.toSortedMap()) message(3) { string(1, key); bytes(2, image) }
         update.stateLost?.let { message(4) { bool(1, it) } }
         update.lastCommandRequestToken?.let { string(5, it) }
     }.build()
@@ -184,6 +206,7 @@ public object MediaMessages {
             string(1, session.sessionId)
             string(2, session.packageName)
             session.applicationLabel?.let { string(4, it) }
+            session.applicationIcon?.let { string(5, it) }
             session.volume?.let { v ->
                 message(7) {
                     varint(1, v.min.toLong())
@@ -201,6 +224,7 @@ public object MediaMessages {
                     m.title?.let { string(1, it) }
                     m.artist?.let { string(4, it) }
                     m.durationMillis?.let { message(5) { SecondsNanos.ofMillis(it).encode(this) } }
+                    m.artwork?.let { string(6, it) }
                 }
             }
             session.playerCommands?.let { c ->

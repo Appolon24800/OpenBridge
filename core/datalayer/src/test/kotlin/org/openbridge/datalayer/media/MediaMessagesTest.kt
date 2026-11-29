@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.openbridge.datalayer.media
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -87,6 +88,46 @@ class MediaMessagesTest {
         // A session without a session: the token alone, with an empty list.
         val none = MediaMessages.encodeMediaUpdate(MediaStateUpdate(activeSubscriptionRequestToken = "x"))
         assertEquals("0a01781200", hex(none))
+    }
+
+    @Test
+    fun artworkAndTheApplicationIconAreKeysAndTheImagesGoInAnAssetMap() {
+        // Not captured: the stock phone of 2026-11-27 had no session. The fields are the named ones of the
+        // watch's media app: MediaSessionInfo 5 applicationIcon_, MediaMetadata 6 artwork_, update 3 mediaAssets_.
+        val art = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0x11)
+        val icon = byteArrayOf(1)
+        val session = MediaSessionInfo(
+            sessionId = "phone:org.example.player",
+            packageName = "org.example.player",
+            applicationIcon = "icon-key",
+            metadata = MediaMetadata(title = "Song", artwork = "art-key"),
+        )
+        val update = MediaStateUpdate(activeSubscriptionRequestToken = TOKEN, sessions = listOf(session), assets = mapOf("icon-key" to icon, "art-key" to art))
+
+        val top = ProtoReader.read(MediaMessages.encodeMediaUpdate(update))
+
+        assertEquals("token, the session list, then one map entry per image in key order", listOf(1, 2, 3, 3), top.map { it.number })
+        val entries = top.filter { it.number == 3 }.map { ProtoReader.read(it.bytes).associateBy { field -> field.number } }
+        assertEquals("art-key", entries[0].getValue(1).bytes.toString(Charsets.UTF_8))
+        assertArrayEquals(art, entries[0].getValue(2).bytes)
+        assertEquals("icon-key", entries[1].getValue(1).bytes.toString(Charsets.UTF_8))
+        assertArrayEquals(icon, entries[1].getValue(2).bytes)
+        val fields = ProtoReader.read(ProtoReader.read(top[1].bytes).single().bytes).associateBy { it.number }
+        assertEquals("icon-key", fields.getValue(5).bytes.toString(Charsets.UTF_8))
+        val metadata = ProtoReader.read(fields.getValue(13).bytes).associateBy { it.number }
+        assertEquals("art-key", metadata.getValue(6).bytes.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun aSubscriptionThatLostItsStateSaysSo() {
+        fun subscription(lost: Boolean?) = ProtoWriter().message(2) {
+            string(1, TOKEN)
+            lost?.let { state -> message(3) { bool(1, state) } }
+        }.build()
+
+        assertEquals(SubscriptionRequest(TOKEN, emptyList()), MediaMessages.decodeWatchRequest(subscription(null))!!.subscription)
+        assertEquals(SubscriptionRequest(TOKEN, emptyList(), stateLost = false), MediaMessages.decodeWatchRequest(subscription(false))!!.subscription)
+        assertEquals(SubscriptionRequest(TOKEN, emptyList(), stateLost = true), MediaMessages.decodeWatchRequest(subscription(true))!!.subscription)
     }
 
     @Test

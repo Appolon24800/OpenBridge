@@ -1,6 +1,6 @@
 # Media bridge (Samsung's "adaptive media bridging")
 
-Recorded 2026-11-29 between 05:20 and 05:40 on the Ubuntu VM, after the research thread for it stopped at 03:00 with only `tools/nano_schema.py` written. Sources: the stock phone plugin (`analysis/s3.2/plugin/jadx3`, Wear Companion SDK: `AbstractC1388oS`, `C0723d`, `VT`, `IT`, `ZU`, `DS`, `GT`), the watch's media app (`analysis/watch/jadx/WearMediaSessions`, which keeps the field names in package `A3`), and the stock capture of 2026-11-27 (`captures/2026-11-27_stock-transfer/hci.log`). Nothing here ran against the watch. `python3 tools/nano_schema.py <dir> --reach <Class> --cross <other dir>` recovers the schemas and matches the names.
+Recorded 2026-11-29 between 05:20 and 05:40 on the Ubuntu VM, after the research thread for it stopped at 03:00 with only `tools/nano_schema.py` written. Sources: the stock phone plugin (`analysis/s3.2/plugin/jadx3`, Wear Companion SDK: `AbstractC1388oS`, `C0723d`, `VT`, `IT`, `ZU`, `DS`, `GT`), the watch's media app (`analysis/watch/jadx/WearMediaSessions`, which keeps the field names in package `A3`), and the stock capture of 2026-11-27 (`captures/2026-11-27_stock-transfer/hci.log`). Nothing in sections 1 to 3 ran against the watch; section 4 has the runs of 2026-11-29. `python3 tools/nano_schema.py <dir> --reach <Class> --cross <other dir>` recovers the schemas and matches the names.
 
 ## 1. What carries media control
 
@@ -118,7 +118,7 @@ The plugin's handler of these commands (`C0225Kn.d`) did not decompile, so the p
 - `core/datalayer/media/MediaMessages.kt` decodes the request and encodes the update by hand (`ProtoWriter`, `ProtoReader`). The two stock updates are golden vectors and encode byte for byte; the stock request decodes to its token and its two subscription names.
 - `MediaBridge.kt` is the last link of the session's listener chain. A subscription stores its token and is answered at once with the phone's sessions. A command request runs the commands on the host, then answers with the sessions and the command request's token as `lastCommandRequestToken`. The engine pushes the sessions 250 ms after a change of the phone's media session. With the switch off, a subscription gets an empty list and nothing is remembered.
 - `CompanionProfile.SAMSUNG_WATCH6_PLUGIN` advertises `adaptive_media_bridging` as the plugin, with payload `s`.
-- `core/bridges/AndroidMediaHost.kt` maps the active session: `sessionId_` is `phone:<package>`, the label and package of the app, the volume of the music stream with its range, `playWhenReady` and `isPlaying` from the state, the position, title, artist and duration, and `playerCommands_` from the actions the player supports (the volume is the phone's, so it is always offered). It applies the commands on the session's transport controls and the music stream.
+- `core/bridges/AndroidMediaHost.kt` maps the active session: `sessionId_` is `phone:<package>`, the label and package of the app, the volume of the music stream with its range, `playWhenReady` and `isPlaying` from the state, the position, title, artist and duration, the album art (`artwork_` is the SHA-1 of a JPEG of at most 400 pixels and 32 KB, sent once per connection in `mediaAssets_`), and `playerCommands_` from the actions the player supports (the volume is the phone's, so it is always offered). Next and previous count when the player declares `ACTION_SKIP_TO_NEXT` or `ACTION_SKIP_TO_PREVIOUS`, or offers a custom action whose id or name ends in `skip next`, `next track` or `skip previous`, `previous track`. It applies the commands on the session's transport controls and the music stream. Next and previous run the session's own action, else that custom action, else the media key.
 - The home screen has the Media control line and switch (`media_enabled`, default on). The Media screen shows the session and has buttons that send the same commands from the phone.
 
 Inferred, and marked so in the code:
@@ -130,5 +130,64 @@ Inferred, and marked so in the code:
 Not done:
 
 - The subscription's `sessionFieldMask_` and `sessionCriteria_` are read for the names only. OpenBridge sends the same fields whatever the mask asks.
-- Artwork and icons (`mediaAssets_`, `artwork_`, `applicationIcon_`), the queue, custom actions, playback speed, routes, the wear bundle.
-- The S21 also advertises `w_media_control` and `w_apps_media_controller`; OpenBridge does not. Whether the watch needs one of them to show the phone as a media source on its own media screen is not known. The stock exchange says the subscription came with `adaptive_media_bridging` set to `d` only.
+- Artwork size: 400 pixels and 32 KB are a choice, not a captured value. The application icon, the monochrome icon, the queue, custom actions, playback speed, routes and the wear bundle are not sent.
+- The S21 also advertises `w_media_control` and `w_apps_media_controller`; OpenBridge does not. The watch's volume control uses that second path (section 4).
+
+## 4. Hardware runs of 2026-11-29
+
+Pixel 10a with `com.juananzzz.resonus` as the active session, Galaxy Watch6 Classic on Wear OS 6.0.
+The watch's logs come from its wireless debugging, which went off at 14:17.
+
+**Delivery.** The first session with `unknown5 = 0` (13:30) was acknowledged: the watch's media app
+logs `Sent messageId … SubscriptionRequest` and no `Timed out listening for response`, and its
+`MediaLinkService` logs `Media message received` for every `media_update`. All later sessions timed
+out and retried nine times with backoff. The cause was the request ids, not the media bridge
+(message-catalog §6.1).
+
+**Next and previous.** resonus declares actions 7339981: no `ACTION_SKIP_TO_NEXT`, no
+`ACTION_SKIP_TO_PREVIOUS`, and two custom actions, `expo.modules.audio.action.SKIP_NEXT` ("Skip Next")
+and `…SKIP_PREVIOUS` ("Skip Previous"). OpenBridge reported next and previous as unsupported, and the
+watch's controller turned both buttons into a seek: `Sent "seekCurrentMediaItemToPosition(37571)`
+command`, 10 s from the paused position of 27571 (command field 4). Play and pause come as field 1.
+With the two commands reported, the watch's code sends field 2 and field 3 (`S3.b.g`, `S3.b.h`).
+The fix is in `playerCommands` and in `next()` and `previous()` of the session source. Not yet seen on
+the watch.
+
+**Volume.** Turning the crown on the watch's media controller sent
+`/w_apps_media_controller/control_volume` 16 times between 13:31:05 and 13:31:17, all to node
+`2a83c3b1`, and its Play services logged each as `DROPPED no route to target`. That node is this
+Pixel under stock Play services (2026-11-21). `request_data`, `volume`, `audio_output`,
+`mediametadata` and `playbackstate` of the same family went to that node too. So the watch's volume
+control does not use `deviceVolume_` or the volume commands of this protocol, which OpenBridge sends
+and handles. It uses the plugin's older media control, which the stock plugin implements in
+`com.samsung.android.companionapps.mediacontrol` (`analysis/jadx-watch6plugin`):
+
+- Paths `/w_media_control/<msgId>` and `/w_apps_media_controller/<msgId>`; the phone advertises the
+  capabilities `w_media_control` and `w_apps_media_controller`.
+- `msgId`: `request_data`, `remote_control`, `remote_action`, `custom_action`, `control_volume`,
+  `app_response`, `mediametadata`, `playbackstate`, `queue`, `media_app`, `volume`, `block_list`,
+  `audio_output`, `oneui_version`. `msgType`: `0` get, `1` set, `2` exchange, `3` response, `4` notify.
+- `control_volume`: `data.command` `0` set, `1` down, `2` up, `3` mute, `4` unmute, with `value`.
+  `volume`: `volume`, `maxVolume`, `warningVolume`, `btOutput`, `headsetConnected`, `muteAllSoundsOn`,
+  `dndModeOn`.
+- The watch's request as logged: `{"msgId":"request_data","msgType":"4","deviceId":"73be8fe4",
+  "data":{"request":[],"timeOut":"60000","watchState":"off"}}`.
+
+Open:
+
+1. How the watch's Media Controller (`com.samsung.android.mediacontroller`) picks the phone node. It
+   is not decompiled, and its log says `RemoteMediaControlBackend: sendMessage: deviceId is empty`
+   before `sendMessage(2a83c3b1)`. The stale capability records of that node were not among the items
+   the watch replayed to OpenBridge on 2026-11-29.
+2. Whether advertising the two capabilities makes the watch address OpenBridge. That is the first test,
+   and it needs no new code on the watch.
+3. The message builders of the stock plugin did not decompile (`SMediaMessageBuilderKt` and the other
+   `Kt` files hold only their metadata). The field names above are the constants of `SMediaContracts`.
+
+**Artwork.** The watch's media app merges `mediaAssets_` of every update into a byte store keyed by id
+(`R3.e`), and reads the metadata's `artwork_` from it (`p081j2.E`: `getArtwork()`, then
+`setArtworkData`). The same id is the last path segment of
+`content://com.google.android.clockwork.media.assetprovider.assetcontentprovider/bytestring/<id>`, so
+it may not contain a path separator. The field mask of the watch's `OA` subscription asks for the
+artwork. A subscription with `options.stateLost` set asks for everything again. Not yet seen on the
+watch.

@@ -9,6 +9,7 @@ import org.junit.Test
 import org.openbridge.datalayer.media.DeviceVolume
 import org.openbridge.datalayer.media.MediaCommand
 import org.openbridge.datalayer.media.MediaMessages
+import org.junit.Assert.assertArrayEquals
 
 class AndroidMediaHostTest {
     private class FakeController(private var state: MediaState) : MediaControllerPort {
@@ -97,6 +98,54 @@ class AndroidMediaHostTest {
         assertEquals(MediaMessages.STATE_READY, protocolPlaybackState(PlaybackState.STATE_PLAYING))
         assertEquals(MediaMessages.STATE_BUFFERING, protocolPlaybackState(PlaybackState.STATE_BUFFERING))
         assertEquals(MediaMessages.STATE_BUFFERING, protocolPlaybackState(PlaybackState.STATE_CONNECTING))
+    }
+
+    @Test
+    fun nextAndPreviousCountWhenThePlayerDeclaresThemOrOffersACustomActionForThem() {
+        // resonus on the Pixel 10a, 2026-11-29: actions 7339981, no SKIP_TO_NEXT or SKIP_TO_PREVIOUS bit.
+        val resonus = listOf(
+            CustomActionInfo("Skip Previous", "expo.modules.audio.action.SKIP_PREVIOUS"),
+            CustomActionInfo("Skip Next", "expo.modules.audio.action.SKIP_NEXT"),
+            CustomActionInfo("Add to favorites", "expo.modules.audio.action.FAVORITE"),
+        )
+
+        val byCustomAction = playerCommands(7339981L, resonus)
+        assertTrue(byCustomAction.seekToNext)
+        assertTrue(byCustomAction.seekToNextMediaItem)
+        assertTrue(byCustomAction.seekToPrevious)
+        assertTrue(byCustomAction.seekToPreviousMediaItem)
+        assertFalse("fast-forward and rewind are not offered as seek buttons", byCustomAction.seekForward)
+        assertFalse(byCustomAction.seekBack)
+
+        val neither = playerCommands(PlaybackState.ACTION_PLAY_PAUSE, resonus.takeLast(1))
+        assertFalse(neither.seekToNext)
+        assertFalse(neither.seekToPrevious)
+    }
+
+    @Test
+    fun aCustomActionForASkipIsFoundByItsIdOrItsName() {
+        assertTrue(isSkipNext(CustomActionInfo("Suivant", "com.example.player.action.NEXT_TRACK")))
+        assertTrue(isSkipNext(CustomActionInfo("Next", "custom-7")))
+        assertTrue(isSkipNext(CustomActionInfo("skip next", "custom-7")))
+        assertTrue(isSkipPrevious(CustomActionInfo("Précédent", "track.previous")))
+        assertTrue(isSkipPrevious(CustomActionInfo("Previous track", "custom-8")))
+        assertFalse(isSkipNext(CustomActionInfo("Next up", "queue.open")))
+        assertFalse(isSkipNext(CustomActionInfo("Add to favorites", "expo.modules.audio.action.FAVORITE")))
+        assertFalse(isSkipPrevious(CustomActionInfo("Add to favorites", "expo.modules.audio.action.FAVORITE")))
+    }
+
+    @Test
+    fun artworkNamesAnAssetByTheHashOfItsImageAndTheHostHandsTheImageOver() {
+        val image = byteArrayOf(1, 2, 3)
+        val controller = FakeController(state().copy(artwork = image))
+        val host = AndroidMediaHost { controller }
+
+        val info = host.sessions().single()
+
+        assertEquals("7037807198c22a7d2b0807371d763779a84fdfcf", info.metadata?.artwork)
+        assertArrayEquals(image, host.asset("7037807198c22a7d2b0807371d763779a84fdfcf"))
+        assertNull(host.asset("another image"))
+        assertNull(toSessionInfo(state()).metadata?.artwork)
     }
 
     @Test

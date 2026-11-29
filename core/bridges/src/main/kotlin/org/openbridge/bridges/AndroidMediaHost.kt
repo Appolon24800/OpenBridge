@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.openbridge.bridges
 
+import android.graphics.Bitmap
 import android.media.session.PlaybackState
 import org.openbridge.datalayer.media.DeviceVolume
 import org.openbridge.datalayer.media.MediaBridge
@@ -9,6 +10,8 @@ import org.openbridge.datalayer.media.MediaMessages
 import org.openbridge.datalayer.media.MediaMetadata
 import org.openbridge.datalayer.media.MediaSessionInfo
 import org.openbridge.datalayer.media.PlayerCommands
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 
 /**
  * The phone's side of the media bridge: the active media session as the watch shows it, and the
@@ -16,7 +19,18 @@ import org.openbridge.datalayer.media.PlayerCommands
  * tested; [active] is what [ActiveMediaSession] follows.
  */
 public class AndroidMediaHost(private val active: () -> MediaControllerPort?) : MediaBridge.Host {
-    override fun sessions(): List<MediaSessionInfo> = active()?.let { listOf(toSessionInfo(it.snapshot())) } ?: emptyList()
+    /** The album art of the last snapshot, by its key on the wire, for [asset]. */
+    @Volatile
+    private var artwork: Pair<String, ByteArray>? = null
+
+    override fun sessions(): List<MediaSessionInfo> = active()?.let { port ->
+        val state = port.snapshot()
+        val image = state.artwork?.let { assetKey(it) to it }
+        artwork = image
+        listOf(toSessionInfo(state))
+    } ?: emptyList()
+
+    override fun asset(key: String): ByteArray? = artwork?.takeIf { it.first == key }?.second
 
     override fun apply(sessionId: String?, command: MediaCommand): Boolean {
         val port = active() ?: return false
@@ -40,11 +54,50 @@ public fun toSessionInfo(state: MediaState): MediaSessionInfo = MediaSessionInfo
         title = state.title.takeIf { it.isNotEmpty() },
         artist = state.artist.takeIf { it.isNotEmpty() },
         durationMillis = state.durationMillis.takeIf { it > 0L },
+        artwork = state.artwork?.let(::assetKey),
     ),
-    playerCommands = playerCommands(state.actions),
+    playerCommands = playerCommands(state.actions, state.customActions),
     mediaNotificationActive = null,
     isPlaying = state.playing,
 )
+
+/** The largest side of the album art on the wire, in pixels. The watch face is 480 pixels. */
+public const val ARTWORK_MAX_SIDE: Int = 400
+
+/**
+ * The largest album art on the wire, in bytes. Inferred: the Wear message API takes 100 KB in one message,
+ * and the largest message of the stock phone in the capture of 2026-11-27 is 14.5 KB. What the watch's
+ * reader takes in one message is unknown, so the art stays small.
+ */
+public const val ARTWORK_MAX_BYTES: Int = 32 * 1024
+
+/**
+ * The album art as a JPEG for the wire: at most [maxSide] pixels on a side and [maxBytes] bytes. Null when
+ * it fits neither.
+ */
+public fun encodeArtwork(bitmap: Bitmap, maxSide: Int = ARTWORK_MAX_SIDE, maxBytes: Int = ARTWORK_MAX_BYTES): ByteArray? {
+    var side = maxSide
+    while (side >= 64) {
+        val scaled = fit(bitmap, side)
+        for (quality in intArrayOf(88, 72, 56)) {
+            val out = ByteArrayOutputStream()
+            if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, out) && out.size() <= maxBytes) return out.toByteArray()
+        }
+        side /= 2
+    }
+    return null
+}
+
+private fun fit(bitmap: Bitmap, side: Int): Bitmap {
+    val longest = maxOf(bitmap.width, bitmap.height)
+    if (longest <= side) return bitmap
+    val ratio = side.toDouble() / longest
+    return Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt().coerceAtLeast(1), (bitmap.height * ratio).toInt().coerceAtLeast(1), true)
+}
+
+/** The key of an image on the wire: the SHA-1 of its bytes in hex, so the same image has the same key every time. */
+public fun assetKey(image: ByteArray): String =
+    MessageDigest.getInstance("SHA-1").digest(image).joinToString("") { "%02x".format(it) }
 
 /**
  * The playback state of `android.media.session.PlaybackState` in the protocol's five states.
@@ -61,19 +114,55 @@ public fun protocolPlaybackState(state: Int): Int = when (state) {
     else -> MediaMessages.STATE_READY
 }
 
-/** What the watch may show as buttons, from the actions the player supports. The volume is the phone's, so it is always offered. */
-public fun playerCommands(actions: Long): PlayerCommands = PlayerCommands(
+/**
+ * What the watch may show as buttons, from what the player supports. The volume is the phone's, so it is
+ * always offered.
+ *
+ * Next and previous count when the player declares the standard action or offers a custom action for
+ * them ([isSkipNext], [isSkipPrevious]). Without them the watch turns its next and previous into a seek of
+ * a few seconds (2026-11-29: `seekCurrentMediaItemToPosition` 10 s from the paused position), and with
+ * them it sends [MediaCommand.SeekToNext] and [MediaCommand.SeekToPrevious]. Seek back and forward are
+ * left out: the stock phone's use of them is not captured.
+ */
+public fun playerCommands(actions: Long, customActions: List<CustomActionInfo> = emptyList()): PlayerCommands = PlayerCommands(
     playPause = actions and (PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE) != 0L,
     seekInCurrentMediaItem = actions and PlaybackState.ACTION_SEEK_TO != 0L,
-    seekToPreviousMediaItem = actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
-    seekToPrevious = actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
-    seekToNextMediaItem = actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
-    seekToNext = actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
+    seekToPreviousMediaItem = canSeekToPrevious(actions, customActions),
+    seekToPrevious = canSeekToPrevious(actions, customActions),
+    seekToNextMediaItem = canSeekToNext(actions, customActions),
+    seekToNext = canSeekToNext(actions, customActions),
     seekBack = false,
     seekForward = false,
     setDeviceVolume = true,
     adjustDeviceVolume = true,
 )
+
+public fun canSeekToNext(actions: Long, customActions: List<CustomActionInfo>): Boolean =
+    actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L || customActions.any(::isSkipNext)
+
+public fun canSeekToPrevious(actions: Long, customActions: List<CustomActionInfo>): Boolean =
+    actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L || customActions.any(::isSkipPrevious)
+
+/** Whether a custom action skips to the next item, by its id or its name: `expo.modules.audio.action.SKIP_NEXT`, "Skip Next", "next_track". */
+public fun isSkipNext(custom: CustomActionInfo): Boolean {
+    val action = letters(custom.action)
+    val name = letters(custom.name)
+    return NEXT_ENDINGS.any { action.endsWith(it) } || action == "next" || NEXT_ENDINGS.any { name.endsWith(it) } || name == "next"
+}
+
+/** Whether a custom action skips back to the previous item, by its id or its name: `...SKIP_PREVIOUS`, "Skip Previous", "previous_track". */
+public fun isSkipPrevious(custom: CustomActionInfo): Boolean {
+    val action = letters(custom.action)
+    val name = letters(custom.name)
+    return PREVIOUS_ENDINGS.any { action.endsWith(it) } || action == "previous" || action == "prev" ||
+        PREVIOUS_ENDINGS.any { name.endsWith(it) } || name == "previous" || name == "prev"
+}
+
+private val NEXT_ENDINGS = listOf("skipnext", "nexttrack", "tracknext")
+private val PREVIOUS_ENDINGS = listOf("skipprevious", "previoustrack", "trackprevious")
+
+/** Lower case, letters and digits only, so separators and case of either side do not matter. */
+private fun letters(text: String): String = buildString { for (c in text) if (c.isLetterOrDigit()) append(c.lowercaseChar()) }
 
 /** Runs a command of the watch on the phone's session. Returns false for a command that cannot run. */
 public fun applyCommand(port: MediaControllerPort, command: MediaCommand): Boolean = when (command) {

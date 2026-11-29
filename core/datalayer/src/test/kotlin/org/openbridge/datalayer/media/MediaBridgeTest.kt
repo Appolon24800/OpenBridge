@@ -3,6 +3,7 @@ package org.openbridge.datalayer.media
 
 import okio.ByteString.Companion.toByteString
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,13 +56,18 @@ class MediaBridgeTest {
         }
     }
 
-    /** What the phone does: lists its sessions and notes what the watch asked. */
+    /** What the phone does: lists its sessions, hands over images and notes what the watch asked. */
     private class RecordingHost(vararg sessions: MediaSessionInfo) : MediaBridge.Host {
         var listed: List<MediaSessionInfo> = sessions.toList()
         val applied = CopyOnWriteArrayList<Pair<String?, MediaCommand>>()
         var failNext = false
 
+        /** The images the phone holds, by key. */
+        var images: Map<String, ByteArray> = emptyMap()
+
         override fun sessions(): List<MediaSessionInfo> = listed
+
+        override fun asset(key: String): ByteArray? = images[key]
 
         override fun apply(sessionId: String?, command: MediaCommand): Boolean {
             applied += sessionId to command
@@ -121,7 +127,11 @@ class MediaBridgeTest {
             )
         }
         val last = ProtoReader.read(rawData!!.toByteArray()).firstOrNull { it.number == 5 }?.bytes?.toString(Charsets.UTF_8)
-        return MediaStateUpdate(token, sessions, null, last)
+        val assets = ProtoReader.read(rawData!!.toByteArray()).filter { it.number == 3 }.associate { entry ->
+            val fields = ProtoReader.read(entry.bytes).associateBy { it.number }
+            fields.getValue(1).bytes.toString(Charsets.UTF_8) to fields.getValue(2).bytes
+        }
+        return MediaStateUpdate(token, sessions, null, last, assets)
     }
 
     private fun subscribe(rig: Rig, requestId: Int = 33): Request {
@@ -224,6 +234,43 @@ class MediaBridgeTest {
         // Nothing is remembered: a change on the phone is not pushed.
         rig.bridge.push(rig.manager.connection!!)
         assertTrue(rig.watchListener.rpcs.poll(300, TimeUnit.MILLISECONDS) == null)
+    }
+
+    @Test
+    fun anImageGoesOncePerConnectionAndAgainWhenTheWatchLostItsState() {
+        val art = byteArrayOf(0xff.toByte(), 0xd8.toByte())
+        val withArt = session("org.example.player").let { it.copy(metadata = it.metadata!!.copy(artwork = "art-key")) }
+        val host = RecordingHost(withArt).also { it.images = mapOf("art-key" to art) }
+        val rig = connect(host)
+
+        val first = subscribe(rig).asUpdate()
+        assertArrayEquals(art, first.assets["art-key"])
+
+        rig.bridge.push(rig.manager.connection!!)
+        assertTrue("the watch keeps an image it got: a push does not carry it again", rig.watchListener.rpcs.poll(5, TimeUnit.SECONDS)!!.asUpdate().assets.isEmpty())
+
+        // The watch's subscription after it lost its state, as the watch sends it at connect.
+        val lost = ProtoWriter().message(2) { string(1, "lost-1"); message(3) { bool(1, true) } }.build()
+        rig.watch.send(RootMessage(rpcRequest = Request(requestId = 36, path = MediaMessages.PATH_WATCH_REQUEST, rawData = lost.toByteString(), sourceNodeId = WATCH, targetNodeId = NODE)))
+        val again = rig.watchListener.rpcs.poll(5, TimeUnit.SECONDS)!!.asUpdate()
+
+        assertEquals("lost-1", again.activeSubscriptionRequestToken)
+        assertArrayEquals(art, again.assets["art-key"])
+    }
+
+    @Test
+    fun anImageThePhoneDoesNotHoldYetIsAskedForAgain() {
+        val art = byteArrayOf(7)
+        val withArt = session("org.example.player").let { it.copy(metadata = it.metadata!!.copy(artwork = "art-key")) }
+        val host = RecordingHost(withArt)
+        val rig = connect(host)
+
+        assertTrue(subscribe(rig).asUpdate().assets.isEmpty())
+
+        host.images = mapOf("art-key" to art)
+        rig.bridge.push(rig.manager.connection!!)
+
+        assertArrayEquals(art, rig.watchListener.rpcs.poll(5, TimeUnit.SECONDS)!!.asUpdate().assets["art-key"])
     }
 
     @Test
