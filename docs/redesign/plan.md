@@ -108,10 +108,10 @@ OpenBridge there are two doors:
 | Door | Carries | State |
 | --- | --- | --- |
 | Google's fitness sync. The watch's Play services sends Health Services data to the phone node that advertises `com.google.android.gms.fitness.service.wearable.RECEIVE_WEAR_DATA_CAPABILITY` (the S21 advertised it; the watch keeps the record). | Steps, distance, calories, floors, heart rate and what else Health Services holds. Probably not sleep stages and stress. | Settled 2026-11-29 16:40: it carries nothing on this watch. A dump of its Play services shows a fitness store with step count only, recorded by Play services itself under the account `none`, which the sync ignores ([google-fitness-sync.md](../health/google-fitness-sync.md), section 7). H1 and H2 of 3a.1 stay unbuilt. |
-| Samsung's health sync. The watch's Samsung Health (`com.samsung.android.wear.shealth`) advertises `samsung_health_wearable_interaction_protocol`. | 91 data types as whole table rows: heart rate bins, stress, SpO2, respiration, HRV, sleep tables, workouts with their routes, floors, steps, skin temperature, and the goals and settings. The raw continuous samples and the daily summaries stay on the watch. | Protocol read from the watch's app on 2026-11-29 ([samsung-health-sync.md](../health/samsung-health-sync.md)). The phone side is built and unit-tested (3a.2), not run on the watch. |
+| Samsung's health sync. The watch's Samsung Health (`com.samsung.android.wear.shealth`) advertises `samsung_health_wearable_interaction_protocol`. | 91 data types as whole table rows: heart rate bins, stress, SpO2, respiration, HRV, sleep tables, workouts with their routes, floors, steps, skin temperature, and the goals and settings. The raw continuous samples and the daily summaries stay on the watch. | Protocol read from the watch's app on 2026-11-29 ([samsung-health-sync.md](../health/samsung-health-sync.md)). The phone side ran on the watch (3a.2): the first chunk arrived at 17:56 and, since 18:48, goes into Health Connect (fifteen record types), verified with that chunk on an emulator; on the Pixel the grant is open. |
 
-Stage: after media. OpenBridge then needs the Health Connect client library (`androidx.health.connect:connect-client`)
-and the write permissions for the record types it inserts.
+Stage: after media. OpenBridge has the Health Connect client (`androidx.health.connect:connect-client:1.1.0`)
+since 3a.2 D4, with the write permissions of the fifteen record types it inserts.
 
 ### 3a.1 Plan for door 1 (added 2026-11-29 05:45, from [google-fitness-sync.md](../health/google-fitness-sync.md); parked at 16:40)
 
@@ -168,12 +168,18 @@ The metric by metric list is [watch-metrics.md](../health/watch-metrics.md).
   in a channel; the blobs are gzip over Base64 and inflate to JSON with column names. The chunk arrived
   whole (859 rows from 93 tables) after the channel protocol of `core/transport` was corrected
   (message-catalog 9.4).
-- **D3.** A store of the rows by `datauuid`, in the app, that survives reconnects and gives the poll its
-  `last_sync_time` (today 0, which makes the watch send its whole window again at each run).
-- **D4, with the code tables.** The mapping into Health Connect (section 4.6 of the protocol document):
-  steps, distance, energy, heart rate, SpO2, respiration, HRV, sleep, exercise sessions, floors, skin
-  temperature, hydration, weight and height. It needs the exercise type ids (in `watch-metrics.md`
-  section 5), the sleep stage codes and the units, none of which the watch's code states.
+- **D3, done 2026-11-29 18:48.** `HealthStore` in the app keeps by `datauuid` what went into Health
+  Connect, with the `last_sync_time` of the last chunk written, which the poll and the run request send
+  from then on.
+- **D4, done 2026-11-29 19:09, on an emulator.** The mapping into Health Connect (section 4.6 of the
+  protocol document): steps, distance, active energy, heart rate, SpO2, respiration, HRV, sleep,
+  exercise sessions, floors, skin temperature, weight with body fat and basal metabolic rate, height.
+  The exercise type ids are in `watch-metrics.md` section 5; the sleep stages are not sent; the units
+  are those of the capture of 17:56. Every chunk is saved in an inbox before the sync answers and
+  written from there. Seen with the real chunk on a private emulator: 517 rows as 2721 records, and the
+  same numbers in Heartwood as in the rows of the watch
+  ([status/2026-11-29-health-connect-write.md](../../status/2026-11-29-health-connect-write.md)). On the
+  Pixel the write waits for the grant.
 - **D5, later.** The twelve other tracker addresses the watch listens on, the database export, the
   Samsung Health Monitor capabilities (ECG, blood pressure), and the live workout stream of Play services
   on `/android/health/tracking`.

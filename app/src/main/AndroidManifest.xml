@@ -34,6 +34,29 @@
     <!-- Setting and adjusting the media volume from the watch (core/bridges AndroidMediaSessionSource and
          AndroidLegacyMediaHost). A normal permission. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- The watch's health data goes into Health Connect (docs/health/samsung-health-sync.md): one write
+         permission per record type OpenBridge inserts. The user grants them in Health Connect. -->
+    <uses-permission android:name="android.permission.health.WRITE_STEPS" />
+    <uses-permission android:name="android.permission.health.WRITE_DISTANCE" />
+    <uses-permission android:name="android.permission.health.WRITE_ACTIVE_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.health.WRITE_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.WRITE_HEART_RATE_VARIABILITY" />
+    <uses-permission android:name="android.permission.health.WRITE_OXYGEN_SATURATION" />
+    <uses-permission android:name="android.permission.health.WRITE_RESPIRATORY_RATE" />
+    <uses-permission android:name="android.permission.health.WRITE_SLEEP" />
+    <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
+    <uses-permission android:name="android.permission.health.WRITE_FLOORS_CLIMBED" />
+    <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
+    <uses-permission android:name="android.permission.health.WRITE_HEIGHT" />
+    <uses-permission android:name="android.permission.health.WRITE_BODY_FAT" />
+    <uses-permission android:name="android.permission.health.WRITE_BASAL_METABOLIC_RATE" />
+    <uses-permission android:name="android.permission.health.WRITE_SKIN_TEMPERATURE" />
+
+    <!-- Health Connect as an app of the Play Store; the Pixel has it built into the system. -->
+    <queries>
+        <package android:name="com.google.android.apps.healthdata" />
+    </queries>
     <!-- CompanionDeviceManager association with the android.app.role.COMPANION_DEVICE_WATCH profile. -->
     <uses-permission android:name="android.permission.REQUEST_COMPANION_PROFILE_WATCH" />
 
@@ -54,6 +77,27 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Health Connect opens this when the user asks why OpenBridge needs its permissions, and
+             answers its request only for apps that have it: its HealthPermissionReader looks for an
+             activity of the app that takes VIEW_PERMISSION_USAGE with the category HEALTH_PERMISSIONS
+             (Android 14 and later, the flag MATCH_DEFAULT_ONLY), or ACTION_SHOW_PERMISSIONS_RATIONALE
+             (Android 13 and the Health Connect app). Only the system may start it. -->
+        <activity
+            android:name=".health.HealthPermissionsRationaleActivity"
+            android:exported="true"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+            tools:ignore="ExportedActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

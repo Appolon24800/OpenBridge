@@ -31,7 +31,9 @@ import org.openbridge.datalayer.companion.PluginHandshake
 import org.openbridge.datalayer.companion.PluginInfo
 import org.openbridge.datalayer.health.HealthCapability
 import org.openbridge.datalayer.health.HealthEnvelope
+import org.openbridge.datalayer.health.SamsungHealth
 import org.openbridge.datalayer.health.SamsungHealthSync
+import org.openbridge.app.health.HealthImport
 import org.openbridge.datalayer.media.LegacyMediaControl
 import org.openbridge.datalayer.media.MediaBridge
 import org.openbridge.datalayer.media.MediaCommand
@@ -91,6 +93,16 @@ class CompanionEngine(context: Context) {
 
     val healthSettings = HealthSettings(settings, log)
 
+    /**
+     * The watch's health data on its way into Health Connect (docs/health/samsung-health-sync.md):
+     * the chunks the sync receives, what was written of them, and the time the next run asks from.
+     */
+    val healthImport = HealthImport(
+        appContext,
+        writeEnabled = { healthSettings.write.value },
+        appLog = log.infoLine(),
+    )
+
     /** What the health sync did since the process started, for the Watch screen. */
     private val _health = MutableStateFlow(HealthStatus())
     val health: StateFlow<HealthStatus> = _health.asStateFlow()
@@ -107,21 +119,26 @@ class CompanionEngine(context: Context) {
     /**
      * Samsung Health's sync (docs/health/samsung-health-sync.md): the watch's health data on its way
      * to this phone. It is the last link of the listener chain and answers the watch's capability
-     * request as the phone's Samsung Health, when the Health switch is on.
+     * request as the phone's Samsung Health, when the Health switch is on. A chunk goes to
+     * [healthImport] before it is answered.
      */
     val healthSync = SamsungHealthSync(
         nodeId = { developer.identity.value.nodeId },
         capability = { if (healthSettings.enabled.value) healthCapability() else null },
+        acknowledge = { healthImport.acknowledge },
+        lastSyncTime = { healthImport.lastSyncTime() },
         capture = healthCapture,
         log = log.infoLine(),
     ).apply {
         host = object : SamsungHealthSync.Host {
             override fun onCapability(connection: TransportConnection, source: String?, capability: HealthCapability) {
                 _health.value = _health.value.described(capability)
+                healthImport.describeWatch(capability.modelNumber)
             }
 
             override fun onMessage(connection: TransportConnection, source: String?, envelope: HealthEnvelope) {
                 _health.value = _health.value.received(envelope)
+                healthImport.onMessage(envelope)
             }
         }
     }
@@ -248,6 +265,11 @@ class CompanionEngine(context: Context) {
     private var outputsPush: ScheduledFuture<*>? = null
 
     init {
+        // The health import asks the watch through the sync, on the session's connection.
+        healthImport.connection = { session.connection }
+        healthImport.requester = { connection, since ->
+            healthSync.request(connection, SamsungHealth.ACTION_REQUEST_DATA, since)
+        }
         // A change of the phone's media session goes to the watch, 250 ms after the last of a burst.
         scope.launch { media.media.drop(1).collect { scheduleMediaPush() } }
         // Every frame, both directions, in the testserver's two-line console format.

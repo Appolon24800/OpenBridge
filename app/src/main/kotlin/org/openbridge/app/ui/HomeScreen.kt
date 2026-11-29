@@ -56,6 +56,7 @@ fun HomeScreen(
     notificationAccess: () -> Boolean,
     onSelect: (Screen) -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenHealth: () -> Unit,
     onOpenMedia: () -> Unit,
     onOpenInternet: () -> Unit,
     onOpenDeveloper: () -> Unit,
@@ -151,6 +152,7 @@ fun HomeScreen(
                 detail = healthLine(health, healthEnabled, System.currentTimeMillis()),
                 checked = healthEnabled,
                 onCheckedChange = engine.healthSettings::setEnabled,
+                onClick = onOpenHealth,
             )
 
             Spacer(Modifier.size(8.dp))

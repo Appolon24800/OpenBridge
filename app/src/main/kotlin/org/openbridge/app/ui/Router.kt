@@ -9,6 +9,9 @@ enum class Screen {
     /** The home screen: the watch and one line per service. */
     Watch,
 
+    /** The health data of the watch on its way into Health Connect. */
+    Health,
+
     Notifications,
 
     Media,
