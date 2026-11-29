@@ -1,5 +1,6 @@
 package org.openbridge.app.ui
 
+import org.openbridge.app.engine.HealthStatus
 import org.openbridge.app.engine.ProxyStatus
 import org.openbridge.app.engine.ProxyStatusKind
 import org.openbridge.bridges.MediaState
@@ -77,6 +78,17 @@ fun networkLabel(network: ActiveNetworkState?): String {
         else -> "Unknown"
     }
     return if (network?.isMetered == 1) "$name (metered)" else name
+}
+
+/** The line of the Health service on the home screen. */
+fun healthLine(status: HealthStatus, enabled: Boolean, nowMillis: Long): String {
+    if (!enabled) return "Off"
+    if (status.watch == null) return "Waiting for the watch's Samsung Health"
+    val watch = "Watch ${status.watch}. "
+    if (status.messages == 0) return "${watch}No health data received yet"
+    val age = ((nowMillis - status.lastAtMillis).coerceAtLeast(0L) + 59_999L) / 60_000L
+    val ago = if (age < 1L) "just now" else if (age == 1L) "1 minute ago" else "$age minutes ago"
+    return "${watch}${status.messages} message(s) from the watch, the last $ago (${status.lastMessage})"
 }
 
 /** The line of the Internet service on the home screen. */

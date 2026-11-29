@@ -96,6 +96,7 @@ class CompanionService : Service() {
         engine.stopNetworkMonitor()
         engine.media.stop()
         engine.stopFrameDump()
+        engine.stopHealthCapture()
         // The system stopped us, or a session was left behind: a session never runs without this service.
         if (engine.connection.state.value.isActive) engine.connection.endSession()
         super.onDestroy()
@@ -134,6 +135,7 @@ class CompanionService : Service() {
         engine.startNetworkMonitor()
         engine.media.start()
         engine.startFrameDump()
+        engine.startHealthCapture()
         observe()
     }
 
@@ -159,6 +161,7 @@ class CompanionService : Service() {
         engine.stopNetworkMonitor()
         engine.media.stop()
         engine.stopFrameDump()
+        engine.stopHealthCapture()
         observer?.cancel()
         observer = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

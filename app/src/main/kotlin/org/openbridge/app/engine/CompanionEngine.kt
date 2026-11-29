@@ -10,6 +10,9 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.openbridge.app.service.CompanionService
@@ -24,6 +27,9 @@ import org.openbridge.datalayer.companion.CompanionAdvertiser
 import org.openbridge.datalayer.companion.CompanionProfile
 import org.openbridge.datalayer.companion.PluginHandshake
 import org.openbridge.datalayer.companion.PluginInfo
+import org.openbridge.datalayer.health.HealthCapability
+import org.openbridge.datalayer.health.HealthEnvelope
+import org.openbridge.datalayer.health.SamsungHealthSync
 import org.openbridge.datalayer.media.MediaBridge
 import org.openbridge.datalayer.media.MediaCommand
 import org.openbridge.datalayer.session.CsvFrameDump
@@ -31,6 +37,7 @@ import org.openbridge.datalayer.session.FrameDirection
 import org.openbridge.datalayer.session.FrameListener
 import org.openbridge.datalayer.session.SessionManager
 import org.openbridge.datalayer.session.isActive
+import org.openbridge.transport.TransportConnection
 import org.openbridge.transport.TransportLogger
 import org.openbridge.transport.TransportListener
 import org.openbridge.transport.bt.SamsungAdvertisement
@@ -78,16 +85,47 @@ class CompanionEngine(context: Context) {
 
     val mediaSettings = MediaSettings(settings, log)
 
+    val healthSettings = HealthSettings(settings, log)
+
+    /** What the health sync did since the process started, for the Watch screen. */
+    private val _health = MutableStateFlow(HealthStatus())
+    val health: StateFlow<HealthStatus> = _health.asStateFlow()
+
+    /** Every exchange of the health sync, in `files/health`. */
+    private val healthCapture = HealthCaptureLog(File(appContext.filesDir, "health"))
+
     /** The phone's side of the media bridge: the active session and its controls. */
     val mediaHost = AndroidMediaHost { media.media.value.port }
 
     /**
-     * Media control from the watch (docs/samsung/media-bridge.md). It is the last link of the listener
-     * chain: the companion advertiser and the notification bridge look at a request first.
+     * Samsung Health's sync (docs/health/samsung-health-sync.md): the watch's health data on its way
+     * to this phone. It is the last link of the listener chain and answers the watch's capability
+     * request as the phone's Samsung Health, when the Health switch is on.
+     */
+    val healthSync = SamsungHealthSync(
+        capability = { if (healthSettings.enabled.value) healthCapability() else null },
+        capture = healthCapture,
+        log = log.infoLine(),
+    ).apply {
+        host = object : SamsungHealthSync.Host {
+            override fun onCapability(connection: TransportConnection, source: String?, capability: HealthCapability) {
+                _health.value = _health.value.described(capability)
+            }
+
+            override fun onMessage(connection: TransportConnection, source: String?, envelope: HealthEnvelope) {
+                _health.value = _health.value.received(envelope)
+            }
+        }
+    }
+
+    /**
+     * Media control from the watch (docs/samsung/media-bridge.md). The health sync sits below it in the
+     * listener chain: the companion advertiser and the notification bridge look at a request first.
      */
     val mediaBridge = MediaBridge(
         owner = CompanionProfile.SAMSUNG_PLUGIN,
         host = mediaHost,
+        delegate = healthSync,
         enabled = { mediaSettings.enabled.value },
         log = log.infoLine(),
     )
@@ -143,6 +181,7 @@ class CompanionEngine(context: Context) {
             seqIds = developer.seqIds,
             delegate = pluginHandshake,
             enabled = { developer.companionIdentity.value },
+            extras = { if (healthSettings.enabled.value) CompanionProfile.SAMSUNG_HEALTH else CompanionProfile() },
             onRecord = { record -> log.info("Companion record published: $record") },
         ),
         logger = TransportLogger { level, message, error ->
@@ -211,6 +250,25 @@ class CompanionEngine(context: Context) {
         scheduleMediaPush()
         return ok
     }
+
+    // ------------------------------------------------------------------ health
+
+    /** The session is starting: the health capture opens its file. */
+    fun startHealthCapture() {
+        healthCapture.start()?.let { log.info("Health capture: ${it.name}") }
+    }
+
+    /** The session ended: the health capture closes its file. */
+    fun stopHealthCapture() = healthCapture.stop()
+
+    /**
+     * This phone as the Samsung Health of the watch, read when the watch asks. The node is the id of
+     * this phone on the data layer, as the watch identifies its phone by it.
+     */
+    private fun healthCapability(): HealthCapability = HealthCapability.phone(
+        nodeId = developer.identity.value.nodeId,
+        modelName = Build.MODEL.orEmpty(),
+    )
 
     // ------------------------------------------------------------------ plugin handshake
 

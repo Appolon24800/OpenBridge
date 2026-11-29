@@ -49,6 +49,11 @@ Class names are obfuscated (`defpackage` package). The letter names are exact as
     watch's Samsung Health app advertises `samsung_health_wearable_interaction_protocol` and talks to the
     phone's Samsung Health plugin. Neither app is on disk.
 
+State of 2026-11-29 (section 7): points 6 and 9 describe what the protocol can carry, not what this watch
+holds. Its fitness store has one data type (step count) under the account `none`, which the sync ignores,
+so this path carries nothing on the user's watch. H1 to H3 of the plan are parked. The metrics the user
+sees in Samsung Health leave the watch on door 2 only.
+
 ## 1. What the watch needs from the phone
 
 ### 1.1 The capability records
@@ -459,3 +464,52 @@ Next steps, in order:
    on) to see which data sources exist and what they hold.
 2. Run the recipe with the watch attached and capture the first `/WearablesSync/` exchange.
 3. Pull `com.samsung.android.wear.shealth` for the Samsung door.
+
+Steps 1 and 3 were done on 2026-11-29 and settle step 2 (section 7): there is nothing to capture.
+
+## 7. What this watch holds (2026-11-29)
+
+The watch was attached over wireless ADB. Its Play services prints the state of its fitness store in
+`dumpsys activity service com.google.android.gms`, section `FitRecordingBroker`. The dump is
+`captures/2026-11-29_health-sync/watch-gms-services-1640.txt`, taken at 16:40 while the OpenBridge session
+was up. Line numbers below are those of that file.
+
+| Fact | Evidence |
+| --- | --- |
+| The store has one account, `none`. | line 404, `Begin dump for account none`, the only such line |
+| One recording is active: `com.google.step_count.cumulative` from the Samsung Step Counter, since 2026-11-29 12:40:33. | lines 409 to 411 |
+| Play services subscribed it itself, on 2026-06-08, the day the watch was set up, before any account was on it. | line 437, `AppSubscription{package=com.google.android.gms, ... type=LOCAL_AND_SERVER, creationTimeMillis=1780946255338}`; Health Services was first installed 2026-06-08 21:10:27 (`watch-health-packages.txt`) |
+| One data source has data: that step counter, from 2026-11-19 13:04:16 to the dump. | lines 482 and 483 |
+| No session. | line 485, `=== Sessions ===`, empty until `=== Module info ===` |
+| The store never synced: no request, in its whole life. | lines 443 and 449, `SyncRequestCount: 0`, `Syncs: total: 0` |
+| The periodic sync task exists for `none` only. | line 1104, `FitGcmTask_PeriodicSync_none` |
+| The event-driven sync is on, which changes nothing here. | line 452 |
+
+Two rules of the sync code make the account the blocker:
+
+- The connect trigger takes the store's accounts without `none` and `local_no_account`, so with this store
+  it has no account to sync. `S/defpackage/bcnd.java:14-19`, called by
+  `S/com/google/android/gms/fitness/service/wearable/WearableSyncConnectionChimeraService.java:21-26`.
+- A run that reaches the sync service for one of those two names ends at once with result `IGNORED`.
+  `S/defpackage/bbvu.java:6-8`, used at `SyncGcmTaskChimeraService.java:286-287`. The poke of section 5
+  schedules the same run and meets the same result.
+
+The other half of the finding is on the Samsung side. The watch's Samsung Health app
+(`com.samsung.android.wear.shealth` 7.1.4.001, pulled 2026-11-29 to `analysis/watch/apk/SamsungHealthWear.apk`,
+decompiled under `analysis/watch/jadx/SamsungHealthWear/sources`) has no reference to
+`com.google.android.gms.fitness` nor to Health Connect's client, in 21,140 files. It keeps its data in its
+own store and syncs it to the phone's Samsung Health (`com.sec.android.app.shealth`) over the data layer:
+its manifest names that package as its `wear-trusted-peer-packages`, and its code listens for phone nodes
+that advertise `samsung_health_wearable_interaction_protocol` (section 6, first row).
+
+What follows for OpenBridge:
+
+- This path would carry one metric, step count, and it carries none today. Building the recipe of section 5
+  changes nothing while the data is under `none`. H1 and H2 of `docs/redesign/plan.md` section 3a.1 stay
+  unbuilt.
+- The step counts the user sees on the watch come from Samsung Health, not from this store.
+- The way to the user's metrics (heart rate, sleep, stress, SpO2, workouts and the rest) is door 2.
+
+The APKs of the watch's health apps are on disk since 2026-11-29: `SamsungHealthWear`, `HealthServices`,
+`HealthPlatform`, `SamsungHealthMonitor` and `Sdhms` under `analysis/watch/apk/`, each decompiled under
+`analysis/watch/jadx/`.

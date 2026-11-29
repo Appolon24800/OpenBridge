@@ -160,6 +160,99 @@ class CompanionAdvertiserTest {
         assertEquals(listOf(44L, 45L, 46L), sentItems(second.link, 3).map { it.seqId })
     }
 
+    @Test
+    fun theExtrasAddTheirCapabilityAndJoinTheOneTrustRecord() {
+        val store = SeqIdStore(MemoryKeyValueStore())
+        val lines = CopyOnWriteArrayList<String>()
+        val advertiser = CompanionAdvertiser(
+            profile, store,
+            extras = { CompanionProfile.SAMSUNG_HEALTH },
+            onRecord = { lines += it },
+            clock = { 1L },
+        )
+
+        val first = phone(advertiser, advertised = 0L)
+        assertEquals(4, advertiser.publish(first.connection).size)
+        val items = sentItems(first.link, 4)
+        assertEquals(listOf(1L, 2L, 3L, 4L), items.map { it.seqId })
+        val health = items[2]
+        assertEquals(
+            "wear://23e5c93d/capabilities/com.sec.android.app.shealth/9741a0f330dc2e8619b76a2597f308c37dbe30a2/samsung_health_wearable_interaction_protocol",
+            health.uri,
+        )
+        assertEquals("s", health.data_!!.utf8())
+        // The owner on the wire stays Play services, which publishes on behalf of the app in the path.
+        assertEquals("com.google.android.gms", health.packageName)
+        assertEquals(AppIdentity.GMS.signatureDigest, health.signatureDigest)
+        assertEquals("23e5c93d", health.source)
+        assertEquals("wear://23e5c93d/trusted_packages", items[3].uri)
+        assertEquals(
+            listOf(
+                "com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension",
+                "com.sec.android.app.shealth trusts com.samsung.android.wear.shealth",
+            ),
+            trustRules(items[3].data_!!),
+        )
+        assertEquals(
+            listOf(
+                "capability wcs_extension/wcs_extension_for_wearable as com.samsung.wearable.watch6plugin (seq 1)",
+                "capability adaptive_media_bridging as com.samsung.wearable.watch6plugin (seq 2)",
+                "capability samsung_health_wearable_interaction_protocol as com.sec.android.app.shealth (seq 3)",
+                "trusted_packages: com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension, " +
+                    "com.sec.android.app.shealth trusts com.samsung.android.wear.shealth (seq 4)",
+            ),
+            lines.toList(),
+        )
+
+        // Without extras, on the next connection, the records are the profile's own again.
+        val plain = CompanionAdvertiser(profile, store, clock = { 1L })
+        val second = phone(plain, advertised = store.current(NODE))
+        assertEquals(3, plain.publish(second.connection).size)
+        val secondItems = sentItems(second.link, 3)
+        assertEquals(listOf(5L, 6L, 7L), secondItems.map { it.seqId })
+        assertEquals(
+            listOf("com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension"),
+            trustRules(secondItems[2].data_!!),
+        )
+    }
+
+    /** The rules of a `trusted_packages` payload, one line each: `<package> trusts <package>`. */
+    private fun trustRules(payload: okio.ByteString): List<String> {
+        val top = okio.Buffer().write(payload)
+        val rules = mutableListOf<String>()
+        while (top.size > 0L) {
+            assertEquals("entry", 0x0a, top.readByte().toInt())
+            val entry = okio.Buffer().write(top.readByteArray(varint(top).toLong()))
+            val packages = mutableListOf<String>()
+            while (entry.size > 0L) {
+                val tag = entry.readByte().toInt()
+                assertTrue("app key or peer", tag == 0x0a || tag == 0x12)
+                val key = okio.Buffer().write(entry.readByteArray(varint(entry).toLong()))
+                assertEquals("package name", 0x0a, key.readByte().toInt())
+                val name = key.readUtf8(varint(key).toLong())
+                assertEquals("digest", 0x12, key.readByte().toInt())
+                assertEquals(20L, varint(key).toLong())
+                key.skip(20)
+                assertEquals("nothing after the digest", 0L, key.size)
+                packages += name
+            }
+            rules += "${packages[0]} trusts ${packages[1]}"
+        }
+        return rules
+    }
+
+    /** Reads a protobuf varint from [buffer]. */
+    private fun varint(buffer: okio.Buffer): Int {
+        var result = 0
+        var shift = 0
+        while (true) {
+            val byte = buffer.readByte().toInt()
+            result = result or ((byte and 0x7f) shl shift)
+            if (byte and 0x80 == 0) return result
+            shift += 7
+        }
+    }
+
     private fun syncStart() = SyncStart(receivedSeqId = -1L, version = 2)
 
     private fun watchOn(factory: LoopbackFactory, listener: TransportListener) {

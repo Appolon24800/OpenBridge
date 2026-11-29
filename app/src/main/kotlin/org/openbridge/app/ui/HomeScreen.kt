@@ -73,6 +73,8 @@ fun HomeScreen(
     val developerMode by engine.developer.developerMode.collectAsStateWithLifecycle()
     val mediaEnabled by engine.mediaSettings.enabled.collectAsStateWithLifecycle()
     val media by engine.media.media.collectAsStateWithLifecycle()
+    val healthEnabled by engine.healthSettings.enabled.collectAsStateWithLifecycle()
+    val health by engine.health.collectAsStateWithLifecycle()
     val mediaState = media.port?.snapshot()
     // System state, re-read whenever the screen resumes (the user may come back from system settings).
     var listenerEnabled by remember { mutableStateOf(notificationAccess()) }
@@ -143,6 +145,12 @@ fun HomeScreen(
                 checked = proxyEnabled,
                 onCheckedChange = engine.proxy::setEnabled,
                 onClick = onOpenInternet,
+            )
+            ServiceLine(
+                title = "Health sync",
+                detail = healthLine(health, healthEnabled, System.currentTimeMillis()),
+                checked = healthEnabled,
+                onCheckedChange = engine.healthSettings::setEnabled,
             )
 
             Spacer(Modifier.size(8.dp))
