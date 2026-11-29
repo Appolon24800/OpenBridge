@@ -59,13 +59,14 @@ public class AndroidLegacyMediaHost(
         val port = active()
         val state = port?.let(::snapshot)
         val headset = headsetConnected()
-        val max = port?.maxVolume() ?: streamMaxVolume()
+        // On the scale of the watch's dial: a Pixel has 25 steps, the dial 15 positions.
+        val scale = VolumeScale(port?.maxVolume() ?: streamMaxVolume())
         return LegacyVolume(
-            volume = port?.volume() ?: streamVolume(),
-            maxVolume = max,
+            volume = scale.toWire(port?.volume() ?: streamVolume()),
+            maxVolume = scale.wireMax,
             playbackType = state?.playbackType ?: 1,
             // As the stock plugin on a phone without One UI: two thirds of the range, shown with a headset only.
-            warningVolume = if (headset) max * 2 / 3 else 0,
+            warningVolume = if (headset) scale.wireMax * 2 / 3 else 0,
             headsetConnected = headset,
             btOutput = outputs().any { isBluetoothHeadset(it.type) },
             dndModeOn = dndBlocksMedia(),
@@ -75,9 +76,15 @@ public class AndroidLegacyMediaHost(
 
     override fun controlVolume(command: String, value: Int): Boolean {
         val port = active()
+        val max = port?.maxVolume() ?: streamMaxVolume()
+        val scale = VolumeScale(max)
         try {
             when (command) {
-                "0" -> port?.setVolume(value) ?: audio?.setStreamVolume(AudioManager.STREAM_MUSIC, value.coerceIn(0, streamMaxVolume()), 0)
+                // The watch sends the position of its dial, on the scale of the last `volume` message.
+                "0" -> {
+                    val phone = scale.toPhone(value)
+                    port?.setVolume(phone) ?: audio?.setStreamVolume(AudioManager.STREAM_MUSIC, phone.coerceIn(0, max), 0)
+                }
                 "1" -> port?.decreaseVolume() ?: audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
                 "2" -> port?.increaseVolume() ?: audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
                 "3" -> {

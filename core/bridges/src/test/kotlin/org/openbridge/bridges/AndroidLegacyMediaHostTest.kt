@@ -87,3 +87,42 @@ class AndroidLegacyMediaHostTest {
         assertEquals("", queue.title)
     }
 }
+
+class VolumeScaleTest {
+    @Test
+    fun aPhoneWithMoreStepsThanTheDialIsShownWithFifteen() {
+        val pixel = VolumeScale(25)
+
+        assertEquals(15, pixel.wireMax)
+        assertEquals(6, pixel.toWire(10))
+        assertEquals(1, pixel.toWire(1))
+        assertEquals(14, pixel.toWire(24))
+        assertEquals(15, pixel.toWire(25))
+        assertEquals(25, pixel.toPhone(15))
+    }
+
+    @Test
+    fun everyPositionOfTheDialStaysWhereTheWatchPutIt() {
+        // The watch sends a position and then draws the phone's answer as a position again. With the phone's
+        // own 25 steps the answer of position 7 was 11, which is position 6: the dial sprang back.
+        val pixel = VolumeScale(25)
+
+        for (position in 0..pixel.wireMax) {
+            assertEquals("position $position", position, pixel.toWire(pixel.toPhone(position)))
+        }
+        assertEquals(listOf(0, 2, 3, 5, 7, 8, 10, 12, 13, 15, 17, 18, 20, 22, 23, 25), (0..15).map(pixel::toPhone))
+    }
+
+    @Test
+    fun aPhoneWithAtMostFifteenStepsKeepsThem() {
+        val samsung = VolumeScale(15)
+        assertEquals(15, samsung.wireMax)
+        assertEquals(11, samsung.toWire(11))
+        assertEquals(11, samsung.toPhone(11))
+
+        val quiet = VolumeScale(10)
+        assertEquals(10, quiet.wireMax)
+        assertEquals(10, quiet.toWire(12))
+        assertEquals(0, quiet.toPhone(-1))
+    }
+}
