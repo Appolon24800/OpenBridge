@@ -1,6 +1,6 @@
 # Stock app features: what runs over the data layer
 
-Recorded 2026-11-29 at 05:50 on the Ubuntu VM, after the research thread for the inventory wrote nothing. It is an inventory from the wire, not from the stock app's screens: the feature inventory the plan asked for (every screen of Galaxy Wearable with its size) is still open. What this gives is firmer for the rebuild: for each feature the stock phone and the watch exchanged something, the path that carried it, how much of it, and whether the data layer alone carries it.
+Recorded 2026-11-29 at 05:40 on the Ubuntu VM, after the research thread for the inventory wrote nothing. It is an inventory from the wire, not from the stock app's screens: the feature inventory the plan asked for (every screen of Galaxy Wearable with its size) is still open. What this gives is firmer for the rebuild: for each feature the stock phone and the watch exchanged something, the path that carried it, how much of it, and whether the data layer alone carries it.
 
 Sources: the stock capture of 2026-11-27 (`captures/2026-11-27_stock-transfer/hci.log`, Galaxy S21 as the phone), decoded with `tools/datalayer_trace.py`. `python3 tools/stock_inventory.py captures/2026-11-27_stock-transfer/hci.log --time-offset -1` lists every RPC path with its JSON `msgId` and every family of data-item paths; the output of that run is [stock-wire-inventory.txt](stock-wire-inventory.txt).
 

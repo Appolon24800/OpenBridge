@@ -71,7 +71,7 @@ decided feature by feature from the inventory.
 
 Each stage ends with a build that still connects, bridges notifications and relays the watch's internet.
 
-Status on 2026-11-29 at 05:55: stage 1 is built and unit tested on the Ubuntu VM, the device-free parts
+Status on 2026-11-29 at 05:42: stage 1 is built and unit tested on the Ubuntu VM, the device-free parts
 of stage 2 (Set up a watch, the per-app Notifications screen, the phone network on the Internet screen),
 and a first media bridge (`docs/samsung/media-bridge.md`) with the Media screen. Battery and the run on
 the watch are open. None of it ran on a device. Stages 3 and 4 are updated from the wire inventory
@@ -81,7 +81,7 @@ the watch are open. None of it ran on a device. Stages 3 and 4 are updated from 
    navigation shell with Material 3; Watch, Developer and Internet screens; Dev TCP and loopback removed.
 2. **Core features.** Set up a watch; Notifications with the per-app list; Media (once the media bridge
    is implemented); battery on the Watch screen.
-3. **Watch settings** (updated 2026-11-29 05:55 from [stock-features.md](stock-features.md), an inventory
+3. **Watch settings** (updated 2026-11-29 05:40 from [stock-features.md](stock-features.md), an inventory
    of the stock exchange on the wire). Sound mode, display and do-not-disturb sync are typed data items
    under `w_module_sec_watch_setting/` and `protogensettings/`, written back with `from: phone`. Quick
    replies are one JSON RPC (`/wcs_extension/internal/text_template`). The reject messages for calls are

@@ -1,6 +1,6 @@
 # Media bridge (Samsung's "adaptive media bridging")
 
-Recorded 2026-11-29 between 05:20 and 05:45 on the Ubuntu VM, after the research thread for it stopped at 03:00 with only `tools/nano_schema.py` written. Sources: the stock phone plugin (`analysis/s3.2/plugin/jadx3`, Wear Companion SDK: `AbstractC1388oS`, `C0723d`, `VT`, `IT`, `ZU`, `DS`, `GT`), the watch's media app (`analysis/watch/jadx/WearMediaSessions`, which keeps the field names in package `A3`), and the stock capture of 2026-11-27 (`captures/2026-11-27_stock-transfer/hci.log`). Nothing here ran against the watch. `python3 tools/nano_schema.py <dir> --reach <Class> --cross <other dir>` recovers the schemas and matches the names.
+Recorded 2026-11-29 between 05:20 and 05:40 on the Ubuntu VM, after the research thread for it stopped at 03:00 with only `tools/nano_schema.py` written. Sources: the stock phone plugin (`analysis/s3.2/plugin/jadx3`, Wear Companion SDK: `AbstractC1388oS`, `C0723d`, `VT`, `IT`, `ZU`, `DS`, `GT`), the watch's media app (`analysis/watch/jadx/WearMediaSessions`, which keeps the field names in package `A3`), and the stock capture of 2026-11-27 (`captures/2026-11-27_stock-transfer/hci.log`). Nothing here ran against the watch. `python3 tools/nano_schema.py <dir> --reach <Class> --cross <other dir>` recovers the schemas and matches the names.
 
 ## 1. What carries media control
 
