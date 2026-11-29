@@ -163,17 +163,24 @@ fun DeveloperScreen(
                     }
                     items(shown, key = { it.displayKey }) { device ->
                         DeviceRow(device, selected = target?.address == device.rfcommAddress) {
-                            engine.connection.selectTarget(
-                                TargetDevice(
-                                    address = device.rfcommAddress,
-                                    label = device.label,
-                                    source = when {
-                                        device.bredrAddress != null -> "BLE advert (derived BR/EDR address)"
-                                        device.advertisement != null -> "BLE advert"
-                                        else -> "bonded"
-                                    },
-                                ),
-                            )
+                            if (device.hasClassicAddress) {
+                                engine.connection.selectTarget(
+                                    TargetDevice(
+                                        address = device.rfcommAddress,
+                                        label = device.label,
+                                        source = when {
+                                            device.bredrAddress != null -> "BLE advert (derived BR/EDR address)"
+                                            device.advertisement != null -> "BLE advert"
+                                            else -> "bonded"
+                                        },
+                                    ),
+                                )
+                            } else {
+                                engine.log.error(
+                                    "Not usable as the watch: ${device.label} shows only its rotating Bluetooth LE " +
+                                        "address ${device.address}. Pair the watch, then select its bonded entry.",
+                                )
+                            }
                         }
                         HorizontalDivider()
                     }
@@ -301,10 +308,12 @@ private fun SessionSection(
             },
             style = MaterialTheme.typography.bodySmall,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { engine.connect() }, enabled = !state.isActive && !transferRunning && target != null) { Text("Connect") }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { engine.connect() }, enabled = !state.isActive && !transferRunning && target != null) { Text("Connect") }
+                OutlinedButton(onClick = engine::disconnect, enabled = state.isActive) { Text("Disconnect") }
+            }
             OutlinedButton(onClick = onPhoneSwitching, enabled = !state.isActive && !transferRunning && target != null) { Text("Phone switching") }
-            OutlinedButton(onClick = engine::disconnect, enabled = state.isActive) { Text("Disconnect") }
         }
     }
 }

@@ -99,6 +99,7 @@ fun DeviceRow(device: ScannedDevice, selected: Boolean, onClick: () -> Unit) {
                 append(" (advert address ").append(device.address).append(")")
             }
             if (device.bonded) append(" · bonded")
+            if (!device.hasClassicAddress) append(" · Bluetooth LE address only, unusable until the watch is paired")
             device.advertisement?.let { append('\n').append(it.describe()) }
         }
         Text(details, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)

@@ -38,6 +38,12 @@ data class ScannedDevice(
     /** The address to open RFCOMM to: derived BR/EDR, saved bond identity, or reported address. */
     val rfcommAddress: String get() = bredrAddress ?: bondedAddress ?: address
 
+    /**
+     * Whether [rfcommAddress] is known to be the Classic address of the device. False for a bare BLE
+     * advert: its address rotates, and a data-layer connect to it fails (2026-11-28, 00:09 to 00:35).
+     */
+    val hasClassicAddress: Boolean get() = bredrAddress != null || bondedAddress != null
+
     val label: String get() = name ?: advertisement?.let { "Samsung ${it.deviceIdHex ?: "device"}" } ?: address
 
     /**

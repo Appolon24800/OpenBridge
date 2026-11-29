@@ -2,6 +2,7 @@ package org.openbridge.app.ui
 
 import android.Manifest
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -17,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import org.openbridge.app.companion.CompanionAssociation
 import org.openbridge.app.engine.LogKind
 import org.openbridge.app.engine.engine
@@ -40,6 +42,15 @@ class MainActivity : ComponentActivity() {
                 scanner.loadBonded()
             }
         }
+
+    /** A pairing made from this app (Developer, "Pair watch") ends while this activity stays resumed: list the bond at once. */
+    private val bondReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (intent.action == android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED) {
+                scanner.loadBonded()
+            }
+        }
+    }
 
     private val associationLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -89,8 +100,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            bondReceiver,
+            IntentFilter(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+    }
+
     override fun onStop() {
         scanner.stop()
+        unregisterReceiver(bondReceiver)
         super.onStop()
     }
 

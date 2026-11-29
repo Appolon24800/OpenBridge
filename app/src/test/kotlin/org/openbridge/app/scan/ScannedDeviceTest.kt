@@ -69,4 +69,22 @@ class ScannedDeviceTest {
         assertEquals(bond.address, merged.rfcommAddress)
         assertTrue(merged.bonded)
     }
+
+    @Test
+    fun aBareLeAdvertIsNotAKnownClassicAddress() {
+        fun device(bredr: String?, bondedAddress: String?) = ScannedDevice(
+            address = "70:9D:5E:35:54:8C",
+            name = "Galaxy Watch6 Classic",
+            rssi = -60,
+            advertisement = null,
+            bredrAddress = bredr,
+            bonded = bondedAddress != null,
+            lastSeenElapsed = 1L,
+            bondedAddress = bondedAddress,
+        )
+
+        assertFalse("the rotating LE address is all there is (2026-11-28, 00:09)", device(null, null).hasClassicAddress)
+        assertTrue("the advert names its BR/EDR address", device("11:22:33:44:55:66", null).hasClassicAddress)
+        assertTrue("the bond has it", device(null, "11:22:33:44:55:66").hasClassicAddress)
+    }
 }
