@@ -32,6 +32,7 @@ import org.openbridge.datalayer.bridger.BridgerRemoteInput
 import org.openbridge.datalayer.bridger.BridgerStyle
 import org.openbridge.datalayer.bridger.BridgerText
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Puts the phone's notifications on the watch through a [BridgerPublisher], and runs on the phone what
@@ -73,6 +74,10 @@ public class AndroidBridger(
 
     private val targets = ConcurrentHashMap<String, Targets>()
 
+    private val refreshExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "openbridge-bridger-refresh").apply { isDaemon = true }
+    }
+
     /** From `NotificationListenerService.onListenerConnected`: every notification now on the phone. */
     public fun listenerConnected(service: NotificationListenerService) {
         this.service = service
@@ -97,10 +102,13 @@ public class AndroidBridger(
     /**
      * The per-app switches changed. Lists the phone's notifications again: an app that was switched off
      * has its notifications removed on the watch, one that was switched on sends what is on the phone.
+     * The work runs on its own thread, since the screens call this from the main thread.
      */
     public fun refresh() {
-        val bound = service ?: return
-        listenerConnected(bound)
+        refreshExecutor.execute {
+            val bound = service ?: return@execute
+            listenerConnected(bound)
+        }
     }
 
     /** From `onNotificationPosted`. Does nothing for a notification that is not bridged. */
