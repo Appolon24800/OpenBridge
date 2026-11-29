@@ -48,6 +48,14 @@ Not changed: the update itself still kills the process with the session open. An
 
 `ProxyWatchdogTest` (6 tests: the deadline, the grace period from the later of session and listener, nothing while the session is down, a session counted per link, two bounces then give up) and `SessionFollowUpTest.aBounceEndsTheSessionAndAsksForAReconnectOnceIdle`.
 
-## Run on the devices
+## Run on the devices, 23:03 to 23:10
 
-To fill in after the build.
+| Time | Event |
+| --- | --- |
+| 23:03:03 | Build `89148327…` (`e34f239`) installed over `44469767…`. No proxy session was open, so the watch stopped its proxy cleanly. |
+| 23:03:07.756 | The watch connected `Flow`, 0.5 s after the data link. Counter 811,808 then 844,980 bytes. |
+| 23:04:55 | The same build installed again with a proxy session open. The watch recovered by itself: `Flow` at 23:05:04.470, 4.5 s after the data link. The stuck state did not reproduce on demand, so its cause is the reading of the watch log above, not an observation of this evening. |
+| 23:06:50 | A throwaway build (bounce after 1 s, whatever the watch does) to exercise the bounce. Two bounces: data link closed at 23:06:55.963 and 23:07:00.276, the watch ended its Bluetooth link 0.1 s after each, the service reconnected at 23:06:59.141 and 23:07:03.216, the watch attached `Flow` at 23:06:59.321 and 23:07:06.046. The throwaway edits were dropped (`git checkout`). |
+| 23:09:04 | Build `a7923123…` of the same source as `e34f239` installed, hash read on the phone. `Flow` at 23:09:11.659. Counter 981,753 bytes. |
+
+Not seen: the watchdog firing on a stuck watch, and the proxy with the watch's Wi-Fi off (the watch was not attached, so its Wi-Fi state is unknown; the user's report came with it presumably off).
