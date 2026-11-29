@@ -76,6 +76,7 @@ OpenBridge is a phone-side companion for a stock Galaxy Watch6 Classic SM-R960 a
 - The plan for the three research tasks had been that they run on the VM as delegates in the same tree: `docs/samsung/media-bridge.md` with `analysis/media/` (media bridge protocol), `docs/redesign/stock-features.md` with `analysis/redesign/stock-feature-matrix.csv` (feature inventory), `docs/health/google-fitness-sync.md` with `analysis/health/` (Google's fitness sync). They are not in Git on their own; their documents are added with the next commit. At 02:45 none had been written.
 - Commits made on the VM are not signed: the signing key's agent runs on the desktop (`commit.gpgsign` fails with "No agent running"), so they use `--no-gpg-sign`. The first three commits of the repository are unsigned as well. The commits of 2026-11-29 from 13:28 (`447dd76` on) are unsigned for the same reason: the plain commit failed with "No agent running".
 - A watchdog automation in the VM's T3 ("OpenBridge night shift watchdog", hourly until 08:30) sends the night shift thread a tick so it resumes if it stopped. It is deleted when the report is written.
+- The commits of the health thread (`02501eb` to `50fbd32`, 2026-11-29 at 17:20, branch `t3/watch-sport-metrics-sync`) are unsigned as well: from that T3 thread on the desktop `gpg` answers "No pinentry" (no agent socket in its environment), while the thread `t3/test-new-changes` signs on the same machine.
 
 ## Evidence
 
