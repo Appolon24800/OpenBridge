@@ -2,6 +2,7 @@ package org.openbridge.app.ui
 
 import org.openbridge.app.engine.ProxyStatus
 import org.openbridge.app.engine.ProxyStatusKind
+import org.openbridge.proxy.ActiveNetworkState
 import org.openbridge.datalayer.session.SessionState
 import org.openbridge.datalayer.session.isActive
 import java.util.Locale
@@ -50,6 +51,23 @@ fun formatBytes(bytes: Long): String {
     }
     return if (unit == 0) "${bytes.coerceAtLeast(0L)} ${units[0]}"
     else String.format(Locale.ROOT, "%.1f ${units[unit]}", scaled)
+}
+
+/**
+ * The phone's network in the words of the Internet screen. The types are those of the proxy protocol
+ * (Flow15Protocol.kt): 0 cellular, 1 Wi-Fi, 2 Bluetooth, 3 Ethernet, 4 VPN, -1 none.
+ */
+fun networkLabel(network: ActiveNetworkState?): String {
+    val name = when (network?.networkType) {
+        0 -> "Cellular"
+        1 -> "Wi-Fi"
+        2 -> "Bluetooth"
+        3 -> "Ethernet"
+        4 -> "VPN"
+        -1 -> "No network"
+        else -> "Unknown"
+    }
+    return if (network?.isMetered == 1) "$name (metered)" else name
 }
 
 /** The line of the Internet service on the home screen. */

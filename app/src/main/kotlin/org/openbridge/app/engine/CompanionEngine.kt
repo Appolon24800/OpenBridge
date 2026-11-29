@@ -10,6 +10,7 @@ import android.util.Log
 import org.openbridge.app.service.CompanionService
 import org.openbridge.app.service.WatchNotificationListener
 import org.openbridge.bridges.AndroidBridger
+import org.openbridge.bridges.NotificationAppRules
 import org.openbridge.datalayer.bridger.BridgerPublisher
 import org.openbridge.datalayer.companion.CompanionAdvertiser
 import org.openbridge.datalayer.companion.CompanionProfile
@@ -39,7 +40,8 @@ class CompanionEngine(context: Context) {
     val log = LogStore()
 
     /** The app settings file `openbridge`. */
-    val settings: SettingsStore = PrefsSettingsStore(appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val settings: SettingsStore = PrefsSettingsStore(prefs)
 
     val developer = DeveloperOptions(
         settings,
@@ -51,7 +53,9 @@ class CompanionEngine(context: Context) {
     val notification = NotificationSettings(
         settings,
         log,
-        onEnabledChanged = { enabled -> if (!enabled) bridgerPublisher.clear() },
+        // The per-app switches live in the same file. A change applies to what is on the phone now.
+        rules = NotificationAppRules(PrefsKeyValueStore(prefs)) { _, _ -> bridger.refresh() },
+        onEnabledChanged = { enabled -> if (enabled) bridger.refresh() else bridgerPublisher.clear() },
     )
 
     /**
@@ -73,6 +77,7 @@ class CompanionEngine(context: Context) {
         nodeId = { developer.identity.value.nodeId },
         ownPackage = appContext.packageName,
         dismiss = { key -> WatchNotificationListener.cancel(key) },
+        filter = notification.rules,
         log = log.infoLine(),
     )
 
@@ -217,6 +222,22 @@ class CompanionEngine(context: Context) {
             if (requested) LogKind.INFO else LogKind.ERROR,
             if (requested) "Pairing requested. Compare the code on both devices." else "Could not start watch pairing",
         )
+    }
+
+    // ------------------------------------------------------------------ phone network
+
+    private var networkMonitor: NetworkMonitor? = null
+
+    /** The companion service is up: follow the phone's default network for the relay and the screens. */
+    fun startNetworkMonitor() {
+        if (networkMonitor != null) return
+        networkMonitor = NetworkMonitor(appContext) { state -> proxy.networkChanged(state) }.also { it.start() }
+    }
+
+    fun stopNetworkMonitor() {
+        networkMonitor?.stop()
+        networkMonitor = null
+        proxy.networkChanged(null)
     }
 
     // ------------------------------------------------------------------ frame dumps

@@ -5,6 +5,7 @@ import org.junit.Test
 import org.openbridge.app.engine.ProxyStatus
 import org.openbridge.app.engine.ProxyStatusKind
 import org.openbridge.datalayer.session.SessionState
+import org.openbridge.proxy.ActiveNetworkState
 import org.openbridge.transport.proto.Connect
 
 class HomeModelTest {
@@ -58,6 +59,19 @@ class HomeModelTest {
         assertEquals("1.0 GB", formatBytes(1_000_000_000))
         assertEquals("1.0 TB", formatBytes(1_000_000_000_000))
         assertEquals("0 B", formatBytes(-5))
+    }
+
+    @Test
+    fun thePhoneNetworkHasAName() {
+        assertEquals("Cellular", networkLabel(ActiveNetworkState(0, 0)))
+        assertEquals("Wi-Fi", networkLabel(ActiveNetworkState(1, 0)))
+        assertEquals("Bluetooth", networkLabel(ActiveNetworkState(2, 0)))
+        assertEquals("Ethernet", networkLabel(ActiveNetworkState(3, 0)))
+        assertEquals("VPN", networkLabel(ActiveNetworkState(4, 0)))
+        assertEquals("Cellular (metered)", networkLabel(ActiveNetworkState(0, 1)))
+        assertEquals("No network", networkLabel(ActiveNetworkState(-1, 0)))
+        assertEquals("Unknown", networkLabel(ActiveNetworkState(9, 0)))
+        assertEquals("Unknown", networkLabel(null))
     }
 
     @Test

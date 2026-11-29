@@ -16,7 +16,7 @@ import org.openbridge.app.engine.CompanionEngine
 import org.openbridge.app.scan.WatchScanner
 
 /** The tabs at the bottom of the shell. The Developer screen has none. */
-private val TABS = listOf(Screen.Watch to "Watch", Screen.Internet to "Internet")
+private val TABS = listOf(Screen.Watch to "Watch", Screen.Notifications to "Notifications", Screen.Internet to "Internet")
 
 /**
  * The navigation shell: the screen of the router, the system back gesture, and the tabs at the bottom.
@@ -33,6 +33,9 @@ fun OpenBridgeShell(
     onOpenNotificationAccess: () -> Unit,
     onAssociate: () -> Unit,
     onRequestPermissions: () -> Unit,
+    /** Asks for the runtime permissions without starting a scan afterwards. */
+    onRequestNearbyPermission: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
 ) {
     val screen by router.current.collectAsStateWithLifecycle()
     val canGoBack by router.canGoBack.collectAsStateWithLifecycle()
@@ -44,11 +47,28 @@ fun OpenBridgeShell(
                 versionName = versionName,
                 notificationAccess = notificationAccess,
                 onSelect = router::openTab,
+                onOpenNotifications = { router.open(Screen.Notifications) },
                 onOpenInternet = { router.open(Screen.Internet) },
                 onOpenDeveloper = { router.open(Screen.Developer) },
-                // Until the setup screen of stage 2 exists, the watch is picked in the device list.
-                onSetUpWatch = { router.open(Screen.Developer) },
+                onSetUpWatch = { router.open(Screen.Setup) },
+                onChangeWatch = { router.open(Screen.Setup) },
                 onTapVersion = router::tapVersion,
+            )
+            Screen.Notifications -> NotificationsScreen(
+                engine = engine,
+                notificationAccess = notificationAccess,
+                onOpenNotificationAccess = onOpenNotificationAccess,
+                onSelect = router::openTab,
+                onBack = { router.back() },
+            )
+            Screen.Setup -> SetupScreen(
+                engine = engine,
+                scanner = scanner,
+                notificationAccess = notificationAccess,
+                onOpenNotificationAccess = onOpenNotificationAccess,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onRequestNearbyPermission = onRequestNearbyPermission,
+                onDone = { router.back() },
             )
             Screen.Internet -> InternetScreen(
                 engine = engine,

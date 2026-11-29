@@ -55,9 +55,11 @@ fun HomeScreen(
     versionName: String,
     notificationAccess: () -> Boolean,
     onSelect: (Screen) -> Unit,
+    onOpenNotifications: () -> Unit,
     onOpenInternet: () -> Unit,
     onOpenDeveloper: () -> Unit,
     onSetUpWatch: () -> Unit,
+    onChangeWatch: () -> Unit,
     onTapVersion: () -> Unit,
 ) {
     val state by engine.connection.state.collectAsStateWithLifecycle()
@@ -72,7 +74,8 @@ fun HomeScreen(
     var listenerEnabled by remember { mutableStateOf(notificationAccess()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { listenerEnabled = notificationAccess() }
 
-    val status = watchStatus(state, hasWatch = target != null)
+    val hasWatch = target != null
+    val status = watchStatus(state, hasWatch = hasWatch)
     // Why a start did nothing (a missing permission, a service the system would not start) is in the log.
     val lastError = if (state is SessionState.Idle) log.takeLast(LAST_ERROR_WINDOW).lastOrNull { it.kind == org.openbridge.app.engine.LogKind.ERROR } else null
 
@@ -101,6 +104,7 @@ fun HomeScreen(
                 state = state,
                 lastError = lastError?.text,
                 lastConnectedMillis = lastConnected,
+                onChange = if (hasWatch) onChangeWatch else null,
                 onPrimary = {
                     when (status.primary) {
                         PrimaryAction.CONNECT -> engine.connect()
@@ -120,6 +124,7 @@ fun HomeScreen(
                 },
                 checked = notifications,
                 onCheckedChange = engine.notification::setEnabled,
+                onClick = onOpenNotifications,
             )
             ServiceLine(
                 title = "Media control",
@@ -160,11 +165,15 @@ private fun WatchCard(
     state: SessionState,
     lastError: String?,
     lastConnectedMillis: Long,
+    onChange: (() -> Unit)?,
     onPrimary: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(name, style = MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                if (onChange != null) TextButton(onClick = onChange) { Text("Change") }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.size(12.dp).background(state.dotColor(), CircleShape))
                 Spacer(Modifier.size(8.dp))

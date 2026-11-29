@@ -21,6 +21,8 @@ class WatchNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         engine.log.info("Notification listener connected")
+        // The apps with a notification now are the first ones the Notifications screen offers.
+        engine.notification.noteActive(activeNotifications.map { it.packageName })
         if (engine.notification.enabled.value) engine.bridger.listenerConnected(this)
         // Keys dismissed on the watch while no listener was bound: dismiss them now that we can.
         val deferred = deferredDismissals.toList()
@@ -30,6 +32,7 @@ class WatchNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
+        engine.bridger.listenerDisconnected()
         engine.log.info("Notification listener disconnected")
     }
 
@@ -40,6 +43,7 @@ class WatchNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         if (sbn.packageName == packageName) return
+        engine.notification.notePosted(sbn.packageName)
         if (engine.notification.enabled.value) engine.bridger.posted(sbn, rankingMap)
         engine.log.info("NLS posted: ${sbn.packageName} id=${sbn.id}")
     }

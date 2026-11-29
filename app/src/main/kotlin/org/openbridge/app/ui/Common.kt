@@ -11,16 +11,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,6 +123,41 @@ fun FrameLog(entries: List<LogEntry>, modifier: Modifier) {
             )
         }
     }
+}
+
+/**
+ * The accounts of the watch for a phone-switching connection: one Google account email per line,
+ * prefilled with the accounts of the last attempt.
+ */
+@Composable
+fun TransferAccountsDialog(
+    lastAccounts: String,
+    onConfirm: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var accountNames by remember(lastAccounts) { mutableStateOf(lastAccounts) }
+    val accounts = accountNames.lineSequence().map(String::trim).filter(String::isNotEmpty).toSet()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Match watch accounts") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Enter the Google account email addresses already on the watch, one per line. OpenBridge checks them locally without signing in.")
+                OutlinedTextField(
+                    value = accountNames,
+                    onValueChange = { accountNames = it },
+                    label = { Text("Account email addresses") },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = accounts.isNotEmpty(), onClick = { onConfirm(accounts) }) { Text("Connect") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 fun LogKind.tag(): String = when (this) {

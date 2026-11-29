@@ -9,7 +9,12 @@ enum class Screen {
     /** The home screen: the watch and one line per service. */
     Watch,
 
+    Notifications,
+
     Internet,
+
+    /** Set up a watch: the bonded watches, system pairing, the permissions. Shown on top of the shell. */
+    Setup,
 
     /** The developer tools. Opened by seven taps on the version line. */
     Developer,

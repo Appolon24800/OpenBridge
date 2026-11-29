@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
                     onOpenNotificationAccess = ::openNotificationListenerSettings,
                     onAssociate = ::startAssociation,
                     onRequestPermissions = { requestRuntimePermissions(scanAfterGrant = true) },
+                    onRequestNearbyPermission = { requestRuntimePermissions() },
+                    onOpenBluetoothSettings = ::openBluetoothSettings,
                 )
             }
         }
@@ -111,6 +113,11 @@ class MainActivity : ComponentActivity() {
 
     private fun openNotificationListenerSettings() {
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    private fun openBluetoothSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+            .onFailure { engine.log.error("Cannot open Bluetooth settings: ${it.message}") }
     }
 
     private fun startAssociation() {

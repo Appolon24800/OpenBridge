@@ -50,6 +50,45 @@ class AndroidProxyLifecycle(
     }
 }
 
+/**
+ * Reports the phone's default network while it runs, through ConnectivityManager's default network
+ * callback. It is what the relay reads for the watch and what the Internet screen shows.
+ */
+class NetworkMonitor(private val context: Context, private val onChanged: (ActiveNetworkState) -> Unit) {
+    private var callback: ConnectivityManager.NetworkCallback? = null
+
+    fun start() {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
+        if (callback != null) return
+        val registered = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) = report()
+
+            override fun onLost(network: android.net.Network) = report()
+
+            override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: NetworkCapabilities) = report()
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(registered)
+        } catch (_: RuntimeException) {
+            // No network service or not permitted: the state stays unknown.
+            return
+        }
+        callback = registered
+        report()
+    }
+
+    fun stop() {
+        val registered = callback ?: return
+        callback = null
+        runCatching { context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(registered) }
+    }
+
+    private fun report() {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
+        onChanged(activeNetworkState(connectivity))
+    }
+}
+
 /** The phone's default network in the form the watch's proxy protocol uses (Flow15Protocol.kt). */
 fun activeNetworkState(connectivity: ConnectivityManager): ActiveNetworkState {
     val capabilities = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)

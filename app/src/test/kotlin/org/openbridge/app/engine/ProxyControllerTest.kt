@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.openbridge.bridges.NotificationAppRules
+import org.openbridge.datalayer.session.MemoryKeyValueStore
+import org.openbridge.proxy.ActiveNetworkState
 import org.openbridge.proxy.Flow15RelayEvent
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -13,19 +16,43 @@ class NotificationSettingsTest {
     fun theSwitchIsOnByDefaultAndKept() {
         val store = MemorySettingsStore()
         val changes = mutableListOf<Boolean>()
-        val settings = NotificationSettings(store, LogStore(), onEnabledChanged = { changes += it })
+        val settings = NotificationSettings(store, LogStore(), NotificationAppRules(MemoryKeyValueStore()), onEnabledChanged = { changes += it })
 
         assertTrue(settings.enabled.value)
 
         settings.setEnabled(false)
         settings.setEnabled(false)
         assertEquals(listOf(false), changes)
-        assertFalse(NotificationSettings(store, LogStore()).enabled.value)
+        assertFalse(NotificationSettings(store, LogStore(), NotificationAppRules(MemoryKeyValueStore())).enabled.value)
         assertEquals("false", store.getString("bridger_enabled"))
 
         settings.setEnabled(true)
         assertEquals(listOf(false, true), changes)
-        assertTrue(NotificationSettings(store, LogStore()).enabled.value)
+        assertTrue(NotificationSettings(store, LogStore(), NotificationAppRules(MemoryKeyValueStore())).enabled.value)
+    }
+
+    @Test
+    fun thePerAppSwitchesAreTheBridgersFilter() {
+        val store = MemorySettingsStore()
+        val rulesStore = MemoryKeyValueStore()
+        val switches = mutableListOf<String>()
+        val settings = NotificationSettings(
+            store, LogStore(),
+            NotificationAppRules(rulesStore) { pkg, allowed -> switches += "$pkg=$allowed" },
+        )
+
+        assertTrue(settings.isAppAllowed("org.example.chat"))
+        settings.setAppAllowed("org.example.chat", false)
+        assertFalse(settings.isAppAllowed("org.example.chat"))
+        assertFalse("the bridger reads the same rules object", settings.rules.allows("org.example.chat"))
+        assertEquals(listOf("org.example.chat=false"), switches)
+
+        settings.notePosted("org.example.mail")
+        assertEquals(setOf("org.example.mail"), settings.rules.seenApps.value)
+        settings.noteActive(listOf("org.example.player"))
+        assertEquals(setOf("org.example.mail", "org.example.player"), settings.rules.seenApps.value)
+        assertEquals("org.example.chat", rulesStore.getString("notification_apps_off"))
+        assertEquals("org.example.mail\norg.example.player", rulesStore.getString("notification_apps_seen"))
     }
 }
 
@@ -179,6 +206,16 @@ class ProxyControllerTest {
         broken.serviceStarted()
         assertEquals(ProxyStatusKind.ERROR, broken.status.value.kind)
         assertEquals("listen failed", broken.status.value.error)
+    }
+
+    @Test
+    fun thePhoneNetworkIsReportedToTheScreens() {
+        val rig = Rig()
+        assertNull(rig.controller.network.value)
+        rig.controller.networkChanged(ActiveNetworkState(1, 0))
+        assertEquals(ActiveNetworkState(1, 0), rig.controller.network.value)
+        rig.controller.networkChanged(null)
+        assertNull(rig.controller.network.value)
     }
 
     @Test

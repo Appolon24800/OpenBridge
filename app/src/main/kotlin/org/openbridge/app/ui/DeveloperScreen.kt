@@ -15,9 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -105,34 +103,13 @@ fun DeveloperScreen(
 
     if (showTransferAccounts) {
         // The accounts of the previous phone-switching connect prefill the field.
-        var accountNames by remember(lastTransferAccounts) { mutableStateOf(lastTransferAccounts) }
-        val accounts = accountNames.lineSequence().map(String::trim).filter(String::isNotEmpty).toSet()
-        AlertDialog(
-            onDismissRequest = { showTransferAccounts = false },
-            title = { Text("Match watch accounts") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter the Google account email addresses already on the watch, one per line. OpenBridge checks them locally without signing in.")
-                    OutlinedTextField(
-                        value = accountNames,
-                        onValueChange = { accountNames = it },
-                        label = { Text("Account email addresses") },
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email),
-                    )
-                }
+        TransferAccountsDialog(
+            lastAccounts = lastTransferAccounts,
+            onConfirm = { accounts ->
+                showTransferAccounts = false
+                engine.connect(accounts)
             },
-            confirmButton = {
-                TextButton(
-                    enabled = accounts.isNotEmpty(),
-                    onClick = {
-                        showTransferAccounts = false
-                        engine.connect(accounts)
-                    },
-                ) { Text("Connect") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTransferAccounts = false }) { Text("Cancel") }
-            },
+            onDismiss = { showTransferAccounts = false },
         )
     }
 

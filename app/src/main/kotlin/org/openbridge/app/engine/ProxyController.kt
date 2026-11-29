@@ -3,6 +3,7 @@ package org.openbridge.app.engine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.openbridge.proxy.ActiveNetworkState
 import org.openbridge.proxy.Flow15RelayEvent
 
 enum class ProxyStatusKind { DISABLED, LISTENING, ERROR }
@@ -55,6 +56,15 @@ class ProxyController(
 
     private val _status = MutableStateFlow(current)
     val status: StateFlow<ProxyStatus> = _status.asStateFlow()
+
+    private val _network = MutableStateFlow<ActiveNetworkState?>(null)
+    /** The phone's default network, the one the watch's traffic leaves through. Null while unknown. */
+    val network: StateFlow<ActiveNetworkState?> = _network.asStateFlow()
+
+    /** From the engine's network monitor while the companion service is up. */
+    fun networkChanged(network: ActiveNetworkState?) {
+        _network.value = network
+    }
 
     fun setEnabled(value: Boolean) {
         _enabled.value = value

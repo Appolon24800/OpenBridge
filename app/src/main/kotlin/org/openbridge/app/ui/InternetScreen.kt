@@ -32,6 +32,7 @@ fun InternetScreen(
     val enabled by engine.proxy.enabled.collectAsStateWithLifecycle()
     val status by engine.proxy.status.collectAsStateWithLifecycle()
     val state by engine.connection.state.collectAsStateWithLifecycle()
+    val network by engine.proxy.network.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -70,12 +71,17 @@ fun InternetScreen(
                 StatusRow("Bytes relayed", formatBytes(status.relayedBytes))
                 if (status.kind == ProxyStatusKind.LISTENING) {
                     StatusRow("Since the listener started", formatBytes(status.sessionBytes))
+                    StatusRow("Phone network in use", networkLabel(network))
                 }
             }
             Section("How to check it") {
                 Text(
                     "The watch uses this connection only when its own Wi-Fi is off. Turn Wi-Fi off on the " +
                         "watch, open a page or an app that needs the network, and watch the bytes relayed grow.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    "The traffic leaves through the phone's default network. A VPN on the phone counts as that network.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
