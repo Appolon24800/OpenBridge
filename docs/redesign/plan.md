@@ -71,6 +71,10 @@ decided feature by feature from the inventory.
 
 Each stage ends with a build that still connects, bridges notifications and relays the watch's internet.
 
+Status on 2026-11-29 at 03:00: stage 1 is built and unit tested on the Ubuntu VM, and the device-free parts
+of stage 2 (Set up a watch, the per-app Notifications screen, the phone network on the Internet screen).
+None of it ran on a device. Details and the open points: `HANDOFF.md`.
+
 1. **Foundation.** `CompanionService` with boot start and auto-reconnect; `BridgeController` split;
    navigation shell with Material 3; Watch, Developer and Internet screens; Dev TCP and loopback removed.
 2. **Core features.** Set up a watch; Notifications with the per-app list; Media (once the media bridge
