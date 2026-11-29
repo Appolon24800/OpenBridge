@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,6 +38,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.openbridge.app.engine.CompanionEngine
 
 /**
@@ -56,14 +59,20 @@ fun NotificationsScreen(
     val appsOff by engine.notification.rules.appsOff.collectAsStateWithLifecycle()
     val seen by engine.notification.rules.seenApps.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val installed = remember { installedApps(context) }
+    // Every installed app with its label: read off the main thread, since there are many.
+    val installed by produceState<Map<String, String>?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) { installedApps(context) }
+    }
     // System state, re-read whenever the screen resumes (the user may come back from system settings).
     var listenerEnabled by remember { mutableStateOf(notificationAccess()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { listenerEnabled = notificationAccess() }
 
-    val list = notificationAppList(seen, appsOff, installed)
-    LaunchedEffect(list.uninstalled) {
-        if (list.uninstalled.isNotEmpty()) engine.notification.rules.forget(list.uninstalled)
+    // Until the installed apps are known, only the apps that posted are shown, by package name.
+    val list = remember(seen, appsOff, installed) { installed?.let { notificationAppList(seen, appsOff, it) } }
+    val rows = list?.rows ?: seen.orEmpty().sorted().map { NotificationAppRow(it, it, posted = true, allowed = it !in appsOff) }
+    LaunchedEffect(list?.uninstalled) {
+        // An app that posted or was switched off and is no longer installed is forgotten.
+        list?.uninstalled?.takeIf { it.isNotEmpty() }?.let { engine.notification.rules.forget(it) }
     }
 
     Scaffold(
@@ -100,14 +109,18 @@ fun NotificationsScreen(
                 )
             }
             item {
-                val posted = list.rows.count { it.posted }
+                val posted = rows.count { it.posted }
                 Text(
-                    if (posted == 0) "Apps. No app has posted a notification yet." else "Apps that posted notifications: $posted",
+                    when {
+                        installed == null -> "Apps that posted notifications: $posted. Reading the installed apps..."
+                        posted == 0 -> "Apps. No app has posted a notification yet."
+                        else -> "Apps that posted notifications: $posted, then the other installed apps."
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
                 )
             }
-            items(list.rows, key = { it.packageName }) { row ->
+            items(rows, key = { it.packageName }) { row ->
                 AppRow(row) { allowed -> engine.notification.setAppAllowed(row.packageName, allowed) }
             }
         }
@@ -118,8 +131,10 @@ fun NotificationsScreen(
 @Composable
 private fun AppRow(row: NotificationAppRow, onCheckedChange: (Boolean) -> Unit) {
     val context = LocalContext.current
-    // Loaded here for the rows on screen only; the package manager serves it from its cache.
-    val icon = remember(row.packageName) { appIcon(context.packageManager, row.packageName, ICON_PIXELS) }
+    // Loaded for the rows on screen only, off the main thread.
+    val icon by produceState<ImageBitmap?>(initialValue = null, row.packageName) {
+        value = withContext(Dispatchers.IO) { appIcon(context.packageManager, row.packageName, ICON_PIXELS) }
+    }
     ListItem(
         headlineContent = { Text(row.label) },
         supportingContent = { Text(row.packageName) },
