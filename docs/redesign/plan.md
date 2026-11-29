@@ -71,20 +71,30 @@ decided feature by feature from the inventory.
 
 Each stage ends with a build that still connects, bridges notifications and relays the watch's internet.
 
-Status on 2026-11-29 at 05:50: stage 1 is built and unit tested on the Ubuntu VM, the device-free parts
+Status on 2026-11-29 at 05:55: stage 1 is built and unit tested on the Ubuntu VM, the device-free parts
 of stage 2 (Set up a watch, the per-app Notifications screen, the phone network on the Internet screen),
 and a first media bridge (`docs/samsung/media-bridge.md`) with the Media screen. Battery and the run on
-the watch are open. None of it ran on a device. Stages 3 and 4 still wait for the feature inventory
-(`stock-features.md`), which was not written. Details and the open points: `HANDOFF.md`.
+the watch are open. None of it ran on a device. Stages 3 and 4 are updated from the wire inventory
+(`stock-features.md`); the inventory of the stock app's screens is still open. Details: `HANDOFF.md`.
 
 1. **Foundation.** `CompanionService` with boot start and auto-reconnect; `BridgeController` split;
    navigation shell with Material 3; Watch, Developer and Internet screens; Dev TCP and loopback removed.
 2. **Core features.** Set up a watch; Notifications with the per-app list; Media (once the media bridge
    is implemented); battery on the Watch screen.
-3. **Watch settings.** The data-layer-only settings of the inventory, smallest first: find my watch,
-   quick replies, sound mode, display, do-not-disturb sync, calls and texts.
-4. **The rest.** Watch faces, tiles, apps, software update, accounts: each after its feasibility and size
-   are known.
+3. **Watch settings** (updated 2026-11-29 05:55 from [stock-features.md](stock-features.md), an inventory
+   of the stock exchange on the wire). Sound mode, display and do-not-disturb sync are typed data items
+   under `w_module_sec_watch_setting/` and `protogensettings/`, written back with `from: phone`. Quick
+   replies are one JSON RPC (`/wcs_extension/internal/text_template`). The reject messages for calls are
+   a data item. None needs an account. Order, smallest and best evidenced first: do-not-disturb sync (one
+   boolean), sound mode, display, quick replies, the reject messages, find my watch (one capture with the
+   button pressed is needed first), battery (what makes the watch send its level is not known). The
+   notification settings of the bridge (`app_settings`, the per-app switches of the stock app) come after
+   the Notifications screen has run on the watch.
+4. **The rest.** Readable over the data layer: the current watch face and the list of faces, the list of
+   tiles, the watch's app list. Not available on a phone without Samsung's account and cloud: the face
+   and app stores, accounts, eSIM, backup. The software update menu travels over the data layer
+   (`/wfota`); the update itself comes from Samsung. Each starts after its payload is read. The
+   inventory of the stock app's screens with their sizes is still open.
 
 ## 3a. Health data into Health Connect (added 2026-11-29 02:15)
 
@@ -112,8 +122,10 @@ The user can change any of these:
 - No store, account or cloud feature is faked. What cannot work on a phone without Google Play
   services is shown as not available, with the reason.
 
-## 5. Open until the inventory lands
+## 5. Open until the inventory of the stock app's screens lands
 
-- The exact list and order of the stock app's features.
-- Which watch settings are plain data items and which need Google's companion SDK accounts.
-- Whether the stock app's "find my watch" is Samsung's module or Google's.
+- The exact list and order of the stock app's features, with their sizes per screen.
+- Which watch settings need Google's companion SDK accounts: none of the settings seen on the wire does;
+  the stores, accounts and eSIM do (section 3 above).
+- The message of "find my watch": both sides advertise Samsung's `w_apps_find_my_watch` capability and
+  no press was captured, so whether it is Samsung's module is likely and not shown.
