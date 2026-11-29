@@ -35,14 +35,14 @@ Class names are obfuscated (`defpackage` package). The letter names are exact as
 5. Data travels in `/WearablesSync/DataPoint/<account>` as a list of changes. Each change carries a data
    point (end and start in nanoseconds, a typed value) and a change id. The phone answers with an Ack that
    lists the ids it accepted.
-6. The watch sends every change of every data source in its store, minus two small blacklists. The registry
+6. The watch sends every change of every data source in its store, minus small blacklists. The registry
    it can use holds steps, distance, calories, heart rate, oxygen saturation, respiratory rate, sleep
    segments and activity segments, and exercise sessions travel as sessions.
 7. What Health Services records on this watch is not on disk and was never captured. The registry has no
    data type for floors.
 8. On a stock phone, Play services stores the received points in its own fitness store. The write into
    Health Connect is not in the code on disk. Inferred: Play services does it with its system privilege.
-9. For OpenBridge: advertise the capability, answer eight request paths with minimal protobuf, decode
+9. For OpenBridge: advertise the capability, answer nine request paths with minimal protobuf, decode
    `DataPoint` and `SessionList`, insert into Health Connect as Steps, Distance, energy, HeartRate,
    OxygenSaturation, RespiratoryRate, SleepSession and ExerciseSession records.
 10. Sleep stages, stress, SpO2 trends and the energy score of Samsung Health do not use this path. The
@@ -61,7 +61,7 @@ Class names are obfuscated (`defpackage` package). The letter names are exact as
 | A capability record is a `SetDataItem` with payload `s` (present) or `d` (absent). | `docs/samsung/companion-identity.md` section 2 |
 | Both stock phones published `d` for this capability when captured. The S21 wrote it at connection time (seq 346, lastModified 2026-11-27T17:43:04Z). The old Pixel's record (seq 5130, written 2026-10-01) was replayed by the watch. | packets 2208 and 1949 in `H`; `P` lines 663-674 show `- ...RECEIVE_WEAR_DATA_CAPABILITY` for the Pixel's local node |
 | The watch itself does not advertise it. | `W` lines 1000-1006: GMS app, local node, five capabilities, none from fitness |
-| A second capability, `com.google.android.gms.fitness.service.wearable.FIT_MOBILE_APP_NOT_INSTALLED_CAPABILITY`, marks a phone without the Fit app. When the watch is not charging, nodes that advertise it are removed from the candidates. When the watch is charging they stay. | `S/defpackage/bcxd.java:22-24`; "charging" is `bbvt.c`: battery status 2 or 5 or plugged, `S/defpackage/bbvt.java:27-31` |
+| A second capability, `com.google.android.gms.fitness.service.wearable.FIT_MOBILE_APP_NOT_INSTALLED_CAPABILITY`. Its name says it marks a phone without the Fit app. When the watch is not charging, nodes that advertise it are removed from the candidates. When the watch is charging they stay. | `S/defpackage/bcxd.java:22-24`; "charging" is `bbvt.c`: battery status 2 or 5 or plugged, `S/defpackage/bbvt.java:27-31` |
 | Both stock phones published `d` for that one too. | packets 2209 and 1951 in `H` |
 
 OpenBridge must send the first record with payload `s` and must not send the second one (or send it with `d`).
@@ -102,7 +102,7 @@ What makes the watch start a run:
 | It asks the Wearable Capability API for the nodes of the receive capability with filter `1`. | `S/defpackage/bcxd.java:35-38`; `1` is `FILTER_REACHABLE` in `repos/GmsCore-wearos/play-services-wearable/src/main/java/com/google/android/gms/wearable/CapabilityApi.java:75` |
 | It keeps only nearby nodes (`NodeParcelable.d`, printed as `isNearby`). An empty set means no server. | `S/defpackage/bcxd.java:25-32`; `S/com/google/android/gms/wearable/internal/NodeParcelable.java:37`; `S/defpackage/bcni.java:151-155` ("No network") |
 | It takes the first node of the set and reports `bbdx.BT_CONNECTIVITY`. | `S/defpackage/bcqj.java:18-26` |
-| The phone is used as the sync server when the flag `wearable_paired_with_android_sync_server` is false (default false). When the watch is paired with an iOS phone (`paired_device_os_type` 2), `wearable_paired_with_ios_sync_server` (default true) sends the data to Google's server instead. Server values of these flags are unknown. | `S/defpackage/bbxe.java:61-78`; `S/defpackage/exdl.java:75-80`; `SyncGcmTaskChimeraService.java:285` |
+| The phone is used as the sync server when the flag `wearable_paired_with_android_sync_server` is false (default false). When `paired_device_os_type` is 2, the flag `wearable_paired_with_ios_sync_server` (default true) is used instead, and the data goes to Google's server. Server values of these flags are unknown. | `S/defpackage/bbxe.java:61-78`; `S/defpackage/exdl.java:75-80`; `SyncGcmTaskChimeraService.java:285` |
 | The client for that node is created unless the account is `none` or the flag above is on. | `S/defpackage/bcbn.java:433-438` |
 
 ## 2. Transport and format
@@ -157,8 +157,8 @@ From `S/defpackage/bcva.java:29-124` (the runner for a non-network server) and `
 5. `bcuf.a`: extra upload while charging with at least 70% battery (`bcuf.java:185-208`).
 6. `bcuw.f`: upload of session changes to `/WearablesSync/SessionList/`, then `/WearablesSync/GetSessions/`
    pages (`bcuw.java:48-85`, `189-300`).
-7. `/WearablesSync/Subscriptions/` when more than `bcux.a` passed since the last one (`bcql.java:927-942`).
-   Only on the wearable path.
+7. `/WearablesSync/Subscriptions/` at most once a day (`bcux.a` = 86400000 ms) and only on the wearable path
+   (`bcql.java:927-942`).
 
 The direction that matters for OpenBridge is step 2 and step 6: the watch is the sender of the data.
 
@@ -178,7 +178,9 @@ message eqqn {                                           // one change of the wa
   optional bool   deleted      = 1;                      // bcsg: the deleted flag of the stored change
   optional string data_source  = 2;                      // stream name, looked up by the phone (bcwz.java:64)
   optional eqpi   data_point   = 3;
-  optional int64  change_id    = 4;                      // acked by the phone (bcew.c)
+  optional int64  change_id    = 4;                      // the id the phone returns in the Ack (bcew.c)
+  optional int32  h            = 5;                      // not read
+  optional int64  change_time_ms = 6;                    // bcsg: set from the stored change; the phone echoes the largest as the next token (bcwz.java:365)
   optional int32  change_type  = 7;                      // eqqq: 0, 1, 2 valid for the phone; 3 marks a purge, see 3.2
   optional eqrk   time_range   = 8;                      // with change_type 3
   repeated string data_types   = 9;                      // with change_type 3
@@ -202,11 +204,14 @@ message eqqc {                                           // one value, one field
 }
 message eqrk { optional int64 from = 1; optional int64 to = 2; }   // bcwz.java:102-109, ms
 message eqsj { repeated eqsh session_changes = 1; }      // /WearablesSync/SessionList/
-message eqsh {                                           // oneof session_id (1) or session (2)
-  optional string session_id = 3;                        // non-empty: delete by identifier (bcwz.java:292-301)
-  optional int64  change_id  = 4;                        // acked by the phone (bcex.b)
-  optional equj   session    = 5;
-  optional int64  time       = 7;
+message eqsh {                                           // one change of a session
+  // fields 1 and 2 form a oneof, kept in Java field d with the case in c
+  optional string session_id = 1;                        // delete the session with this identifier (bcwz.java:292-301)
+  optional equj   session    = 2;                        // insert or update (bcwz.java:285-291)
+  optional string e          = 3;                        // not read
+  optional int64  change_id  = 4;                        // the id the phone returns in the Ack (bcex.b)
+  optional equj   previous   = 5;                        // inferred: the session before the change
+  optional int64  time       = 7;                        // not read
 }
 message equj {                                           // a session (bcah.java:65-71)
   optional string identifier  = 1;
@@ -243,18 +248,19 @@ message eqrs { optional int32 status = 1; }   // eqro: 0 (not deleted) and 1 (de
 
 // Shared.
 message eqpm {                                           // a data source
-  optional string name      = 1;                         // stream name
-  optional string details   = 4;                         // inferred
-  optional string package   = 5;                         // inferred
+  optional string name        = 1;                       // stream name: <r|d|c|v>:<type>:<package or gms>:<model>-<uid>:<suffix> (bbzx.java:104-140)
+  optional string d           = 4;                       // not read
+  optional string suffix      = 5;                       // last part of the name; holds "<-..." and "agg_from_..." (bbia.java:21)
   optional eqpl   stream_type = 6;                       // RAW 0, DERIVED 1, CLEANED 2, CONVERTED 3
-  optional eqpp   data_type = 7;
-  optional eqpx   device    = 8;
+  optional eqpp   data_type   = 7;
+  optional eqpx   device      = 8;
   optional eqph   application = 9;
 }
 message eqpp { optional string name = 1; repeated eqps fields = 2; }   // a data type
 message eqps { optional string name = 1; optional int32 format = 3; optional bool optional = 4; }
-message eqpx { optional string uid = 1; optional eqpv type = 2; optional string maker = 3; optional string model = 4;
-               optional string version = 5; optional eqpt version_code = 6; }   // names inferred
+message eqpx { optional string uid = 1; optional eqpv type = 2; optional string e = 3; optional string model = 4;
+                optional string g = 5; optional eqpt h = 6; }   // uid and model from bbzx.java:129-138, the rest not read
+// eqpv: UNKNOWN 0, PHONE 1, TABLET 2, WATCH 3, CHEST_STRAP 4, SCALE 5, HEAD_MOUNTED 6, SMART_DISPLAY 7
 ```
 
 Wire types: `int32`, `int64`, `bool` and the enums are varints; `double` is fixed64; `float` is fixed32;
@@ -273,7 +279,8 @@ The watch uploads every change of every data source in its fitness store except:
 | Data types in `wear_to_phone_blacklisted_datatypes`: only `com.google.android.apps.fitness.autodetect.event`. | `S/defpackage/exdr.java:14`; used by `bcuf.java:58-74` through `bbxj.a` |
 | Data sources whose name matches `upload_sync_data_source_blacklist_pattern` (default: the Fit app's derived location stream). | `S/defpackage/exdl.java:45`; `S/defpackage/bcuz.java:28-52` |
 | Data sources whose name matches `background_data_source_pattern` or `non_background_data_source_pattern` (both empty by default). | `S/defpackage/excg.java:25`, `45`; `S/defpackage/bcuf.java:31-55`, `230` |
-| Data of "local only applications" (default `com.nianticlabs.pokemongo`) and the aggregates GMS derives (`agg_from_` names owned by GMS). | `S/defpackage/exdl.java:30`; `S/defpackage/bbia.java:20-22`; `bcuz.g` (`bcuz.java:101-115`) |
+| Data of "local only applications" (default `com.nianticlabs.pokemongo`): marked local when stored, and such subscriptions are not registered. | `S/defpackage/exdl.java:30`; `S/defpackage/bcos.java:76-80`; `S/defpackage/bcfl.java:192` |
+| The aggregates GMS derives (`agg_from_` names owned by GMS): skipped as sync sources. | `S/defpackage/bbia.java:20-22`; `bcuz.g` (`bcuz.java:101-115`), `bcun.java:69` |
 
 The data types the store knows, with their fields (`S/defpackage/eqpa.java:178-` and `eqow.java:131-`, full
 list in notes part E):
@@ -313,7 +320,8 @@ exists on disk. The app is installed (`N` seq 211).
 
 `/WearablesSync/DataPoint/` carries `eqqp`, a list of `eqqn`. The watch builds each `eqqn` from a stored
 change in `bcsg.java:8-35`: `deleted` from the flag, `change_id` from the stored id, `data_source` from
-the stream name, the point's end time as `time`. The phone's handler (`bcwz.java:46-131`) does this:
+the stream name when it has one, `change_time_ms` from the stored change time. The phone's handler
+(`bcwz.java:46-131`) does this:
 
 | Change | Phone action | Ack |
 | --- | --- | --- |
@@ -361,7 +369,7 @@ Connect API, not read here:
 - The app declares the `android.permission.health.WRITE_*` permissions it needs and the user grants each
   record type in the Health Connect permission screen.
 - Health Connect sets `metadata.dataOrigin` to the writing package. OpenBridge cannot pose as the watch or
-  as Google. Every record will show `org.openbridge...` (the app's package) as its origin.
+  as Google. Every record will show `org.openbridge` (the app's id) as its origin.
 - A record with `endTime` before `startTime`, or in the future, is rejected.
 - The data origin's device is the phone unless `DeviceInfo` says otherwise.
 
@@ -372,7 +380,7 @@ type names come from the public SDK, not from code on disk.
 
 | Wire | Health Connect record | Notes |
 | --- | --- | --- |
-| `com.google.step_count.delta` | `StepsRecord` (`count` = steps) | `startTime` = start_nanos, `endTime` = end_nanos, `recordingMethod` = `RECORDING_METHOD_AUTOMATICALLY_RECORDED` |
+| `com.google.step_count.delta` | `StepsRecord` (`count` = steps) | |
 | `com.google.distance.delta` | `DistanceRecord` (`distance` in meters) | unit inferred |
 | `com.google.calories.expended` | `ActiveEnergyBurnedRecord` | kcal inferred |
 | `com.google.calories.bmr` | `BasalMetabolicRateRecord` | one record per sample |
@@ -385,6 +393,10 @@ type names come from the public SDK, not from code on disk.
 | `com.google.internal.heart_rate_variability` | `HeartRateVariabilityRmssdRecord` only if the message holds RMSSD | message schema not on disk |
 | `com.google.internal.skin_temperature` | `BodyTemperatureRecord` or `SkinTemperatureRecord` | inferred |
 | floors | `FloorsClimbedRecord` | not carried |
+
+For every record: `startTime` = start_nanos, `endTime` = end_nanos, both in milliseconds on the wire to
+Health Connect, and `recordingMethod` = `RECORDING_METHOD_AUTOMATICALLY_RECORDED`. Inferred: the `device`
+of the data source can go into `DeviceInfo`.
 
 Deleted points (`deleted` true) have no clean counterpart: Health Connect deletes by record id. Inferred: keep a map from (data type, start, end) to the Health Connect id and call `deleteRecords`.
 Purges (`change_type` 3) would map to `deleteRecords` by time range and type.
@@ -438,7 +450,7 @@ Purges (`change_type` 3) would map to `deleteRecords` by time range and type.
 | Sleep stages, stress, SpO2 trends, energy score of Samsung Health | Not on this path. Inferred: the watch's Samsung Health app (`com.samsung.android.wear.shealth`) keeps its data in its own data layer with the phone's Samsung Health plugin. Nothing shows it writing into Google's fitness store. | `N` seq 71: `wear://73be8fe4/capabilities/com.samsung.android.wear.shealth/9ca5170f381919dfe0446fcdab18b19a143b3163/samsung_health_wearable_interaction_protocol`, payload `s`; `W` lines 1061-1063; `N` seq 250 and 276 (the app and its friendly name) |
 | Floors | No data type in the registry of this Play services version. | notes part E |
 | Health Services data | The registry can hold sleep, stress score, HRV, SpO2 and skin temperature, but whether Health Services records them on a Galaxy Watch is unknown. The recorder is not on disk and nothing was captured. | `M` lines 147-150; `N` seq 211 |
-| Samsung Health phone side | Samsung Health with its watch plugin. Neither is on disk. | `HANDOFF.md`, plan section 3a |
+| Samsung Health phone side | Samsung Health with its watch plugin. Neither is on disk. | `analysis/watch/apk/` holds eight APKs, none of them; `downloads/` holds the Samsung plugin of the phone only |
 | A second Google surface | The watch's Health Services code adds the local capability `SESSION_SYNC_CAPABILITY` and listens on `/android/health/tracking`, `/exercise_update` and `/exercise_request`. It serves exercise requests sent to the watch, not health data sent to the phone. Protocol not decoded. | `S/defpackage/bgze.java:123`, `138-189`; `W` lines 678-683 |
 
 Next steps, in order:
