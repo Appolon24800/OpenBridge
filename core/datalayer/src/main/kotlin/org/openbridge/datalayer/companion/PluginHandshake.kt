@@ -7,28 +7,55 @@ import okio.ByteString.Companion.toByteString
 import org.openbridge.transport.TransportConnection
 import org.openbridge.transport.TransportListener
 import org.openbridge.transport.proto.Connect
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
-/** This phone as the stock Galaxy Watch6 plugin describes it to the watch. */
+/**
+ * This phone as the stock Galaxy Watch6 plugin describes it to the watch. The stock plugin reads every
+ * field from the phone when it builds a message. The app's engine fills it from Android.
+ *
+ * Wire evidence: S21 capture of 2026-11-27, packets 1752 (feature exchange) and 1772 (status exchange).
+ * Where the capture shows only the S21's value and OpenBridge picks another, the comment says "inferred".
+ */
 public class PluginInfo(
-    /** `Build.MODEL` on a stock Samsung phone, for example "Galaxy S21 5G". Shown by the watch as its phone. */
+    /**
+     * The name the watch keeps for its phone. The stock plugin sends the device name of the phone's
+     * settings, "Galaxy S21 5G" on the capture's phone. OpenBridge sends the phone name setting, or the
+     * model when that is empty.
+     */
     public val deviceName: String,
+    /** `Build.MODEL`. The capture's phone sent "SM-G991U1". */
     public val modelNumber: String,
+    /** `Build.BRAND`. The capture's phone sent "samsung". */
     public val vendor: String,
     public val isTablet: Boolean,
+    /** `Locale.getDefault()`. The watch switches to this locale when it differs from its own. */
     public val locale: Locale,
+    /** `TimeZone.getDefault()`. The watch switches to this zone when it differs from its own. */
     public val timeZone: TimeZone,
+    /** `Build.VERSION.RELEASE`. The capture's phone sent "15". */
     public val devicePlatformVersion: String,
+    /** `Build.VERSION.SDK_INT`. It is a string on the wire. The capture's phone sent "35". */
     public val sdkVersion: Int,
+    /** The build id, `Build.ID`. The capture's phone sent "AP3A.240905.015.A2.G991U1UESJHZB1". */
     public val swVersion: String,
+    /** inferred: 0, because a phone without One UI has no One UI version. The capture's phone sent 70000. */
     public val oneUiVersion: Int = 0,
     /** The plugin version OpenBridge behaves like. The watch gates features on it, so it stays the stock value. */
     public val pluginVersion: String = STOCK_PLUGIN_VERSION,
+    /** inferred: empty, as the capture's phone sent for both. */
     public val mcc: String = "",
     public val mnc: String = "",
+    /** inferred: empty. The capture's phone sent the country of its SIM, "fr". */
     public val simCountry: String = "",
+    /** inferred: false, as the capture's phone sent. True makes the watch show a roaming popup. */
     public val roaming: Boolean = false,
+    /** inferred: true, as the capture's phone sent. It means file-based encryption. */
     public val fbeMode: Boolean = true,
 ) {
     public companion object {
@@ -53,10 +80,16 @@ public class PluginHandshake(
     private val delegate: TransportListener = object : TransportListener {},
     private val enabled: () -> Boolean = { true },
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * The Bluetooth address of the watch. The stock plugin sends it as `deviceBtName`, and the watch
+     * echoes it as `deviceId` in its answers. Read per connection. Null sends an empty value.
+     */
+    private val watchBluetoothAddress: () -> String? = { null },
     /** One line per message handed to the connection, for the app log. */
     private val onMessage: (String) -> Unit = {},
 ) : TransportListener by delegate {
-    private var sentOn: TransportConnection? = null
+    /** The connection the burst was sent on, or null. Guards against a second handshake on one connection. */
+    private val sentOn = AtomicReference<TransportConnection?>(null)
 
     override fun onHandshakeComplete(connection: TransportConnection, remote: Connect) {
         send(connection, remote.id, clock())
@@ -64,46 +97,72 @@ public class PluginHandshake(
     }
 
     override fun onDisconnected(connection: TransportConnection, cause: Throwable?) {
-        if (sentOn === connection) sentOn = null
+        sentOn.compareAndSet(connection, null)
         delegate.onDisconnected(connection, cause)
     }
 
-    /** Queues the burst on [connection], addressed to [watchNodeId]. Does nothing twice on one connection. */
+    /**
+     * Queues the burst on [connection], addressed to [watchNodeId] (the peer when null). Does nothing
+     * when [enabled] is off, the connection is closed, or the burst was already sent on it.
+     */
     public fun send(connection: TransportConnection, watchNodeId: String?, now: Long = clock()) {
-        if (!enabled() || !connection.isOpen || sentOn === connection) return
-        sentOn = connection
-        for ((path, data) in messages(info(), watchNodeId ?: connection.peerNodeId.orEmpty(), now)) {
-            connection.sendRpc(path, data, CompanionProfile.SAMSUNG_PLUGIN.packageName, CompanionProfile.SAMSUNG_PLUGIN.signatureDigest)
+        if (!enabled() || !connection.isOpen || !sentOn.compareAndSet(null, connection)) return
+        val watch = watchNodeId ?: connection.peerNodeId.orEmpty()
+        val burst = try {
+            messages(info(), watch, now, watchBluetoothAddress().orEmpty())
+        } catch (e: RuntimeException) {
+            // A value this phone could not provide must not stop the rest of the chain.
+            sentOn.compareAndSet(connection, null)
+            onMessage("not sent: $e")
+            return
+        }
+        val owner = CompanionProfile.SAMSUNG_PLUGIN
+        for ((path, data) in burst) {
+            connection.sendRpc(path, data, owner.packageName, owner.signatureDigest)
             onMessage("$path (${data.size} bytes)")
         }
     }
 
     public companion object {
-        /** The paths of the burst, in wire order. */
+        /** The paths of the burst, in wire order. The status path carries two messages, as on the stock phone. */
         public val PATHS: List<String> = listOf(
             "/settings/rpc", "/timezone/rpc", "/wcs_extension/internal/feature", "/wcs_extension/quickaction/info",
-            "/wcs_extension/internal/packages", "/wcs_extension/internal/status", "/wcs_extension/internal/connection",
-            "/wcs_extension/sysui/widget", "/wcs_extension/sysui/notification/bridge", "/battery/refresh",
-            "/wcs_extension/sysui/nowbar/settings",
+            "/wcs_extension/internal/packages", "/wcs_extension/internal/status", "/wcs_extension/internal/status",
+            "/wcs_extension/internal/connection", "/wcs_extension/sysui/widget", "/wcs_extension/sysui/notification/bridge",
+            "/battery/refresh", "/wcs_extension/sysui/nowbar/settings",
         )
 
-        /** The burst for [info], addressed to [watchNodeId]. [now] is the phone clock in ms. */
-        public fun messages(info: PluginInfo, watchNodeId: String, now: Long, watchBluetoothName: String = ""): List<Pair<String, ByteArray>> {
+        /** Ten days ahead. The stock plugin reads the offset after the next time change there. */
+        private const val OFFSET_LOOKAHEAD_MILLIS = 10L * 24 * 60 * 60 * 1000
+
+        /**
+         * The burst for [info], addressed to [watchNodeId]. [now] is the phone clock in ms.
+         * [watchBluetoothAddress] is the value of `deviceBtName`.
+         */
+        public fun messages(
+            info: PluginInfo,
+            watchNodeId: String,
+            now: Long,
+            watchBluetoothAddress: String = "",
+        ): List<Pair<String, ByteArray>> {
             val tz = info.timeZone
-            val nowOffset = tz.getOffset(now)
             val feature = jsonObject(
                 "data" to jsonObject(
-                    "deviceBtName" to jsonString(watchBluetoothName),
+                    "deviceBtName" to jsonString(watchBluetoothAddress),
+                    // inferred: a fixed screen size. The stock plugin reports the window without the system bars
+                    // (1080 by 2320 on the capture's phone). None of the decompiled watch apps reads these.
                     "screenWidth" to jsonString("1080"),
                     "screenHeight" to jsonString("2340"),
                     "deviceName" to jsonString(info.deviceName),
                     "modelNumber" to jsonString(info.modelNumber),
                     "vender" to jsonString(info.vendor),
                     "isTablet" to jsonString(info.isTablet),
+                    // inferred: no sales code, because a phone without One UI has none. The capture's phone sent "XAA".
                     "csc" to jsonString(""),
                     "locale" to jsonString("${info.locale.language}_${info.locale.country}"),
                     "timezone" to jsonString(tz.id),
                     "time" to jsonString(now.toString()),
+                    // inferred: "false", as the capture's phone sent. It marks Samsung's lighter software.
                     "sepLiteDevice" to jsonString("false"),
                 ),
                 "deviceId" to jsonString(watchNodeId),
@@ -117,7 +176,8 @@ public class PluginHandshake(
                     "localeLanguage" to jsonString(info.locale.language),
                     "localeRegion" to jsonString(info.locale.country),
                     "localeVariant" to jsonString(info.locale.variant ?: ""),
-                    "localeUnicodeExtension" to jsonString(info.locale.getExtension('u')?.let { "u-$it" } ?: ""),
+                    // The stock plugin sends the extension without its "u-" prefix. The watch compares it that way.
+                    "localeUnicodeExtension" to jsonString(info.locale.getExtension('u') ?: ""),
                     "localeScript" to jsonString(info.locale.script),
                     "fbeMode" to info.fbeMode,
                     "pluginVersion" to jsonString(info.pluginVersion),
@@ -127,7 +187,8 @@ public class PluginHandshake(
                     "devicePlatformVersion" to jsonString(info.devicePlatformVersion),
                     "oneUiVersion" to info.oneUiVersion,
                     "swVersion" to jsonString(info.swVersion),
-                    "SDKVersion" to info.sdkVersion,
+                    // A string, as the stock plugin sends it. The watch stores each value by its JSON type.
+                    "SDKVersion" to jsonString(info.sdkVersion.toString()),
                     "timezone" to jsonString(tz.id),
                     "time" to now,
                     "simCountry" to jsonString(info.simCountry),
@@ -142,8 +203,8 @@ public class PluginHandshake(
             return listOf(
                 "/settings/rpc" to settings("settings.COMMAND" to setting(6, 6, 0)),
                 "/timezone/rpc" to settings(
-                    "settings.CURRENT_UTC_OFFSET" to setting(6, 6, nowOffset),
-                    "settings.OFFSET_AFTER_TIME_CHANGE" to setting(6, 6, offsetAfterNextChange(tz, now)),
+                    "settings.CURRENT_UTC_OFFSET" to setting(6, 6, tz.getOffset(now)),
+                    "settings.OFFSET_AFTER_TIME_CHANGE" to setting(6, 6, offsetAfterTimeChange(tz, now)),
                     "settings.OFFSET_CALC_DATE" to setting(5, 5, now),
                     "settings.RAW_UTC_OFFSET" to setting(6, 6, tz.rawOffset),
                     "settings.TIME_CHANGE_DATE" to setting(5, 5, nextTransition(tz, now)),
@@ -156,6 +217,7 @@ public class PluginHandshake(
                     """{"data":{"isSupportLaunchAddQuickResponses":true,"maximumQuickResponsesItem":30},""" +
                         """"msgId":"active_info","msgType":4,"reason":0,"result":0}""",
                 ),
+                "/wcs_extension/internal/status" to text(status),
                 "/wcs_extension/internal/connection" to text("""{"msgId":"set_device_activation","msgType":1,"data":{"enable":true}}"""),
                 "/wcs_extension/sysui/widget" to text("""{"msgId":"addable_tile_info","msgType":0}"""),
                 "/wcs_extension/sysui/notification/bridge" to text(
@@ -169,35 +231,23 @@ public class PluginHandshake(
             )
         }
 
-        /** First instant after [now] at which [tz] uses a different offset than at [now], as ms. */
+        /**
+         * `settings.TIME_CHANGE_DATE` of the stock plugin: the instant of the next offset change of [tz]
+         * after [now], in ms, or [Long.MAX_VALUE] when the zone has none. The stock plugin asks java.time
+         * for the transition (the time sync bundled in the plugin, class `zzaj`).
+         */
         public fun nextTransition(tz: TimeZone, now: Long): Long {
-            val offset = tz.getOffset(now)
-            var t = nextMidnight(tz, now)
-            val limit = now + 800L * 24 * 60 * 60 * 1000
-            while (t < limit) {
-                if (tz.getOffset(t) != offset) return t
-                t += 24 * 60 * 60 * 1000
+            val rules = try {
+                ZoneId.of(tz.id, ZoneId.SHORT_IDS).rules
+            } catch (_: DateTimeException) {
+                null
             }
-            // No change within two years: step back a day and search hour by hour, else far future.
-            var h = maxOf(now, t - 24 * 60 * 60 * 1000)
-            while (h < t) {
-                if (tz.getOffset(h) != offset) return h
-                h += 60 * 60 * 1000
-            }
-            return limit
+            val transition = rules?.nextTransition(Instant.ofEpochMilli(now)) ?: return Long.MAX_VALUE
+            return TimeUnit.SECONDS.toMillis(transition.toEpochSecond())
         }
 
-        /** UTC offset in ms that [tz] uses right after its next transition from [now]. */
-        public fun offsetAfterNextChange(tz: TimeZone, now: Long): Int {
-            val transition = nextTransition(tz, now)
-            return tz.getOffset(transition + 24 * 60 * 60 * 1000)
-        }
-
-        private fun nextMidnight(tz: TimeZone, now: Long): Long {
-            val day = 24 * 60 * 60 * 1000
-            val local = now + tz.getOffset(now)
-            return (local - local % day) + day - tz.getOffset(now)
-        }
+        /** `settings.OFFSET_AFTER_TIME_CHANGE` of the stock plugin: the offset of [tz] ten days after [now]. */
+        public fun offsetAfterTimeChange(tz: TimeZone, now: Long): Int = tz.getOffset(now + OFFSET_LOOKAHEAD_MILLIS)
 
         // ---- JSON, built by hand so the module stays free of Android classes.
 
