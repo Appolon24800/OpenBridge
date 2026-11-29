@@ -290,7 +290,7 @@ OpenBridge numbered its RPCs as microG does, `generation = 1` and a counter from
 | --- | --- | --- |
 | A `Request` without field 5 closes the link on the watch | VERIFIED | WearableService dump of 2026-11-29 13:38: every connection before 13:30 ends with `CLOSE_REASON_UNEXPECTED_EXCEPTION ... Message was missing required fields` |
 | A lower id is dropped, a higher id is held 20 s, a new generation resets the queue | VERIFIED | `dgsp.c`, `dgsp.e`; dump log: ids 1 to 48 delivered at 13:30, ids 41, 42 and 49 not delivered at 14:04 to 14:06, ids 100001 and 100002 delivered 24 s late at 14:00:44 |
-| The generation is a stored counter per process start and the ids count from 1 | VERIFIED | `dfqz.h`, `dfqx`; the watch's ids run 28 to 103 over one day and nine connections |
+| The generation is a stored counter per process start and the ids count from 1 | VERIFIED | `dfqz.h`, `dfqx`; the watch's ids run 28 to 127 on 2026-11-29, 13:30 to 14:30, over thirty connections |
 | What the phone's Play services does with ids it did not expect | UNKNOWN (the same code by symmetry, not read there) | — |
 
 OpenBridge follows the stock rule since 2026-11-29: `RpcSequence` in core/transport, `PersistedRpcSequence` in core/datalayer (key `rpc_generation` of the `openbridge_seq` file), given to every session by the app. core/transport alone keeps microG's counter.
