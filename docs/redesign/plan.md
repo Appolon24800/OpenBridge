@@ -113,6 +113,33 @@ OpenBridge there are two doors:
 Stage: after media. OpenBridge then needs the Health Connect client library (`androidx.health.connect:connect-client`)
 and the write permissions for the record types it inserts.
 
+### 3a.1 Plan for door 1 (added 2026-11-29 05:45, from [google-fitness-sync.md](../health/google-fitness-sync.md))
+
+The research of door 1 is done and has a "minimal recipe" (its section 5). No message of the protocol was
+ever captured: every field meaning comes from decompiled code, and the ones marked "inferred" there are
+the first thing to check on the watch. Order:
+
+- **H1, no device needed.** A pure-JVM `fitness` package in `core/datalayer`: the listener for the eight
+  `/WearablesSync/` request paths (split as in section 2.2 of the document), the minimal answers of the
+  recipe's table, and the decoders for the data point list (`eqqp`) and the session list (`eqsj`), with
+  schemas recovered by `tools/nano_schema.py` from the watch's Play services. Unit tests build their
+  vectors from the recovered schemas, since there is no capture. The capability record
+  `RECEIVE_WEAR_DATA_CAPABILITY` as Google Play services (`AppIdentity.GMS`, payload `s`), published once
+  per connection like the plugin records, and only while the Health switch is on.
+- **H2, no device needed.** The Android side: `connect-client` in the version catalog, the `WRITE_*`
+  permissions of the record types in the manifest (steps, distance, active energy, basal metabolic rate,
+  heart rate, oxygen saturation, respiratory rate, sleep session, exercise session), a store that inserts
+  the records with `dataOrigin` OpenBridge and remembers the acknowledged change ids per account, and a
+  Health screen with the switch, the state of the permissions and the counts per type.
+- **H3, with the watch.** The first run of recipe step 7: log every `/WearablesSync/` message, check the
+  inferred fields on real data (the unit of distance and calories, the sleep segment types), and read
+  the result in Heartwood.
+
+Size: H1 about the size of the media bridge; H2 a screen and a store, plus the permission flow that
+Health Connect imposes (one consent per record type). What this door does not carry stays as section 3a
+says: sleep stages, stress and the energy score of Samsung Health need door 2, and neither end of it is
+on disk.
+
 ## 4. Defaults chosen
 
 The user can change any of these:
