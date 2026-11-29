@@ -63,6 +63,8 @@ public data class MediaState(
     /** The player asked a watch to keep a button free for skipping back, whatever its actions say. */
     public val reserveSlotPrevious: Boolean = false,
     public val reserveSlotNext: Boolean = false,
+    /** The queue as the session lists it. Empty when it lists none. */
+    public val queue: List<QueueItemInfo> = emptyList(),
 ) {
     public companion object {
         public val EMPTY: MediaState = MediaState(false)
@@ -280,6 +282,7 @@ private class AndroidMediaControllerPort(
             playbackType = playbackType(),
             reserveSlotPrevious = reserveSlot(playback, RESERVE_SLOT_PREVIOUS),
             reserveSlotNext = reserveSlot(playback, RESERVE_SLOT_NEXT),
+            queue = queue(),
         )
     }
 
@@ -338,6 +341,7 @@ private class AndroidMediaControllerPort(
     /** `PlaybackInfo.getPlaybackType()` of the session: 2 when it plays to a remote group, else 1. */
     override fun playbackType(): Int = runCatching { controller.playbackInfo?.playbackType }.getOrNull() ?: 1
 
+    /** The queue as the session lists it. Reads it each time: it changes with the list the player shows. */
     override fun queue(): List<QueueItemInfo> = runCatching {
         controller.queue.orEmpty().map { item ->
             val description = item.description
@@ -379,7 +383,15 @@ private class AndroidMediaControllerPort(
 
     override fun customAction(action: String) = controller.transportControls.sendCustomAction(action, null)
 
-    override fun skipToQueueItem(index: Long) = controller.transportControls.skipToQueueItem(index)
+    /**
+     * Skips to the item the watch picked, at [index] in the queue as it was sent: the framework wants the
+     * item's queue id, which only the session knows. A number outside the queue is taken as an id.
+     */
+    override fun skipToQueueItem(index: Long) {
+        val items = controller.queue.orEmpty()
+        val id = items.getOrNull(index.toInt())?.queueId ?: index
+        controller.transportControls.skipToQueueItem(id)
+    }
 }
 
 /** Where the watch's media app reads a player's request to keep a button free for a skip (`R3/f` of WearMediaSessions). */

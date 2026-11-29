@@ -39,7 +39,28 @@ public data class MediaMetadata(
     val artwork: String? = null,
 )
 
-/** One media session of the phone, as the watch shows it (`C0015h`). [applicationIcon] is a key of [MediaStateUpdate.assets]. */
+/**
+ * One item of the queue of a session. [artwork] is a key of [MediaStateUpdate.assets], as for the current item.
+ * [seekable]: the player can start playback at this item. [placeholder]: the item is not resolved yet.
+ */
+public data class QueueItem(
+    val title: String? = null,
+    val subtitle: String? = null,
+    val description: String? = null,
+    val artist: String? = null,
+    val durationMillis: Long? = null,
+    val artwork: String? = null,
+    val mediaUri: String? = null,
+    val seekable: Boolean = true,
+    val placeholder: Boolean = false,
+)
+
+/**
+ * One media session of the phone, as the watch shows it (`C0015h`). [applicationIcon] is a key of [MediaStateUpdate.assets].
+ *
+ * The watch shows the queue as a list only when [currentMediaItemIndex] is set and lies inside [queue]
+ * (`p081j2.E.o` of its media app); otherwise it shows the current item alone.
+ */
 public data class MediaSessionInfo(
     val sessionId: String,
     val packageName: String,
@@ -56,6 +77,9 @@ public data class MediaSessionInfo(
     val mediaNotificationActive: Boolean? = null,
     val isPlaying: Boolean? = null,
     val applicationIcon: String? = null,
+    /** The position of the current item in [queue]. */
+    val currentMediaItemIndex: Int? = null,
+    val queue: List<QueueItem> = emptyList(),
 )
 
 /** What the watch asks the phone's player to do (the oneof `P`). */
@@ -225,6 +249,25 @@ public object MediaMessages {
                     m.artist?.let { string(4, it) }
                     m.durationMillis?.let { message(5) { SecondsNanos.ofMillis(it).encode(this) } }
                     m.artwork?.let { string(6, it) }
+                }
+            }
+            // The queue and its current item go together: the watch reads a list only from an index inside it.
+            if (session.currentMediaItemIndex != null && session.currentMediaItemIndex in session.queue.indices) {
+                varint(12, session.currentMediaItemIndex.toLong())
+                message(14) {
+                    for (item in session.queue) message(1) {
+                        bool(1, item.seekable)
+                        bool(2, item.placeholder)
+                        message(3) {
+                            item.title?.let { string(1, it) }
+                            item.subtitle?.let { string(2, it) }
+                            item.description?.let { string(3, it) }
+                            item.artist?.let { string(4, it) }
+                            item.durationMillis?.let { message(5) { SecondsNanos.ofMillis(it).encode(this) } }
+                            item.artwork?.let { string(6, it) }
+                            item.mediaUri?.let { string(8, it) }
+                        }
+                    }
                 }
             }
             session.playerCommands?.let { c ->
