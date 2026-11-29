@@ -2,6 +2,7 @@ package org.openbridge.bridges
 
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioManager
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -21,14 +22,30 @@ public data class MediaState(
     }
 }
 
-/** Snapshot and command operations on one media session. */
+/**
+ * Snapshot and command operations on one media session, and the phone's media volume, which is the
+ * stream the session plays on.
+ */
 public interface MediaControllerPort {
     public fun snapshot(): MediaState
+
     public fun play()
+
     public fun pause()
+
     public fun next()
+
     public fun previous()
+
     public fun dispatchMediaKey(keyCode: Int)
+
+    /** The media volume, from 0 to [maxVolume]. */
+    public fun volume(): Int
+
+    public fun maxVolume(): Int
+
+    /** Sets the media volume, from 0 to [maxVolume]. Values outside are cut to the range. */
+    public fun setVolume(volume: Int)
 }
 
 /** Source of the phone's active media session, replaceable by a JVM fake in tests. */
@@ -45,6 +62,7 @@ public class AndroidMediaSessionSource(
 ) : MediaSessionSource {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(MediaSessionManager::class.java)
+    private val audio = appContext.getSystemService(AudioManager::class.java)
     private var activeListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     private var callback: MediaController.Callback? = null
     private var attached: MediaController? = null
@@ -81,7 +99,7 @@ public class AndroidMediaSessionSource(
             stateListener?.invoke(null)
             return
         }
-        val port = AndroidMediaControllerPort(controller)
+        val port = AndroidMediaControllerPort(controller, audio)
         val controllerCallback = object : MediaController.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackState?) {
                 stateListener?.invoke(port)
@@ -110,7 +128,10 @@ public class AndroidMediaSessionSource(
     }
 }
 
-private class AndroidMediaControllerPort(private val controller: MediaController) : MediaControllerPort {
+private class AndroidMediaControllerPort(
+    private val controller: MediaController,
+    private val audio: AudioManager?,
+) : MediaControllerPort {
     override fun snapshot(): MediaState {
         val playback = controller.playbackState
         val metadata = controller.metadata
@@ -136,5 +157,14 @@ private class AndroidMediaControllerPort(private val controller: MediaController
     override fun dispatchMediaKey(keyCode: Int) {
         controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
         controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+    }
+
+    override fun volume(): Int = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+
+    override fun maxVolume(): Int = audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
+
+    override fun setVolume(volume: Int) {
+        val manager = audio ?: return
+        manager.setStreamVolume(AudioManager.STREAM_MUSIC, volume.coerceIn(0, manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0)
     }
 }
