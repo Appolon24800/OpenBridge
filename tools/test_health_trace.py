@@ -190,6 +190,26 @@ class HealthTraceTest(unittest.TestCase):
         self.assertIn("P->W message 23e5c93d /samsung_health/capability", text)
         self.assertNotIn('"min"', text)
 
+    def test_a_channel_a_capability_item_and_the_blobs(self):
+        blob = base64.b64encode(gzip.compress(b'[{"start_time": 1, "heart_rate": 70}]')).decode()
+        channel = h.Exchange(1, "in", "channel", WATCH, "/samsung_health/wearable_message/10001", envelope("REQUEST", "com.samsung.shealth.tracker.heart_rate", 10001, '[{"message_info":[{"action":"SYNC_DATA"}]},{"com.samsung.shealth.tracker.heart_rate":[{"datauuid":"a","binning_data":"%s"}]}]' % blob).encode())
+        self.assertIn("via 73be8fe4, body 2 rows", h.describe(channel))
+        self.assertIn("W->P channel 73be8fe4 /samsung_health/wearable_message/10001", h.describe(channel))
+        self.assertEqual({"capability": 2, "REQUEST": 2, "NOTIFY": 1}, h.summarize(self.exchanges + [channel])["kinds"])
+
+        self.assertEqual({"message": 3, "data_item": 1, "channel": 1}, h.summarize(self.exchanges + [channel])["carrier"])
+
+        body = h.body_json(h.envelope(channel))
+        rows = h.inflate_blobs(body)
+        self.assertEqual([{"start_time": 1, "heart_rate": 70}], rows[1]["com.samsung.shealth.tracker.heart_rate"][0]["binning_data"])
+        self.assertEqual("plain text", h.inflate_blobs("plain text"))
+        self.assertEqual("H4sI", h.inflate_blobs("H4sI"))
+        self.assertEqual([1, "x"], h.inflate_blobs([1, "x"]))
+
+        item = h.Exchange(1, "out", "data_item", PHONE, "/samsung_health/capability/mobile_to_wearable", data_bundle_string(h.PAYLOAD_KEY, json.dumps({"capability_type": "com.samsung.shealth.RESPONSE_CAPABILITY"})))
+        self.assertIn("capability RESPONSE", h.describe(item))
+        self.assertEqual(1, h.summarize([item])["kinds"]["capability"])
+
     def test_the_summary_names_what_it_could_not_read(self):
         asset = h.Exchange(1, "in", "data_item", WATCH, h.MESSAGE_PATH, data_bundle_asset_flag())
         summary = h.summarize([asset])

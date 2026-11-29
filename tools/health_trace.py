@@ -9,11 +9,14 @@ MessageClient RPC, ``data_item`` for a DataClient item), ``node`` (the sender), 
 ``bytes`` (Base64 of what went on the wire: the ``rawData`` of the RPC, or the item payload).
 
 A data item payload is a DataBundle (Google's DataMap encoding, decoded here with
-``datalayer_trace.decode_data_bundle``); its text is the field ``data_payload_key``.
+``datalayer_trace.decode_data_bundle``); its text is the field ``data_payload_key``. A channel exchange is
+the whole content of a channel the watch opened on the message path and wrote to its end.
 
 The message is a JSON object (``message``, ``sender``, ``receiver``, ``version``,
 ``sequence_num``, ``type``, ``source_node``, ``destination_node``, ``body``). A body that is
-Base64 over gzip is inflated, as the watch's ``MessageUtil`` does.
+Base64 over gzip is inflated, as the watch's ``MessageUtil`` does. The blob columns of the rows travel
+the same way when the phone's capability says ``blob_compression`` (OpenBridge's does): ``--blobs``
+inflates them too.
 
 Module API:
   read_capture(path) -> list[Exchange]
@@ -146,9 +149,14 @@ def body_json(env: dict):
         return body
 
 
+def is_capability(exchange: Exchange) -> bool:
+    """True for a capability JSON: a message on the capability path, or the phone's data item under it."""
+    return exchange.path.startswith(CAPABILITY_PATH)
+
+
 def capability(exchange: Exchange) -> dict | None:
     """The JSON of an exchange on the capability path, or None."""
-    if exchange.path != CAPABILITY_PATH:
+    if not is_capability(exchange):
         return None
     try:
         value = json.loads(payload(exchange) or "")
@@ -161,7 +169,7 @@ def describe(exchange: Exchange) -> str:
     """One line per exchange: time, direction, what carried it, sender, and what it is about."""
     arrow = "W->P" if exchange.direction == "in" else "P->W"
     head = f"{exchange.when} {arrow} {exchange.carrier} {exchange.node or '?'} {exchange.path} {len(exchange.data)} B"
-    if exchange.path == CAPABILITY_PATH:
+    if is_capability(exchange):
         cap = capability(exchange)
         if cap is None:
             return f"{head} (not a capability JSON)"
@@ -212,7 +220,7 @@ def summarize(exchanges: list[Exchange]) -> dict:
     for exchange in exchanges:
         per_direction[exchange.direction] += 1
         per_carrier[exchange.carrier] += 1
-        if exchange.path == CAPABILITY_PATH:
+        if is_capability(exchange):
             kinds["capability"] += 1
             continue
         env = envelope(exchange)
@@ -250,8 +258,26 @@ def print_summary(exchanges: list[Exchange]) -> None:
         print(f"  {summary['unreadable']} exchange(s) carry no readable message (an asset, or not JSON)")
 
 
-def print_body(env: dict, limit: int) -> None:
+def inflate_blobs(value):
+    """Every string of a decoded body that is Base64 over gzip, inflated: the blob columns of the rows."""
+    if isinstance(value, dict):
+        return {key: inflate_blobs(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [inflate_blobs(item) for item in value]
+    if isinstance(value, str) and len(value) >= 24 and value.startswith("H4sI"):
+        inflated = inflate(value)
+        if inflated != value:
+            try:
+                return json.loads(inflated)
+            except ValueError:
+                return inflated
+    return value
+
+
+def print_body(env: dict, limit: int, blobs: bool = False) -> None:
     body = body_json(env)
+    if blobs:
+        body = inflate_blobs(body)
     text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, indent=1, sort_keys=True)
     if len(text) > limit:
         text = text[:limit] + f"\n... ({len(text)} characters in all)"
@@ -262,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read an OpenBridge health capture (files/health/health-*.jsonl).")
     parser.add_argument("capture", help="the .jsonl file")
     parser.add_argument("--body", action="store_true", help="print the body of every message")
+    parser.add_argument("--blobs", action="store_true", help="with --body: inflate the blob columns of the rows")
     parser.add_argument("--type", help="only messages whose type or rows name this data type")
     parser.add_argument("--kind", help="only messages of this kind (message field), for example REQUEST")
     parser.add_argument("--limit", type=int, default=4000, help="characters of each body to print with --body")
@@ -284,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
         selected += 1
         print(describe(exchange))
         if args.body and env is not None:
-            print_body(env, args.limit)
+            print_body(env, args.limit, args.blobs)
             print()
     if selected != len(exchanges):
         print(f"{selected} of {len(exchanges)} exchanges selected.")

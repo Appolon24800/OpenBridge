@@ -103,6 +103,7 @@ class CompanionEngine(context: Context) {
      * request as the phone's Samsung Health, when the Health switch is on.
      */
     val healthSync = SamsungHealthSync(
+        nodeId = { developer.identity.value.nodeId },
         capability = { if (healthSettings.enabled.value) healthCapability() else null },
         capture = healthCapture,
         log = log.infoLine(),
