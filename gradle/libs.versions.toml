@@ -1,0 +1,32 @@
+[versions]
+# Stable releases as of 2026-11-20 (checked against dl.google.com / Maven Central).
+# compileSdk is fixed at 36. The newest androidx line (core 1.19, lifecycle 2.11, Compose BOM 2026.08+ /
+# Compose 1.12+) declares minCompileSdk 37, so the androidx versions below are the last
+# releases that build against android-36. Raising compileSdk to 37 allows bumping them.
+agp = "9.5.1"                 # AGP 9 has built-in Kotlin support (no org.jetbrains.kotlin.android plugin)
+kotlin = "2.4.21"             # also the version core/transport uses
+composeBom = "2026.06.01"         # Compose 1.11.4, material3 1.4.0; BOM 2026.08.00+ (Compose 1.12+) needs compileSdk 37
+coreKtx = "1.18.0"                # 1.19.x needs compileSdk 37
+activityCompose = "1.13.0"
+lifecycle = "2.10.0"              # 2.11.x needs compileSdk 37
+annotation = "1.11.0"
+coroutines = "1.11.0"
+junit = "4.13.2"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-annotation = { group = "androidx.annotation", name = "annotation", version.ref = "annotation" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

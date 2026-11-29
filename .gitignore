@@ -1,0 +1,16 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.iml
+.idea/
+captures/*.tmp
+__pycache__/
+*.pyc
+# Evidence and reference material stay on disk and reach other machines by rsync, not through Git:
+# captures hold private device data, analysis holds 1.7 GB of decompiled apps, repos holds reference clones.
+captures/
+sessions/
+analysis/
+downloads/
+repos/

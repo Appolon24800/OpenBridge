@@ -1,0 +1,55 @@
+// :app — OpenBridge companion app: foreground connection service, notification listener, CDM association
+// and a Compose debug UI. Kotlin is built in to AGP 9 (no org.jetbrains.kotlin.android plugin).
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "org.openbridge.app"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "org.openbridge"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    implementation(project(":core:transport-bt"))
+    implementation(project(":core:datalayer"))
+    implementation(project(":core:bridges"))
+    implementation(project(":core:proxy"))
+    // core/transport is a composite build (settings.gradle.kts: includeBuild("core/transport")).
+    implementation("org.openbridge:transport:0.1.0")
+
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation(libs.junit)
+}

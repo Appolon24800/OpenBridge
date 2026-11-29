@@ -1,0 +1,6 @@
+.gradle/
+build/
+vendor/wearable/build/
+sessions/
+*.iml
+.idea/

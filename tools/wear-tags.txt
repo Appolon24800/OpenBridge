@@ -1,0 +1,31 @@
+# Wear log tags enabled via 'setprop log.tag.<TAG> V' (one per line, '#' = comment).
+# Source: repos/wearos-research/docs/logging.md. Used by setup-tags.sh and pull-capture.sh.
+Wear_Transport
+WearableService
+WearableBluetooth
+Wear_PlaySetup
+Wear_AccountMatching
+Wear_WifiService
+Wear_Controller
+WearableClient
+WearableEventLogger
+WearableLogger
+WearableVerbose
+datatransport
+wearable
+Wear_TransportWriter
+Wear_ConnectionMgr
+WearDataBatching
+WearNotification
+WearableLS
+wearable.ARI
+wearable.TOS
+wearable.Privacy
+wearable.Consents
+wearable.ConsentRecord
+wearable.ConsentSync
+WearableInitOperation
+Wear_Gcm
+WearIoStream
+WearPrefHelper
+WearReadyBroadcaster

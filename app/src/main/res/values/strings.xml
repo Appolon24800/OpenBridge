@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenBridge</string>
+    <string name="notification_listener_label">OpenBridge watch notifications</string>
+    <string name="channel_connection">Watch connection</string>
+    <string name="channel_connection_description">Shown while OpenBridge holds the link to your watch.</string>
+</resources>
