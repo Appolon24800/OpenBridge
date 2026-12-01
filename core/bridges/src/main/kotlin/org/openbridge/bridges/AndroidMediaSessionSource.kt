@@ -119,7 +119,7 @@ public interface MediaControllerPort {
 
     public fun customAction(action: String)
 
-    public fun skipToQueueItem(index: Long)
+    public fun skipToQueueItem(queueId: Long)
 
     /** The queue as the session lists it. Empty when it lists none or the port does not read it. */
     public fun queue(): List<QueueItemInfo> = emptyList()
@@ -422,15 +422,7 @@ private class AndroidMediaControllerPort(
 
     override fun customAction(action: String) = controller.transportControls.sendCustomAction(action, null)
 
-    /**
-     * Skips to the item the watch picked, at [index] in the queue as it was sent: the framework wants the
-     * item's queue id, which only the session knows. A number outside the queue is taken as an id.
-     */
-    override fun skipToQueueItem(index: Long) {
-        val items = controller.queue.orEmpty()
-        val id = items.getOrNull(index.toInt())?.queueId ?: index
-        controller.transportControls.skipToQueueItem(id)
-    }
+    override fun skipToQueueItem(queueId: Long) = controller.transportControls.skipToQueueItem(queueId)
 }
 
 /** Where the watch's media app reads a player's request to keep a button free for a skip (`R3/f` of WearMediaSessions). */

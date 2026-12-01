@@ -413,12 +413,13 @@ when the index is inside the queue, and neither otherwise.
   timeline with nothing cut, as far as its code shows.
 - Items carry no artwork: the framework's `MediaDescription` of a queue item has an icon URI, which
   is not read yet.
-- A pick on the watch arrives as command field 12 with an item index. The framework's
-  `skipToQueueItem` wants the item's queue id, so the port now takes the id at that index in the
-  session's queue. Before, the index was passed as the id, which was wrong for every player.
+- A pick on the watch arrives as command field 12 with an index into the displayed queue.
+  `AndroidMediaHost` resolves the index within the queue window and passes the item's queue ID to
+  Android's `skipToQueueItem`. It rejects indices outside that window.
 
 Tests: `MediaMessagesTest.theQueueAndItsCurrentItemAreFields12And14`,
-`AndroidMediaHostTest.theQueueGoesWithTheIndexOfItsCurrentItem`.
+`AndroidMediaHostTest.theQueueGoesWithTheIndexOfItsCurrentItem`, and
+`AndroidMediaHostTest.aQueueSelectionUsesTheIndexWithinTheWindowSentToTheWatch`.
 
 Not yet seen on the watch: a run with these fields (the watch's debugging was off at 18:27), and what
 the controller draws for a list of more items than its window.

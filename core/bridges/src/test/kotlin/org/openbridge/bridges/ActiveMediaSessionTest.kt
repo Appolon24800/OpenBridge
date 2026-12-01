@@ -41,7 +41,7 @@ class ActiveMediaSessionTest {
         override fun seekForward() = Unit
         override fun seekBack() = Unit
         override fun customAction(action: String) = Unit
-        override fun skipToQueueItem(index: Long) = Unit
+        override fun skipToQueueItem(queueId: Long) = Unit
     }
 
     @Test

@@ -32,7 +32,7 @@ class AndroidMediaHostTest {
         override fun seekForward() { calls += "seekForward" }
         override fun seekBack() { calls += "seekBack" }
         override fun customAction(action: String) { calls += "custom:$action" }
-        override fun skipToQueueItem(index: Long) { calls += "item:$index" }
+        override fun skipToQueueItem(queueId: Long) { calls += "item:$queueId" }
     }
 
     private fun state(state: Int = PlaybackState.STATE_PLAYING, actions: Long = 0L) = MediaState(
@@ -151,7 +151,7 @@ class AndroidMediaHostTest {
 
     @Test
     fun everyCommandReachesThePlayer() {
-        val controller = FakeController(state())
+        val controller = FakeController(state().copy(queue = List(4) { QueueItemInfo(id = 100L + it) }, queueItemId = 100L))
         val host = AndroidMediaHost { listOf(controller) }
 
         assertTrue(host.apply("phone:org.example.player", MediaCommand.Play(false)))
@@ -169,7 +169,7 @@ class AndroidMediaHostTest {
         assertTrue(host.apply(null, MediaCommand.SeekToItem(3)))
 
         assertEquals(
-            listOf("pause", "play", "next", "previous", "seekTo:90000", "seekForward", "seekBack", "setVolume:25", "raise", "lower", "muted:true", "custom:thumbs_up", "item:3"),
+            listOf("pause", "play", "next", "previous", "seekTo:90000", "seekForward", "seekBack", "setVolume:25", "raise", "lower", "muted:true", "custom:thumbs_up", "item:103"),
             controller.calls,
         )
     }
@@ -198,6 +198,17 @@ class AndroidMediaHostTest {
         val nearTop = queueWindow(state().copy(queue = long, queueItemId = 3L))
         assertEquals(0L, nearTop.first.first().id)
         assertEquals(3, nearTop.second)
+    }
+
+    @Test
+    fun aQueueSelectionUsesTheIndexWithinTheWindowSentToTheWatch() {
+        val queue = List(1_000) { QueueItemInfo(id = 10_000L + it) }
+        val controller = FakeController(state().copy(queue = queue, queueItemId = 10_900L))
+        val host = AndroidMediaHost { listOf(controller) }
+
+        assertTrue(host.apply(null, MediaCommand.SeekToItem(3)))
+        assertFalse(host.apply(null, MediaCommand.SeekToItem(100)))
+        assertEquals(listOf("item:10853"), controller.calls)
     }
 
     @Test

@@ -15,9 +15,8 @@ import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
 /**
- * The phone's side of the media bridge: the active media session as the watch shows it, and the
- * commands of the watch on it. The mapping of the player's actions and state is pure Kotlin, so it is
- * tested; [active] is what [ActiveMediaSession] follows.
+ * Sends the phone's active media sessions to the watch and routes commands to the selected session.
+ * [all] supplies the sessions that [ActiveMediaSession] follows.
  */
 public class AndroidMediaHost(private val all: () -> List<MediaControllerPort?>) : MediaBridge.Host {
     /**
@@ -245,10 +244,10 @@ public fun applyCommand(port: MediaControllerPort, command: MediaCommand): Boole
         port.customAction(command.action)
         true
     }
-    is MediaCommand.SeekToItem -> {
-        port.skipToQueueItem(command.itemIndex.toLong())
+    is MediaCommand.SeekToItem -> queueWindow(port.snapshot()).first.getOrNull(command.itemIndex)?.let { item ->
+        port.skipToQueueItem(item.id)
         true
-    }
+    } ?: false
     is MediaCommand.Unknown -> false
 }
 
