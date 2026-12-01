@@ -126,6 +126,30 @@ class SessionFollowUpTest {
     }
 
     @Test
+    fun aBounceEndsTheSessionAndAsksForAReconnectOnceIdle() {
+        val rig = Rig(ReconnectPolicy.NONE)
+        var link: StreamPairFactory = HoldingLink()
+        val connection = ConnectionController(store, rig.session, { link }, { HandshakeConfig() }, log)
+        val followUp = SessionFollowUp(connection, log)
+        connection.selectTarget(watch)
+        assertTrue(connection.connect())
+        assertEquals(SessionAction.UPDATE_NOTIFICATION, followUp.onState(rig.session.state.value))
+
+        // The proxy watchdog ends the session: the setting stays on and the service must not stop.
+        followUp.bounceLink()
+        assertTrue("the bounce keeps the connection setting", connection.connectionEnabled.value)
+        await(rig.session, "the idle state") { it == SessionState.Idle }
+        assertEquals(SessionAction.RECONNECT, followUp.onState(rig.session.state.value))
+
+        // Once: the idle state after a session that is ended again stops the service.
+        link = HoldingLink()
+        assertTrue("the service starts the session again after its pause", connection.startSession())
+        connection.endSession()
+        await(rig.session, "the idle state") { it == SessionState.Idle }
+        assertEquals(SessionAction.STOP, followUp.onState(rig.session.state.value))
+    }
+
+    @Test
     fun aStoppingServiceForgetsAPendingConnect() {
         val rig = Rig(ReconnectPolicy.NONE)
         val connection = ConnectionController(store, rig.session, { RefusedLink() }, { HandshakeConfig() }, log)

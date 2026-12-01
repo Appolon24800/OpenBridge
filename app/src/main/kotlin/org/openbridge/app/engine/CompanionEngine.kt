@@ -58,9 +58,9 @@ import java.util.concurrent.TimeUnit
  *
  * The listener chain of the session is [CompanionAdvertiser] (the Samsung companion identity, first),
  * then [pluginHandshake] (the opening burst of the stock plugin), then [BridgerPublisher] (the phone's
- * notifications), then [mediaBridge] and [legacyMediaControl] (what the watch asks of the phone's media),
- * and [healthSync] (Samsung Health's sync) last. The proxy listener is [proxy]. The companion service
- * starts and stops the session through [connection] and keeps the process alive.
+ * notifications), then [mediaBridge] and [legacyMediaControl] for media, then [healthSync]. The proxy
+ * listener is [proxy]. The companion service starts and stops the session through [connection] and
+ * keeps the process alive.
  *
  * The commands at the end are what the screens call. They go to the service, which is in this process
  * too, or start it.
@@ -110,8 +110,11 @@ class CompanionEngine(context: Context) {
     /** Every exchange of the health sync, in `files/health`. */
     private val healthCapture = HealthCaptureLog(File(appContext.filesDir, "health"))
 
-    /** The phone's side of the media bridge: the active session and its controls. */
-    val mediaHost = AndroidMediaHost { media.media.value.port }
+    /** The active media sessions and their controls. */
+    val mediaHost = AndroidMediaHost {
+        val sessions = media.media.value
+        listOf(sessions.port) + sessions.others
+    }
 
     /** The phone's side of the older media control: the volume, the outputs and the same session. */
     val legacyHost = AndroidLegacyMediaHost(appContext, active = { media.media.value.port }, log = log.infoLine())
@@ -152,13 +155,13 @@ class CompanionEngine(context: Context) {
         owner = CompanionProfile.SAMSUNG_PLUGIN,
         host = legacyHost,
         enabled = { mediaSettings.enabled.value },
-        delegate = healthSync,
         log = log.infoLine(),
+        delegate = healthSync,
     )
 
     /**
-     * Media control from the watch (docs/samsung/media-bridge.md). The older media control and the
-     * health sync are below it in the listener chain, in that order: the companion advertiser and the
+     * Media control from the watch (docs/samsung/media-bridge.md). The older media control is below it
+     * in the listener chain, and Samsung Health's sync below that: the companion advertiser and the
      * notification bridge look at a request first.
      */
     val mediaBridge = MediaBridge(

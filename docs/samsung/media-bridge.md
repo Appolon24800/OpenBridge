@@ -130,7 +130,7 @@ Inferred, and marked so in the code:
 Not done:
 
 - The subscription's `sessionFieldMask_` and `sessionCriteria_` are read for the names only. OpenBridge sends the same fields whatever the mask asks.
-- Artwork size: 400 pixels and 32 KB are a choice, not a captured value. The application icon, the monochrome icon, the queue, custom actions, playback speed, routes and the wear bundle are not sent.
+- Artwork size: 400 pixels and 32 KB are a choice, not a captured value. The application icon, the monochrome icon, custom actions, playback speed, routes and the wear bundle are not sent. The queue is section 6.
 - The S21 also advertises `w_media_control` and `w_apps_media_controller`. OpenBridge advertises the second since section 5; the watch's volume control uses it. The first is for watches before One UI 5 Watch.
 
 ## 4. Hardware runs of 2026-11-29
@@ -384,3 +384,77 @@ resumes the phone without a session shown, and it asked for nothing of the kind 
 commands, and the `playbackstate`, `mediametadata` and `queue` gets (it sent none this time; they are
 covered by the unit test against its message format). The watch's wireless debugging went off at 18:27,
 so its log of the end of the run and its crash list after it were not read.
+
+## 6. The queue on the watch's media controller
+
+Added 2026-11-29 (evening), after the user reported that the watch shows no queue.
+
+**Cause.** The controller's control screen reads the session the watch's media app publishes on the
+watch, and its queue from that session (`O0/h`: `mediaController.getQueue()`, `resetController`,
+`S0/d.b`). The media app builds that session from the update of section 2 (`R3/f`): the queue is field
+14 `queue_` and the current item is field 12 `currentMediaItemIndex_`, and it passes a list only when
+`E.o(session)` holds, that is the index lies inside the queue. Otherwise it passes the current track
+alone. OpenBridge never wrote either field, so the watch had a single item and no list.
+
+The controller's second path is the older control of section 5: it asks for `queue` when the phone's
+plugin version passes `U0/a.a` (the stock `2.2.13.26071051`, which OpenBridge sends in its handshake,
+does), and `LegacyMediaControl` already answered it.
+
+**What OpenBridge sends.** `MediaSessionInfo` gained `currentMediaItemIndex` and `queue`
+(`QueueItem`: `seekable`, `placeholder`, and the metadata's title, subtitle, description, artist,
+duration, artwork key and media URI). `MediaMessages.encodeSession` writes them as fields 12 and 14
+when the index is inside the queue, and neither otherwise.
+
+- `MediaState` gained the session's queue. `AndroidMediaSessionSource` reads `MediaController.getQueue()`
+  in every snapshot, and `queueWindow` (`AndroidMediaHost.kt`) picks the current item: the one whose
+  queue id is `activeQueueItemId`. Without such an item nothing goes, and the watch shows the track alone.
+- At most 100 items go, in a window centred on the current item. This limit is a choice: a Wear
+  message takes 100 KB and the update carries the album art as well. The stock plugin sends the whole
+  timeline with nothing cut, as far as its code shows.
+- Items carry no artwork: the framework's `MediaDescription` of a queue item has an icon URI, which
+  is not read yet.
+- A pick on the watch arrives as command field 12 with an item index. The framework's
+  `skipToQueueItem` wants the item's queue id, so the port now takes the id at that index in the
+  session's queue. Before, the index was passed as the id, which was wrong for every player.
+
+Tests: `MediaMessagesTest.theQueueAndItsCurrentItemAreFields12And14`,
+`AndroidMediaHostTest.theQueueGoesWithTheIndexOfItsCurrentItem`.
+
+Not yet seen on the watch: a run with these fields (the watch's debugging was off at 18:27), and what
+the controller draws for a list of more items than its window.
+
+## 7. Which session goes to the watch
+
+Added 2026-11-29 (19:02), after the user reported that YouTube is not detected on the watch.
+
+**Cause.** Several players can be active at once and stay so while paused: on the Pixel at 19:02,
+`app.morphe.android.youtube` and `com.juananzzz.resonus` were both `active=true`, both paused.
+`AndroidMediaSessionSource` followed the first of Android's list only, and chose again only when
+Android announced a change of the list's members. That announcement does not come when one of two
+already active sessions starts to play, so the watch stayed on the session picked earlier.
+
+**Fix.** The source now follows every active session, with a callback on each, and reports again on
+any change of their playback or metadata. `chooseSession` picks the session for the watch: one that
+plays now, else the one that changed last, else the first of Android's list. The time of the last
+change is the source's own, from `SystemClock.elapsedRealtime()` at each callback.
+
+Test: `AndroidMediaHostTest.theSessionThatPlaysWinsOverTheOthers`.
+
+### 7.1 All the active sessions go to the watch
+
+Added 2026-11-29 (19:25). The user remembered switching between the active players on the watch with
+the stock phone. The update takes a list of sessions and every command names its session, and the
+watch's media app builds one watch session per package of the list (`R3/f`: "Creating new session
+for package"). OpenBridge sent one.
+
+Now `MediaSessionSource` reports every active session, the one `chooseSession` picks first, and
+`AndroidMediaHost.sessions()` sends them all. The stock capture holds one session only, so the list is
+read from the code of both ends and not from the wire.
+
+- Only the first session carries its album art. Every image of an update goes in one message of 100 KB
+  at most, and the art can be 32 KB per session.
+- A command with no session id goes to the first session; one with an id goes to the session of that
+  id (`phone:<package>`).
+- The older control (section 5) still reads the first session only.
+
+Test: `AndroidMediaHostTest.everyActiveSessionGoesToTheWatchAndACommandFindsItsOwn`.

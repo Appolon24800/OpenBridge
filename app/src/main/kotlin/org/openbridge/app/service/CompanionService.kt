@@ -21,12 +21,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.openbridge.app.OpenBridgeApp
 import org.openbridge.app.R
 import org.openbridge.app.engine.CompanionDecision
 import org.openbridge.app.engine.CompanionEngine
 import org.openbridge.app.engine.LogKind
+import org.openbridge.app.engine.ProxyStatusKind
+import org.openbridge.app.engine.ProxyWatchdog
 import org.openbridge.app.engine.SessionAction
 import org.openbridge.app.engine.SessionFollowUp
 import org.openbridge.app.engine.engine
@@ -147,11 +151,85 @@ class CompanionService : Service() {
                 when (followUp.onState(state)) {
                     SessionAction.UPDATE_NOTIFICATION -> updateNotification()
                     SessionAction.STOP -> stopNow()
+                    SessionAction.RECONNECT -> reconnectAfterBounce()
                 }
             }
         }
         observer = job
         job.start()
+        watchProxy()
+    }
+
+    // ------------------------------------------------------------------ the watch's proxy
+
+    private val watchdog = ProxyWatchdog()
+
+    /** The collector that feeds the watchdog, while the service is up. */
+    private var proxyWatcher: Job? = null
+
+    /** The job waiting for the watchdog's deadline; replaced whenever the deadline moves. */
+    private var proxyCheck: Job? = null
+
+    /** Said once per service, when the watchdog used its bounces and the watch still attaches nothing. */
+    private var proxyGaveUp = false
+
+    /**
+     * Feeds the proxy watchdog ([ProxyWatchdog]) with the session state and the proxy status, and keeps
+     * one timer on its deadline. The watchdog bounces the data-layer link when the watch is connected
+     * and never attaches its internet proxy.
+     */
+    private fun watchProxy() {
+        if (proxyWatcher != null) return
+        proxyWatcher = scope.launch {
+            combine(engine.connection.state, engine.proxy.status) { state, proxy ->
+                if (state is SessionState.Connected) watchdog.sessionUp() else watchdog.sessionDown()
+                if (proxy.kind == ProxyStatusKind.LISTENING) watchdog.listening() else watchdog.notListening()
+                if (proxy.activeSessions > 0) watchdog.proxySession()
+                watchdog.deadline()
+            }.collect { deadline ->
+                proxyCheck?.cancel()
+                proxyCheck = null
+                if (deadline == null) {
+                    noteWhenTheWatchdogGaveUp()
+                    return@collect
+                }
+                proxyCheck = launch {
+                    delay((deadline - System.currentTimeMillis()).coerceAtLeast(0L))
+                    if (watchdog.takeBounce()) bounceLink() else noteWhenTheWatchdogGaveUp()
+                }
+            }
+        }
+    }
+
+    private fun noteWhenTheWatchdogGaveUp() {
+        if (proxyGaveUp || !watchdog.gaveUp()) return
+        proxyGaveUp = true
+        engine.log.error(
+            "Internet: the watch still opens no proxy session after ${ProxyWatchdog.DEFAULT_MAX_BOUNCES} reconnects. " +
+                "Turn the watch's Bluetooth off and on, or restart the watch.",
+        )
+    }
+
+    /**
+     * Ends the data-layer session so that the watch sees a new link and starts its proxy again
+     * ([ProxyWatchdog]). The pause lets the watch drop its Bluetooth link first: it does so about half a
+     * second after the data-layer socket closes, and a session opened before that dies with the link.
+     */
+    private fun bounceLink() {
+        engine.log.error(
+            "Internet: the watch opened no proxy session in ${ProxyWatchdog.DEFAULT_GRACE_MILLIS / 1000} s. " +
+                "Reconnecting, so the watch restarts its proxy.",
+        )
+        followUp.bounceLink()
+    }
+
+    private fun reconnectAfterBounce() {
+        updateNotification()
+        scope.launch {
+            delay(BOUNCE_PAUSE_MILLIS)
+            if (stopping) return@launch
+            if (!engine.connection.startSession()) stopNow()
+        }
     }
 
     private fun stopNow() {
@@ -164,6 +242,10 @@ class CompanionService : Service() {
         engine.stopHealthCapture()
         observer?.cancel()
         observer = null
+        proxyWatcher?.cancel()
+        proxyWatcher = null
+        proxyCheck?.cancel()
+        proxyCheck = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -263,6 +345,9 @@ class CompanionService : Service() {
         const val EXTRA_ADDRESS = "address"
         const val EXTRA_TRANSFER_ACCOUNTS = "transferAccounts"
         private const val NOTIFICATION_ID = 1
+
+        /** Between the end of a bounced session and the next one: the watch drops its link about half a second later. */
+        private const val BOUNCE_PAUSE_MILLIS = 2_500L
 
         /** The running service, while there is one. */
         @Volatile

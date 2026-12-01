@@ -3,6 +3,7 @@ package org.openbridge.bridges
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -138,7 +139,7 @@ class AndroidMediaHostTest {
     fun artworkNamesAnAssetByTheHashOfItsImageAndTheHostHandsTheImageOver() {
         val image = byteArrayOf(1, 2, 3)
         val controller = FakeController(state().copy(artwork = image))
-        val host = AndroidMediaHost { controller }
+        val host = AndroidMediaHost { listOf(controller) }
 
         val info = host.sessions().single()
 
@@ -151,7 +152,7 @@ class AndroidMediaHostTest {
     @Test
     fun everyCommandReachesThePlayer() {
         val controller = FakeController(state())
-        val host = AndroidMediaHost { controller }
+        val host = AndroidMediaHost { listOf(controller) }
 
         assertTrue(host.apply("phone:org.example.player", MediaCommand.Play(false)))
         assertTrue(host.apply(null, MediaCommand.Play(true)))
@@ -174,9 +175,87 @@ class AndroidMediaHostTest {
     }
 
     @Test
+    fun theQueueGoesWithTheIndexOfItsCurrentItem() {
+        fun item(id: Long, title: String) = QueueItemInfo(id = id, title = title, subtitle = "Artist")
+        val queue = List(30) { item(100L + it, "Track ${it + 1}") }
+
+        val shown = toSessionInfo(state().copy(queue = queue, queueItemId = 104L))
+        assertEquals(4, shown.currentMediaItemIndex)
+        assertEquals(List(30) { "Track ${it + 1}" }, shown.queue.map { it.title })
+        assertEquals("Artist", shown.queue[0].subtitle)
+
+        // No item named by the playback state: nothing goes, and the watch shows the current track alone.
+        val none = toSessionInfo(state().copy(queue = queue, queueItemId = -1L))
+        assertNull(none.currentMediaItemIndex)
+        assertTrue(none.queue.isEmpty())
+
+        // A long queue is cut to a window around the current item, and the index follows.
+        val long = List(1000) { item(it.toLong(), "T$it") }
+        val (window, index) = queueWindow(state().copy(queue = long, queueItemId = 900L))
+        assertEquals(100, window.size)
+        assertEquals("T850", window.first().title)
+        assertEquals(50, index)
+        val nearTop = queueWindow(state().copy(queue = long, queueItemId = 3L))
+        assertEquals(0L, nearTop.first.first().id)
+        assertEquals(3, nearTop.second)
+    }
+
+    @Test
+    fun theSessionThatPlaysWinsOverTheOthers() {
+        // Resonus and YouTube both active and paused, 2026-11-29. Android's list puts YouTube first.
+        val resonus = FakeController(state(PlaybackState.STATE_PAUSED))
+        val youtube = FakeController(state(PlaybackState.STATE_PAUSED))
+        fun candidate(port: FakeController, playing: Boolean, lastChange: Long, rank: Int) =
+            SessionCandidate(port, playing, lastChange, rank)
+
+        // None plays: the one that changed last.
+        assertEquals(
+            resonus,
+            chooseSession(listOf(candidate(youtube, false, 10L, 0), candidate(resonus, false, 20L, 1))),
+        )
+        // YouTube starts: it wins, whatever changed last and wherever it sits in the list.
+        assertEquals(
+            youtube,
+            chooseSession(listOf(candidate(youtube, true, 30L, 0), candidate(resonus, false, 40L, 1))),
+        )
+        // Two play: the one that changed last.
+        assertEquals(
+            resonus,
+            chooseSession(listOf(candidate(youtube, true, 30L, 0), candidate(resonus, true, 50L, 1))),
+        )
+        // Nothing changed yet: Android's order.
+        assertEquals(youtube, chooseSession(listOf(candidate(youtube, false, 0L, 0), candidate(resonus, false, 0L, 1))))
+        assertNull(chooseSession(emptyList()))
+
+        assertTrue(isSessionPlaying(PlaybackState.STATE_PLAYING))
+        assertTrue(isSessionPlaying(PlaybackState.STATE_BUFFERING))
+        assertFalse(isSessionPlaying(PlaybackState.STATE_PAUSED))
+        assertFalse(isSessionPlaying(null))
+    }
+
+    @Test
+    fun everyActiveSessionGoesToTheWatchAndACommandFindsItsOwn() {
+        val first = FakeController(state().copy(artwork = byteArrayOf(1, 2, 3)))
+        val second = FakeController(state().copy(sessionId = "phone:org.youtube", packageName = "org.youtube", applicationLabel = "YouTube", artwork = byteArrayOf(9, 9)))
+        val host = AndroidMediaHost { listOf(first, second) }
+
+        val sessions = host.sessions()
+        assertEquals(listOf("phone:org.example.player", "phone:org.youtube"), sessions.map { it.sessionId })
+        assertEquals("YouTube", sessions[1].applicationLabel)
+        // Only the first session carries its art: one message holds everything.
+        assertNotNull(sessions[0].metadata?.artwork)
+        assertNull(sessions[1].metadata?.artwork)
+
+        assertTrue(host.apply("phone:org.youtube", MediaCommand.Play(true)))
+        assertEquals(listOf("play"), second.calls)
+        assertTrue(first.calls.isEmpty())
+        assertFalse(host.apply("phone:org.other", MediaCommand.Play(true)))
+    }
+
+    @Test
     fun aCommandForAnotherSessionOrWithoutASessionDoesNothing() {
         var current: MediaControllerPort? = null
-        val host = AndroidMediaHost { current }
+        val host = AndroidMediaHost { listOf(current) }
         assertFalse(host.apply(null, MediaCommand.Play(true)))
         assertTrue(host.sessions().isEmpty())
 
