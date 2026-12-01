@@ -819,7 +819,8 @@ What was seen:
 - Pixel, build `cb18e36b...` at 18:45: after the install the service reconnected, the run brought its
   chunk (953824 characters), saved as `1795974352554-10036-last.json`, and
   `Health Connect: 15 permission(s) missing, 1 chunk(s) wait` followed. The same with the builds at
-  18:48 and 19:12; each new chunk replaced the old one in the inbox.
+  18:48 and 19:12 and with the combined build of 19:21 (the media fixes of another thread merged in);
+  each new chunk replaced the old one in the inbox.
 - A private emulator (`obhealth_test`, image `system-images;android-36;google_apis;x86_64`, created for
   this and deleted after) with the chunk of 18:48 pushed into its inbox. The first request was refused
   (`E PermissionsActivity: App should support rationale intent, finishing!`), which gave the intent

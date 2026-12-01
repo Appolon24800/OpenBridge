@@ -81,6 +81,11 @@ the chunk: 150 steps, 115.0 m, 7.4 kcal. The week from Monday 23 November in Hea
 - The thread `t3/test-new-changes` installed its own build at 18:22:17 and at 19:08:49 between these;
   each of my installs replaced it. Its device panel session (`t3-dd12671e…`) held the Pixel from before
   18:46 on.
+- 19:21:28 `44469767…`, a combined build: the other thread's `t3/combined-queue-health` (main `d799347`,
+  the health branch at `8aaa293`, its media fixes) merged with this branch (`4a92c37` on the local branch
+  `t3/combined-queue-health-import`). Root tests and lint pass on that tree. It replaced `474be6bc…`,
+  which had no media fix of the other thread in it. Its run: `19:21:52 chunk 10065 saved (956137
+  characters, last of its run)`, then `15 permission(s) missing, 1 chunk(s) wait`.
 - Not done there: the grant, the write, and the check in Heartwood.
 
 ## Next
