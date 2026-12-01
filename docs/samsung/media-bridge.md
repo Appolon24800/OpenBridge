@@ -442,7 +442,7 @@ Test: `AndroidMediaHostTest.theSessionThatPlaysWinsOverTheOthers`.
 
 ### 7.1 All the active sessions go to the watch
 
-Added 2026-11-29 (19:25). The user remembered switching between the active players on the watch with
+Added 2026-11-29 (19:08). The user remembered switching between the active players on the watch with
 the stock phone. The update takes a list of sessions and every command names its session, and the
 watch's media app builds one watch session per package of the list (`R3/f`: "Creating new session
 for package"). OpenBridge sent one.
