@@ -46,6 +46,8 @@ class AndroidProxyLifecycle(
                 servers.forEach { it.stop() }
                 relay.close()
             }
+
+            override fun networkChanged() = relay.networkChanged()
         }
     }
 }

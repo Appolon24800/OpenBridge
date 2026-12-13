@@ -17,7 +17,10 @@ package org.openbridge.app.engine
  * the watch stops its idle proxy at once and drops the link, and the next link starts the proxy. The
  * watchdog asks for that once the data-layer session and the proxy listener have both been up for
  * [graceMillis] with no proxy session accepted since the session came up. It asks at most
- * [maxBounces] times per run, so a watch that never dials for its own reasons is left alone.
+ * [maxBounces] times in a row, so a watch that never dials for its own reasons is left alone. A proxy
+ * session gives the bounces back: the stuck state can come again with any later link, and the
+ * companion service runs for days. Until 2026-12-13 the two bounces were for the whole run of the
+ * service, so after the second stuck link of a run the watch stayed without internet.
  *
  * No Android classes; the companion service feeds it the session state and the proxy status.
  */
@@ -62,6 +65,7 @@ class ProxyWatchdog(
     /** The relay accepted a proxy session from the watch. */
     fun proxySession() {
         proxyAttached = true
+        bounces = 0
     }
 
     /** When a bounce becomes due, in ms, or null when none is pending. */

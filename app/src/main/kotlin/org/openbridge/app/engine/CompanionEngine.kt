@@ -275,9 +275,11 @@ class CompanionEngine(context: Context) {
         }
         // A change of the phone's media session goes to the watch, 250 ms after the last of a burst.
         scope.launch { media.media.drop(1).collect { scheduleMediaPush() } }
-        // Every frame, both directions, in the testserver's two-line console format.
+        // Every frame, both directions, in the testserver's two-line console format, while the developer
+        // switch for frames is on.
         session.addFrameListener(
             FrameListener { e ->
+                if (!developer.frameDumps.value) return@FrameListener
                 val kind = if (e.direction == FrameDirection.TX) LogKind.OUT else LogKind.IN
                 log.log(kind, e.headerLine(HEX_CAP) + "\n    " + e.describe().take(DESCRIBE_CAP))
             },

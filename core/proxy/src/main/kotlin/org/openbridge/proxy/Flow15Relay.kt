@@ -9,12 +9,15 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -59,8 +62,16 @@ public sealed interface Flow15RelayEvent {
 
 /** Production socket factory for the phone's default network. */
 public object DefaultFlow15SocketFactory : Flow15SocketFactory {
+    /** A watch app gives up long before the system's own limit of about two minutes. */
+    public const val CONNECT_TIMEOUT_MILLIS: Int = 30_000
+
     override fun openTcp(ip: String, port: Int): Socket = Socket().also {
-        it.connect(InetSocketAddress(ip, port))
+        try {
+            it.connect(InetSocketAddress(ip, port), CONNECT_TIMEOUT_MILLIS)
+        } catch (error: IOException) {
+            it.close()
+            throw error
+        }
     }
 
     override fun openUdp(): DatagramSocket = DatagramSocket()
@@ -85,13 +96,17 @@ public data class Flow15RelayConfig(
      * A lost Bluetooth link ends the socket by itself, and [Flow15Relay.close] ends every session.
      */
     val idleTimeoutMillis: Long? = null,
-    val workerThreads: Int = 8,
+    /**
+     * Closes a UDP flow (one watch source and one destination) after this long without a datagram in
+     * either direction. The watch sends each DNS query from a new source port, so flows must expire.
+     */
+    val udpIdleMillis: Long = 60_000,
 ) {
     init {
         require(maxSessions > 0)
         require(maxFrameSize >= 1)
         require(idleTimeoutMillis == null || idleTimeoutMillis > 0)
-        require(workerThreads > 0)
+        require(udpIdleMillis in 1..Int.MAX_VALUE)
     }
 }
 
@@ -101,6 +116,12 @@ public data class Flow15RelayConfig(
  *
  * [start] owns a [ServerSocket] from [serverSocketFactory]. For Android, use [accept] from
  * `Flow15AndroidServer` instead. A malformed peer is closed without stopping other peers.
+ *
+ * Every blocking read (the watch's socket, each TCP stream, each UDP flow) has its own thread, and the
+ * pool grows with them. The pool had eight threads until 2026-12-13: the watch's open connections and
+ * its DNS flows, which never ended, filled it within minutes, and from then on no reply reached the
+ * watch until the Bluetooth link dropped. Connects and writes to the network run on the stream's own
+ * serial queue, so a slow server holds back only its stream, not the watch's socket.
  */
 public class Flow15Relay(
     private val serverSocketFactory: Flow15ServerSocketFactory? = null,
@@ -112,7 +133,7 @@ public class Flow15Relay(
     private val closed = AtomicBoolean(false)
     private val sessionIds = AtomicInteger()
     private val relayedBytesCounter = AtomicLong()
-    private val executor: ExecutorService = Executors.newFixedThreadPool(config.workerThreads)
+    private val executor: ExecutorService = Executors.newCachedThreadPool(DaemonThreads)
     private val sessions = ConcurrentHashMap<Int, PeerSession>()
     private val readTimeoutNanos: Long? = config.idleTimeoutMillis?.let(TimeUnit.MILLISECONDS::toNanos)
 
@@ -190,6 +211,23 @@ public class Flow15Relay(
         return true
     }
 
+    /**
+     * Sends the phone's network state again to every session that has had one, when it changed. The stock
+     * phone does this on each change of its default network; without it the watch keeps the state of the
+     * moment its proxy attached (for example DISCONNECTED when the phone had no network then).
+     */
+    public fun networkChanged() {
+        if (closed.get()) return
+        try {
+            executor.execute {
+                val state = networkState()
+                sessions.values.forEach { it.networkChanged(state) }
+            }
+        } catch (_: RejectedExecutionException) {
+            // Closing.
+        }
+    }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         readTimeouts?.shutdownNow()
@@ -211,10 +249,13 @@ public class Flow15Relay(
     ) : Closeable {
         private val sessionClosed = AtomicBoolean(false)
         private val outputLock = Any()
-        private val tcp = ConcurrentHashMap<Long, Socket>()
-        private val udp = ConcurrentHashMap<UdpKey, DatagramSocket>()
+        private val tcp = ConcurrentHashMap<Long, TcpStream>()
+        private val udp = ConcurrentHashMap<UdpKey, UdpFlow>()
         private val tasks = ConcurrentHashMap.newKeySet<Future<*>>()
         @Volatile private var readStartedAt: Long? = null
+
+        /** The last network state sent to the watch, or null before the first. Guarded by [outputLock]. */
+        private var sentNetworkState: ActiveNetworkState? = null
 
         fun run() {
             try {
@@ -254,15 +295,29 @@ public class Flow15Relay(
             if (now - startedAt >= timeout) close()
         }
 
+        /** Sends [state] if the watch has had a state and this one differs. */
+        fun networkChanged(state: ActiveNetworkState) {
+            synchronized(outputLock) {
+                val sent = sentNetworkState ?: return
+                if (sent != state) sendNetworkState(state)
+            }
+        }
+
         private fun dispatch(message: Flow15Message) {
             when (message) {
                 is HandshakeStart -> send(Flow15Codec.handshakeAck())
                 is HandshakeDone -> sendNetworkState()
                 is TcpOpen -> openTcp(message)
-                is TcpWrite -> writeTcp(message)
-                is TcpClose -> closeTcp(message.streamId)
-                is UdpDatagram -> sendUdp(message)
-                is UdpV2Datagram -> sendUdpV2(message)
+                is TcpWrite -> tcp[message.streamId]?.write(message.payload)
+                is TcpClose -> tcp[message.streamId]?.closeFromWatch()
+                is UdpDatagram -> sendUdp(
+                    UdpKey(message.ip, message.port, "", 0, 0),
+                    message.payload,
+                ) { UdpDatagramFailure(message.ip, message.port, message.payload) }
+                is UdpV2Datagram -> sendUdp(
+                    UdpKey(message.dstIp, message.dstPort, message.srcIp, message.srcPort, message.x),
+                    message.payload,
+                ) { UdpV2Failure(message.srcIp, message.srcPort, message.dstIp, message.dstPort, message.payload) }
                 is Ping -> send(Flow15Codec.encode(message))
                 is PullRequest -> sendPullData(message)
                 is PushRequest, is PushData, is PackageName, is Ack,
@@ -271,104 +326,196 @@ public class Flow15Relay(
             }
         }
 
-        private fun sendNetworkState() = send(Flow15Codec.encode(networkState()))
+        private fun sendNetworkState(state: ActiveNetworkState = networkState()) {
+            synchronized(outputLock) {
+                sentNetworkState = state
+                send(Flow15Codec.encode(state))
+            }
+        }
 
         private fun openTcp(message: TcpOpen) {
-            if (tcp.size >= config.maxSessions) return
-            try {
-                val socket = socketFactory.openTcp(message.dstIp, message.dstPort)
-                socket.tcpNoDelay = true
-                tcp[message.streamId] = socket
-                launch {
-                    val buffer = ByteArray(16 * 1024)
-                    try {
-                        while (!sessionClosed.get()) {
-                            val n = socket.getInputStream().read(buffer)
-                            if (n < 0) break
-                            if (n > 0) {
-                                countRelayedBytes(n)
-                                send(Flow15Codec.encode(TcpWrite(message.streamId, buffer.copyOf(n))))
-                            }
-                        }
-                    } catch (_: IOException) {
-                        // The watch receives close when the phone-side socket ends.
-                    } finally {
-                        tcp.remove(message.streamId)
-                        closeQuietly(socket)
-                        send(Flow15Codec.encode(TcpClose(message.streamId)))
-                    }
-                }
-            } catch (_: IOException) {
+            if (tcp.size >= config.maxSessions) {
                 send(Flow15Codec.encode(TcpClose(message.streamId)))
+                return
+            }
+            val stream = TcpStream(message)
+            // A reused id replaces its old stream; the watch has already let go of that one.
+            tcp.put(message.streamId, stream)?.abort()
+            stream.connect()
+        }
+
+        /**
+         * One TCP stream. The connect and the writes run in order on a serial queue off the watch's
+         * reading thread; a reader thread carries the server's bytes back. The watch gets one TCP_CLOSE
+         * when the stream ends, whichever side ended it.
+         */
+        private inner class TcpStream(private val open: TcpOpen) {
+            private val streamId = open.streamId
+            private val ops = ConcurrentLinkedQueue<() -> Unit>()
+            private val draining = AtomicBoolean(false)
+            private val finished = AtomicBoolean(false)
+            @Volatile private var socket: Socket? = null
+
+            fun connect() = enqueue {
+                val opened = try {
+                    socketFactory.openTcp(open.dstIp, open.dstPort)
+                } catch (_: IOException) {
+                    finish()
+                    return@enqueue
+                }
+                socket = opened
+                if (finished.get() || sessionClosed.get()) {
+                    closeQuietly(opened)
+                    return@enqueue
+                }
+                try {
+                    opened.tcpNoDelay = true
+                } catch (_: SocketException) {
+                }
+                launch { readFromServer(opened) }
+            }
+
+            fun write(payload: ByteArray) = enqueue {
+                val opened = socket ?: return@enqueue
+                try {
+                    opened.getOutputStream().write(payload)
+                    opened.getOutputStream().flush()
+                    countRelayedBytes(payload.size)
+                    send(Flow15Codec.encode(Ack(streamId)))
+                } catch (_: IOException) {
+                    finish()
+                }
+            }
+
+            /** The watch closed the stream. Writes it sent before still go out first. */
+            fun closeFromWatch() = enqueue { finish() }
+
+            /** Ends the stream without telling the watch: the session is closing or the id was reused. */
+            fun abort() {
+                if (!finished.compareAndSet(false, true)) return
+                ops.clear()
+                closeQuietly(socket)
+            }
+
+            private fun readFromServer(opened: Socket) {
+                val buffer = ByteArray(16 * 1024)
+                try {
+                    while (!sessionClosed.get() && !finished.get()) {
+                        val n = opened.getInputStream().read(buffer)
+                        if (n < 0) break
+                        if (n > 0) {
+                            countRelayedBytes(n)
+                            send(Flow15Codec.encode(TcpWrite(streamId, buffer.copyOf(n))))
+                        }
+                    }
+                } catch (_: IOException) {
+                    // The stream ended on the phone's side or was closed by the watch.
+                } finally {
+                    finish()
+                }
+            }
+
+            private fun finish() {
+                if (!finished.compareAndSet(false, true)) return
+                ops.clear()
+                tcp.remove(streamId, this)
+                closeQuietly(socket)
+                send(Flow15Codec.encode(TcpClose(streamId)))
+            }
+
+            private fun enqueue(op: () -> Unit) {
+                if (finished.get()) return
+                ops += op
+                schedule()
+            }
+
+            private fun schedule() {
+                if (!draining.compareAndSet(false, true)) return
+                try {
+                    executor.execute(::drain)
+                } catch (_: RejectedExecutionException) {
+                    draining.set(false)
+                }
+            }
+
+            private fun drain() {
+                while (true) {
+                    while (true) {
+                        val op = ops.poll() ?: break
+                        if (!finished.get()) op()
+                    }
+                    draining.set(false)
+                    // An op added after the last poll and before the flag dropped has no drain yet.
+                    if (ops.isEmpty() || !draining.compareAndSet(false, true)) return
+                }
             }
         }
 
-        private fun writeTcp(message: TcpWrite) {
-            val socket = tcp[message.streamId] ?: return
-            try {
-                socket.getOutputStream().write(message.payload)
-                socket.getOutputStream().flush()
-                countRelayedBytes(message.payload.size)
-                send(Flow15Codec.encode(Ack(message.streamId)))
-            } catch (_: IOException) {
-                closeTcp(message.streamId)
+        /** One UDP flow: a phone socket connected to one destination, for one watch source. */
+        private inner class UdpFlow(private val key: UdpKey, val socket: DatagramSocket) {
+            @Volatile var lastActivity: Long = System.nanoTime()
+
+            fun receive(fallbackIp: String) {
+                val buffer = ByteArray(65_535)
+                val idleNanos = TimeUnit.MILLISECONDS.toNanos(config.udpIdleMillis)
+                try {
+                    socket.soTimeout = config.udpIdleMillis.toInt()
+                    while (!sessionClosed.get()) {
+                        val packet = DatagramPacket(buffer, buffer.size)
+                        try {
+                            socket.receive(packet)
+                        } catch (_: SocketTimeoutException) {
+                            if (System.nanoTime() - lastActivity >= idleNanos) break
+                            continue
+                        }
+                        lastActivity = System.nanoTime()
+                        val payload = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
+                        countRelayedBytes(payload.size)
+                        val from = packet.address.hostAddress ?: fallbackIp
+                        if (key.sourcePort == 0) {
+                            send(Flow15Codec.encode(UdpDatagram(from, packet.port, payload)))
+                        } else {
+                            send(Flow15Codec.encode(UdpV2Datagram(
+                                key.sourceIp, key.sourcePort, from, packet.port, key.x, payload,
+                            )))
+                        }
+                    }
+                } catch (_: IOException) {
+                    // UDP peer disappeared or session closed.
+                } finally {
+                    udp.remove(key, this)
+                    closeQuietly(socket)
+                }
             }
         }
 
-        private fun closeTcp(streamId: Long) {
-            tcp.remove(streamId)?.let(::closeQuietly)
-        }
-
-        private fun sendUdp(message: UdpDatagram) {
-            val key = UdpKey(message.ip, message.port, "", 0, 0)
-            val socket = udp.getOrPut(key) { openUdp(key, message.ip, message.port) ?: return }
-            try {
-                socket.send(DatagramPacket(message.payload, message.payload.size, InetSocketAddress(message.ip, message.port)))
-                countRelayedBytes(message.payload.size)
-            } catch (_: IOException) {
-                send(Flow15Codec.encode(UdpDatagramFailure(message.ip, message.port, message.payload)))
+        private fun sendUdp(key: UdpKey, payload: ByteArray, failure: () -> Flow15Message) {
+            val packet = DatagramPacket(payload, payload.size, InetSocketAddress(key.destinationIp, key.destinationPort))
+            // A flow that has just expired is closed under us; one new flow is tried before failing.
+            repeat(2) {
+                val flow = udp[key] ?: openUdp(key) ?: return send(Flow15Codec.encode(failure()))
+                try {
+                    flow.socket.send(packet)
+                    flow.lastActivity = System.nanoTime()
+                    countRelayedBytes(payload.size)
+                    return
+                } catch (_: IOException) {
+                    udp.remove(key, flow)
+                    closeQuietly(flow.socket)
+                }
             }
+            send(Flow15Codec.encode(failure()))
         }
 
-        private fun sendUdpV2(message: UdpV2Datagram) {
-            val key = UdpKey(message.dstIp, message.dstPort, message.srcIp, message.srcPort, message.x)
-            val socket = udp.getOrPut(key) { openUdp(key, message.dstIp, message.dstPort) ?: return }
-            try {
-                socket.send(DatagramPacket(message.payload, message.payload.size, InetSocketAddress(message.dstIp, message.dstPort)))
-                countRelayedBytes(message.payload.size)
-            } catch (_: IOException) {
-                send(Flow15Codec.encode(UdpV2Failure(message.srcIp, message.srcPort, message.dstIp, message.dstPort, message.payload)))
-            }
-        }
-
-        private fun openUdp(key: UdpKey, ip: String, port: Int): DatagramSocket? {
+        private fun openUdp(key: UdpKey): UdpFlow? {
+            if (udp.size >= config.maxSessions) return null
             return try {
                 val socket = socketFactory.openUdp()
-                socket.connect(InetSocketAddress(ip, port))
-                launch {
-                    val buffer = ByteArray(65_535)
-                    try {
-                        while (!sessionClosed.get()) {
-                            val packet = DatagramPacket(buffer, buffer.size)
-                            socket.receive(packet)
-                            val payload = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
-                            countRelayedBytes(payload.size)
-                            if (key.sourcePort == 0) {
-                                send(Flow15Codec.encode(UdpDatagram(packet.address.hostAddress ?: ip, packet.port, payload)))
-                            } else {
-                                send(Flow15Codec.encode(UdpV2Datagram(
-                                    key.sourceIp, key.sourcePort, packet.address.hostAddress ?: ip, packet.port, key.x, payload,
-                                )))
-                            }
-                        }
-                    } catch (_: IOException) {
-                        // UDP peer disappeared or session closed.
-                    } finally {
-                        udp.remove(key)
-                        closeQuietly(socket)
-                    }
-                }
-                socket
+                socket.connect(InetSocketAddress(key.destinationIp, key.destinationPort))
+                val flow = UdpFlow(key, socket)
+                udp[key] = flow
+                launch { flow.receive(key.destinationIp) }
+                flow
             } catch (_: IOException) {
                 null
             }
@@ -396,23 +543,26 @@ public class Flow15Relay(
         }
 
         private fun launch(block: () -> Unit) {
-            tasks += executor.submit {
-                try {
-                    block()
-                } finally {
-                    tasks.removeIf { it.isDone }
+            try {
+                tasks += executor.submit {
+                    try {
+                        block()
+                    } finally {
+                        tasks.removeIf { it.isDone }
+                    }
                 }
+            } catch (_: RejectedExecutionException) {
+                close()
             }
         }
 
         override fun close() {
             if (!sessionClosed.compareAndSet(false, true)) return
-            tcp.values.forEach(::closeQuietly)
-            udp.values.forEach(::closeQuietly)
+            tcp.values.forEach { it.abort() }
+            udp.values.forEach { closeQuietly(it.socket) }
             tasks.forEach { it.cancel(true) }
             closeQuietly(peer)
         }
-
     }
 
     private fun closeQuietly(closeable: Closeable?) {
@@ -430,5 +580,12 @@ public class Flow15Relay(
 
     private fun emit(event: Flow15RelayEvent) {
         runCatching { eventListener?.invoke(event) }
+    }
+
+    private object DaemonThreads : ThreadFactory {
+        private val count = AtomicInteger()
+
+        override fun newThread(task: Runnable): Thread =
+            Thread(task, "openbridge-proxy-${count.incrementAndGet()}").apply { isDaemon = true }
     }
 }

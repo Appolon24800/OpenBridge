@@ -23,6 +23,9 @@ interface ProxyLifecycle {
     fun start()
 
     fun stop()
+
+    /** The phone's default network changed: the relay tells the watch. */
+    fun networkChanged() {}
 }
 
 /**
@@ -42,13 +45,16 @@ class ProxyController(
     /** The same lines also go to Android's log, tag "Flow15Proxy", for `adb logcat`. */
     private val logcat: (error: Boolean, message: String) -> Unit = { _, _ -> },
     private val clock: () -> Long = System::currentTimeMillis,
-    private val persistIntervalMillis: Long = 2_000L,
+    private val persistIntervalMillis: Long = 30_000L,
+    /** The byte counter reaches [status] at most this often; session events always do. */
+    private val publishIntervalMillis: Long = 1_000L,
 ) {
     private val lock = Any()
     private var lifecycle: ProxyLifecycle? = null
     private var serviceUp = false
     private var current = ProxyStatus(ProxyStatusKind.DISABLED, relayedBytes = store.getLong(KEY_RELAYED_BYTES, 0L))
     private var lastPersist = Long.MIN_VALUE
+    private var lastBytesPublish = Long.MIN_VALUE
 
     private val _enabled = MutableStateFlow(store.getBoolean(KEY_PROXY_ENABLED, true))
     /** The switch. The listener runs while the service is up and this is on. */
@@ -63,7 +69,10 @@ class ProxyController(
 
     /** From the engine's network monitor while the companion service is up. */
     fun networkChanged(network: ActiveNetworkState?) {
+        val changed = _network.value != network
         _network.value = network
+        if (!changed || network == null) return
+        synchronized(lock) { runCatching { lifecycle?.networkChanged() } }
     }
 
     fun setEnabled(value: Boolean) {
@@ -150,6 +159,9 @@ class ProxyController(
                         store.putLong(KEY_RELAYED_BYTES, total)
                         lastPersist = now
                     }
+                    // Each relayed chunk is an event; the screens and the watchdog need about one a second.
+                    if (lastBytesPublish != Long.MIN_VALUE && now - lastBytesPublish < publishIntervalMillis) return
+                    lastBytesPublish = now
                 }
             }
             _status.value = current

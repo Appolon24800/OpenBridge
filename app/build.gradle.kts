@@ -13,12 +13,16 @@ android {
         applicationId = "org.openbridge"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildTypes {
         release {
+            // Signed with the debug key of the machine that builds it (the Ubuntu VM for the GitHub
+            // releases), so that a release installs over the debug builds on the Pixel without an
+            // uninstall. User decision of 2026-12-13.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

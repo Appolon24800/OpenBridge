@@ -316,11 +316,13 @@ public class SessionManager(
             setState(run, SessionState.Connected(target, session, remote.id, remote))
             log(Level.INFO, "Handshake complete with node ${remote.id} (\"${remote.name}\")", null)
 
-            // Phase 2: established until the link drops or we are told to stop.
+            // Phase 2: established until the link drops or we are told to stop. The thread sleeps until
+            // an event arrives; requestStop() puts Event.Stop in the queue (after setting `stopped`, and
+            // this run set `events` before reading `stopped`), so no timed wake-up is needed.
             while (true) {
                 if (run.stopped) return stopGracefully(conn)
-                when (val event = events.poll(POLL_MS, TimeUnit.MILLISECONDS)) {
-                    null, is Event.Handshake -> Unit
+                when (val event = events.take()) {
+                    is Event.Handshake -> Unit
                     is Event.Disconnected -> return Outcome.Dropped(
                         "Link lost: ${describe(event.cause)}",
                         event.cause,

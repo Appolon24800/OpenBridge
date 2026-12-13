@@ -97,4 +97,24 @@ class ProxyWatchdogTest {
         two.proxySession()
         assertFalse("a watch that attaches after all is not given up on", two.gaveUp())
     }
+
+    @Test
+    fun anAttachedProxyGivesTheBouncesBack() {
+        val two = ProxyWatchdog(graceMillis = 1_000L, maxBounces = 2, clock = { now })
+        two.listening()
+        repeat(3) { round ->
+            two.sessionUp()
+            now += 1_000L
+            assertTrue("first bounce of stuck link $round", two.takeBounce())
+            two.sessionDown()
+            two.sessionUp()
+            now += 1_000L
+            assertTrue("second bounce of stuck link $round", two.takeBounce())
+            two.sessionDown()
+            // The watch attaches on the next link, which later goes stuck again.
+            two.sessionUp()
+            two.proxySession()
+            two.sessionDown()
+        }
+    }
 }

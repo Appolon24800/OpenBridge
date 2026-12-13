@@ -23,6 +23,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.openbridge.app.OpenBridgeApp
 import org.openbridge.app.R
@@ -170,7 +172,7 @@ class CompanionService : Service() {
     /** The job waiting for the watchdog's deadline; replaced whenever the deadline moves. */
     private var proxyCheck: Job? = null
 
-    /** Said once per service, when the watchdog used its bounces and the watch still attaches nothing. */
+    /** Said once each time the watchdog uses its bounces and the watch still attaches nothing. */
     private var proxyGaveUp = false
 
     /**
@@ -181,10 +183,17 @@ class CompanionService : Service() {
     private fun watchProxy() {
         if (proxyWatcher != null) return
         proxyWatcher = scope.launch {
-            combine(engine.connection.state, engine.proxy.status) { state, proxy ->
+            // Only what the watchdog reads; the byte counter changes the status many times a second.
+            val proxyState = engine.proxy.status
+                .map { ProxyWatch(listening = it.kind == ProxyStatusKind.LISTENING, attached = it.activeSessions > 0) }
+                .distinctUntilChanged()
+            combine(engine.connection.state, proxyState) { state, proxy ->
                 if (state is SessionState.Connected) watchdog.sessionUp() else watchdog.sessionDown()
-                if (proxy.kind == ProxyStatusKind.LISTENING) watchdog.listening() else watchdog.notListening()
-                if (proxy.activeSessions > 0) watchdog.proxySession()
+                if (proxy.listening) watchdog.listening() else watchdog.notListening()
+                if (proxy.attached) {
+                    watchdog.proxySession()
+                    proxyGaveUp = false
+                }
                 watchdog.deadline()
             }.collect { deadline ->
                 proxyCheck?.cancel()
@@ -367,3 +376,6 @@ class CompanionService : Service() {
         }
     }
 }
+
+/** The part of the proxy status that the watchdog reads. */
+private data class ProxyWatch(val listening: Boolean, val attached: Boolean)

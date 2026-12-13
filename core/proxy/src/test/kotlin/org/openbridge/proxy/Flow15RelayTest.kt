@@ -175,6 +175,190 @@ class Flow15RelayTest {
         assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS))
     }
 
+    @Test
+    fun manyDnsQueriesAndOpenStreamsDoNotStallTheSession() {
+        // The watch resolves names itself and sends each query from its own source port, and its apps keep
+        // connections open. Each of them holds a receiving thread on the phone. With a fixed pool of eight
+        // workers, the ninth stopped the relay from reading any reply (no internet until the link dropped).
+        val dns = DatagramSocket(0)
+        resources += AutoCloseable { dns.close() }
+        val dnsServer = Executors.newSingleThreadExecutor()
+        resources += AutoCloseable { dnsServer.shutdownNow() }
+        dnsServer.submit {
+            val buffer = ByteArray(512)
+            while (!dns.isClosed) {
+                val request = DatagramPacket(buffer, buffer.size)
+                dns.receive(request)
+                dns.send(DatagramPacket(request.data.copyOf(request.length), request.length, request.address, request.port))
+            }
+        }
+        val echo = ServerSocket(0)
+        resources += AutoCloseable { echo.close() }
+        val echoServer = Executors.newCachedThreadPool()
+        resources += AutoCloseable { echoServer.shutdownNow() }
+        echoServer.submit {
+            while (!echo.isClosed) {
+                val socket = echo.accept()
+                resources += AutoCloseable { socket.close() }
+                echoServer.submit {
+                    val buffer = ByteArray(64)
+                    while (true) {
+                        val n = socket.getInputStream().read(buffer)
+                        if (n < 0) break
+                        socket.getOutputStream().write(buffer, 0, n)
+                        socket.getOutputStream().flush()
+                    }
+                }
+            }
+        }
+        val relay = newRelay()
+        Socket("127.0.0.1", relayPort(relay)).use { watch ->
+            watch.soTimeout = 3_000
+            val frames = FrameReader(watch.getInputStream())
+            val output = watch.getOutputStream()
+            // Long-lived connections, as the watch's push channel and its apps keep.
+            for (stream in 1L..10L) {
+                send(output, TcpOpen(stream, "127.0.0.1", echo.localPort, 0))
+                send(output, TcpWrite(stream, byteArrayOf(stream.toByte())))
+                val (ack, echoed) = frames.ackAndWrite()
+                assertEquals(Ack(stream), ack)
+                assertEquals(stream, echoed.streamId)
+            }
+            for (port in 40_000 until 40_020) {
+                val query = "q$port".toByteArray()
+                send(output, UdpV2Datagram("10.0.0.2", port, "127.0.0.1", dns.localPort, 0, query))
+                val reply = frames.next() as UdpV2Datagram
+                assertEquals(port, reply.srcPort)
+                assertArrayEquals(query, reply.payload)
+            }
+        }
+    }
+
+    @Test
+    fun aSlowConnectDoesNotHoldBackOtherStreams() {
+        // A TCP open to an address that does not answer must not stop the session from reading the watch.
+        val echo = ServerSocket(0)
+        resources += AutoCloseable { echo.close() }
+        val echoServer = Executors.newSingleThreadExecutor()
+        resources += AutoCloseable { echoServer.shutdownNow() }
+        echoServer.submit {
+            echo.accept().use { socket ->
+                val bytes = socket.getInputStream().readNBytes(2)
+                socket.getOutputStream().write(bytes)
+                socket.getOutputStream().flush()
+                socket.getInputStream().read()
+            }
+        }
+        val unblock = java.util.concurrent.CountDownLatch(1)
+        resources += AutoCloseable { unblock.countDown() }
+        val factory = object : Flow15SocketFactory {
+            override fun openTcp(ip: String, port: Int): Socket {
+                if (port == 9) {
+                    unblock.await(10, TimeUnit.SECONDS)
+                    throw IOException("connect timed out")
+                }
+                return DefaultFlow15SocketFactory.openTcp(ip, port)
+            }
+
+            override fun openUdp(): DatagramSocket = DefaultFlow15SocketFactory.openUdp()
+        }
+        val server = ServerSocket(0)
+        resources += AutoCloseable { server.close() }
+        val relay = Flow15Relay(serverSocketFactory = Flow15ServerSocketFactory { server }, socketFactory = factory)
+        resources += AutoCloseable { relay.close() }
+        relay.start()
+        Socket("127.0.0.1", server.localPort).use { watch ->
+            watch.soTimeout = 3_000
+            val frames = FrameReader(watch.getInputStream())
+            val output = watch.getOutputStream()
+            send(output, TcpOpen(1, "192.0.2.1", 9, 0))
+            send(output, TcpOpen(2, "127.0.0.1", echo.localPort, 0))
+            send(output, TcpWrite(2, "hi".toByteArray()))
+            val (ack, echoed) = frames.ackAndWrite()
+            assertEquals(Ack(2), ack)
+            assertEquals(2, echoed.streamId)
+            assertArrayEquals("hi".toByteArray(), echoed.payload)
+            unblock.countDown()
+            assertEquals(TcpClose(1), frames.next())
+        }
+    }
+
+    @Test
+    fun aRefusedOpenIsClosedOnTheWatch() {
+        val server = ServerSocket(0)
+        resources += AutoCloseable { server.close() }
+        val relay = Flow15Relay(
+            serverSocketFactory = Flow15ServerSocketFactory { server },
+            config = Flow15RelayConfig(maxSessions = 1),
+        )
+        resources += AutoCloseable { relay.close() }
+        relay.start()
+        val echo = ServerSocket(0)
+        resources += AutoCloseable { echo.close() }
+        Socket("127.0.0.1", server.localPort).use { watch ->
+            watch.soTimeout = 3_000
+            val frames = FrameReader(watch.getInputStream())
+            send(watch.getOutputStream(), TcpOpen(1, "127.0.0.1", echo.localPort, 0))
+            send(watch.getOutputStream(), TcpOpen(2, "127.0.0.1", echo.localPort, 0))
+            assertEquals(TcpClose(2), frames.next())
+        }
+    }
+
+    @Test
+    fun aChangeOfThePhoneNetworkReachesTheWatch() {
+        val network = java.util.concurrent.atomic.AtomicReference(ActiveNetworkState(-1, 0))
+        val server = ServerSocket(0)
+        resources += AutoCloseable { server.close() }
+        val relay = Flow15Relay(serverSocketFactory = Flow15ServerSocketFactory { server }, networkState = { network.get() })
+        resources += AutoCloseable { relay.close() }
+        relay.start()
+        Socket("127.0.0.1", server.localPort).use { watch ->
+            watch.soTimeout = 3_000
+            val frames = FrameReader(watch.getInputStream())
+            val output = watch.getOutputStream()
+            send(output, HandshakeStart(1, byteArrayOf()))
+            assertTrue(frames.next() is HandshakeAck)
+            send(output, HandshakeDone(0, byteArrayOf()))
+            assertEquals(ActiveNetworkState(-1, 0), frames.next())
+
+            relay.networkChanged()
+            network.set(ActiveNetworkState(1, 0))
+            relay.networkChanged()
+            relay.networkChanged()
+            send(output, Ping(3))
+            // The unchanged state is not sent, and the new one is sent once.
+            val next = listOf(frames.next(), frames.next())
+            assertEquals(listOf(ActiveNetworkState(1, 0), Ping(3)).toSet(), next.toSet())
+        }
+    }
+
+    /** Reads frames one at a time from one decoder, so that frames that arrive together are all kept. */
+    private class FrameReader(private val input: java.io.InputStream) {
+        private val decoder = Flow15StreamDecoder(Flow15Direction.PHONE_TO_WATCH)
+        private val pending = ArrayDeque<Flow15Message>()
+
+        fun next(): Flow15Message {
+            val bytes = ByteArray(16 * 1024)
+            while (pending.isEmpty()) {
+                val count = input.read(bytes)
+                if (count < 0) throw IOException("peer closed before frame")
+                decoder.feed(bytes.copyOf(count)).forEach {
+                    when (it) {
+                        is Flow15ParseEvent.Error -> throw it.error
+                        is Flow15ParseEvent.Message -> pending += it.frame.message
+                    }
+                }
+            }
+            return pending.removeFirst()
+        }
+
+        /** The phone's ack of a write and the echo of it, which can arrive in either order. */
+        fun ackAndWrite(): Pair<Ack, TcpWrite> {
+            val two = listOf(next(), next())
+            return two.filterIsInstance<Ack>().single() to two.filterIsInstance<TcpWrite>().single()
+        }
+    }
+
     private fun newRelay(): Flow15Relay {
         val server = ServerSocket(0)
         resources += AutoCloseable { server.close() }

@@ -60,6 +60,11 @@ class ProxyControllerTest {
     private class FakeLifecycle : ProxyLifecycle {
         val starts = AtomicInteger()
         val stops = AtomicInteger()
+        val networkChanges = AtomicInteger()
+        override fun networkChanged() {
+            networkChanges.incrementAndGet()
+        }
+
         override fun start() {
             starts.incrementAndGet()
         }
@@ -216,6 +221,22 @@ class ProxyControllerTest {
         assertEquals(ActiveNetworkState(1, 0), rig.controller.network.value)
         rig.controller.networkChanged(null)
         assertNull(rig.controller.network.value)
+    }
+
+    @Test
+    fun aNetworkChangeReachesTheRunningListenerOnce() {
+        val fake = FakeLifecycle()
+        val rig = Rig(fake)
+        rig.controller.networkChanged(ActiveNetworkState(1, 0))
+        assertEquals("no listener yet", 0, fake.networkChanges.get())
+
+        rig.controller.serviceStarted()
+        rig.controller.networkChanged(ActiveNetworkState(1, 0))
+        assertEquals("the same network again is not a change", 0, fake.networkChanges.get())
+        rig.controller.networkChanged(ActiveNetworkState(0, 1))
+        assertEquals(1, fake.networkChanges.get())
+        rig.controller.networkChanged(null)
+        assertEquals("an unknown network is not sent", 1, fake.networkChanges.get())
     }
 
     @Test

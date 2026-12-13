@@ -258,7 +258,7 @@ fun DeveloperScreen(
 
             Section("Frame log and dumps") {
                 SwitchRow(
-                    label = "Save a CSV frame dump per session (files/sessions, newest 30 kept)",
+                    label = "Log every frame, here and in a CSV dump per session (files/sessions, newest 30 kept). Uses battery.",
                     checked = frameDumps,
                     onChange = { on ->
                         engine.developer.setFrameDumps(on)

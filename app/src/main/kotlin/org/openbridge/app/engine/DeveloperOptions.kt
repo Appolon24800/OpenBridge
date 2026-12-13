@@ -78,8 +78,13 @@ class DeveloperOptions(
     private val _lastTransferAccounts = MutableStateFlow(store.getString(KEY_LAST_TRANSFER_ACCOUNTS).orEmpty())
     val lastTransferAccounts: StateFlow<String> = _lastTransferAccounts.asStateFlow()
 
-    /** Whether each session is written to a CSV file under files/sessions, in the testserver dump format. */
-    private val _frameDumps = MutableStateFlow(store.getBoolean(KEY_FRAME_DUMPS, true))
+    /**
+     * Whether every frame goes to the app log and to a CSV file per session under files/sessions, in
+     * the testserver dump format. Off by default since 2026-12-13: decoding each frame and flushing it to
+     * disk ran on every message of every session, for a debugging aid. The key is new, so builds that had
+     * it on by default start with it off.
+     */
+    private val _frameDumps = MutableStateFlow(store.getBoolean(KEY_FRAME_DUMPS, false))
     val frameDumps: StateFlow<Boolean> = _frameDumps.asStateFlow()
 
     /** Whether the user unlocked the Developer screen (seven taps on the version line). Kept. */
@@ -242,7 +247,7 @@ private const val KEY_PLUGIN_HANDSHAKE = "plugin_handshake"
 private const val KEY_PHONE_NAME = "phone_name"
 private const val KEY_HS_SINGLE_ATTEMPT = "hs_single_attempt"
 private const val KEY_LAST_TRANSFER_ACCOUNTS = "last_transfer_accounts"
-private const val KEY_FRAME_DUMPS = "frame_dumps"
+private const val KEY_FRAME_DUMPS = "frame_log"
 private const val KEY_DEVELOPER_MODE = "developer_mode"
 private const val KEY_HS_SYNC_VERSION = "hs_sync_start_version"
 private const val KEY_HS_UNKNOWN4 = "hs_unknown4"
