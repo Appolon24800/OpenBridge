@@ -24,14 +24,9 @@ class LogStore(
     /** The newest line is last. */
     val entries: StateFlow<List<LogEntry>> = _entries.asStateFlow()
 
-    /** The newest error line, for status areas that do not need the whole developer log. */
-    private val _lastError = MutableStateFlow<String?>(null)
-    val lastError: StateFlow<String?> = _lastError.asStateFlow()
-
     fun log(kind: LogKind, text: String) {
         val entry = LogEntry(ids.incrementAndGet(), clock(), kind, text)
         _entries.update { (it + entry).takeLast(maxEntries) }
-        if (kind == LogKind.ERROR) _lastError.value = text
     }
 
     fun info(text: String) = log(LogKind.INFO, text)
@@ -43,7 +38,6 @@ class LogStore(
 
     fun clear() {
         _entries.value = emptyList()
-        _lastError.value = null
     }
 
     companion object {

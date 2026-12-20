@@ -264,11 +264,17 @@ private class AndroidMediaControllerPort(
     /** The last album art, keyed by values that remain stable across metadata wrapper objects. */
     private var artworkCache: ArtworkCache? = null
 
+    /**
+     * Not the bitmap's identity or generation id: every getMetadata() call unparcels a new Bitmap with a
+     * new id. Its size and the track's fields stay the same while the art does.
+     */
     private data class ArtworkKey(
-        val bitmapGenerationId: Int?,
+        val bitmapSize: Long?,
         val uri: String?,
         val mediaId: String,
         val title: String,
+        val artist: String,
+        val album: String,
     )
 
     private data class ArtworkCache(val key: ArtworkKey, val encoded: ByteArray?)
@@ -353,10 +359,12 @@ private class AndroidMediaControllerPort(
         val uri = metadata.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
             ?: metadata.getString(android.media.MediaMetadata.METADATA_KEY_ART_URI)
         val key = ArtworkKey(
-            bitmapGenerationId = bitmap?.let { runCatching { it.generationId }.getOrNull() },
+            bitmapSize = bitmap?.let { (it.width.toLong() shl 32) or it.height.toLong() },
             uri = uri,
             mediaId = metadata.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty(),
             title = metadata.getText(android.media.MediaMetadata.METADATA_KEY_TITLE)?.toString().orEmpty(),
+            artist = metadata.getText(android.media.MediaMetadata.METADATA_KEY_ARTIST)?.toString().orEmpty(),
+            album = metadata.getText(android.media.MediaMetadata.METADATA_KEY_ALBUM)?.toString().orEmpty(),
         )
         artworkCache?.let { if (it.key == key) return it.encoded }
         val encoded = runCatching { readArtwork(metadata)?.let { encodeArtwork(it) } }.getOrNull()

@@ -43,16 +43,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 import org.openbridge.app.R
 import org.openbridge.app.engine.CompanionEngine
 import org.openbridge.app.engine.LogKind
-import org.openbridge.bridges.ActiveMedia
-import org.openbridge.bridges.MediaState
 import org.openbridge.datalayer.session.SessionState
 import org.openbridge.datalayer.session.isActive
 import java.text.DateFormat
@@ -87,11 +83,12 @@ fun HomeScreen(
     val proxyStatus by engine.proxy.status.collectAsStateWithLifecycle()
     val developerMode by engine.developer.developerMode.collectAsStateWithLifecycle()
     val mediaEnabled by engine.mediaSettings.enabled.collectAsStateWithLifecycle()
-    val media by engine.media.media.collectAsStateWithLifecycle()
     val healthEnabled by engine.healthSettings.enabled.collectAsStateWithLifecycle()
     val health by engine.health.collectAsStateWithLifecycle()
-    val mediaState by rememberMediaState(media)
+    // Read by the engine off the main thread whenever the session or the volume changes.
+    val mediaState by engine.mediaState.collectAsStateWithLifecycle()
     val loggedError by rememberLastError(engine)
+    val startError by engine.foregroundStartError.collectAsStateWithLifecycle()
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     // "N minutes ago" ticks once a minute, only while the screen is visible.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -110,7 +107,7 @@ fun HomeScreen(
     val hasWatch = target != null
     val status = watchStatus(state, hasWatch = hasWatch)
     // Why a start did nothing (a missing permission, a service the system would not start) is in the log.
-    val lastError = if (state is SessionState.Idle) loggedError?.let { homeErrorMessage(it, developerMode) } else null
+    val lastError = if (state is SessionState.Idle) (startError ?: loggedError)?.let { homeErrorMessage(it, developerMode) } else null
 
     Scaffold(
         topBar = {
@@ -291,16 +288,12 @@ private fun rememberLastError(engine: CompanionEngine): androidx.compose.runtime
     return errors.collectAsStateWithLifecycle(initialValue = null)
 }
 
-@Composable
-private fun rememberMediaState(media: ActiveMedia): androidx.compose.runtime.State<MediaState?> =
-    androidx.compose.runtime.produceState<MediaState?>(initialValue = null, media.revision) {
-        value = withContext(Dispatchers.Default) { media.port?.snapshot() }
-    }
-
 internal fun homeErrorMessage(raw: String, developerMode: Boolean): String? {
     if (developerMode) return raw
     val normalized = raw.lowercase()
     return when {
+        "foreground service" in normalized || "companion service" in normalized ->
+            "Android blocked the start in the background. Open OpenBridge to connect"
         "post_notifications" in normalized -> "Allow notifications in Setup"
         "permission" in normalized || "bluetooth_scan" in normalized || "bluetooth_connect" in normalized ->
             "Allow Nearby devices in Setup"
