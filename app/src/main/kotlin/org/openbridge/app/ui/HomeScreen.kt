@@ -35,11 +35,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -90,10 +93,14 @@ fun HomeScreen(
     val mediaState by rememberMediaState(media)
     val loggedError by rememberLastError(engine)
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000L)
-            nowMillis = System.currentTimeMillis()
+    // "N minutes ago" ticks once a minute, only while the screen is visible.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                nowMillis = System.currentTimeMillis()
+                delay(60_000L)
+            }
         }
     }
     // System state, re-read whenever the screen resumes (the user may come back from system settings).
@@ -241,7 +248,11 @@ private fun WatchCard(
     }
 }
 
-/** One service: its name, a line of state, and its switch. The row toggles and may open its detail screen. */
+/**
+ * One service: its name, a line of state, and its switch. With [onClick] the row opens the service's
+ * screen and only the switch toggles; without it the whole row toggles. The switch carries the title,
+ * so TalkBack names it either way.
+ */
 @Composable
 fun ServiceLine(
     title: String,
@@ -254,13 +265,19 @@ fun ServiceLine(
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(detail) },
-        trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = null) },
-        modifier = Modifier.toggleable(
-            value = checked,
-            enabled = enabled,
-            role = Role.Switch,
-            onValueChange = { onCheckedChange(it); onClick?.invoke() },
-        ),
+        trailingContent = {
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = if (onClick != null) onCheckedChange else null,
+                modifier = Modifier.semantics { contentDescription = title },
+            )
+        },
+        modifier = if (onClick != null) {
+            Modifier.clickable(enabled = enabled, onClick = onClick)
+        } else {
+            Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+        },
     )
 }
 
