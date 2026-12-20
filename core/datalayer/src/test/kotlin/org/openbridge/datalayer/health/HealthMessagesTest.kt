@@ -92,6 +92,14 @@ class HealthMessagesTest {
     }
 
     @Test
+    fun anInflatedBodyOverTheLimitIsRejected() {
+        val oversized = HealthBodies.deflate("x".repeat(HealthBodies.MAX_INFLATED_BYTES + 1))
+
+        assertNull(HealthBodies.inflate(oversized))
+        assertNull(HealthEnvelope.decode("{\"body\":\"$oversized\"}"))
+    }
+
+    @Test
     fun theCheckStatusMessageOfTheProtocolDocument() {
         // docs/health/samsung-health-sync.md section 3: the body, the whole message, its node names.
         val body = "[{\"device_info\":[{\"device\":\"Pixel 10a\",\"device_type\":0,\"version\":4.51,\"last_sync_time\":0}]}," +

@@ -38,13 +38,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * it stays where it was: the next run asks from there and sends everything again, and rows already
  * written are recognised (HealthConnectWriter).
  *
- * With the write switch off, or without Health Connect on the phone, nothing is written and the
- * chunks only move the last sync time.
+ * With the write switch off, or without Health Connect on the phone, chunks stay in the inbox. This
+ * lets a later retry write them without asking the watch to resend data it already committed.
  */
 class HealthImport(
     context: Context,
     private val writeEnabled: () -> Boolean,
     private val appLog: (String) -> Unit,
+    private val syncEnabled: () -> Boolean = { true },
 ) {
     /** The state for the Health screen. */
     data class Status(
@@ -181,6 +182,10 @@ class HealthImport(
      * Returns false when the watch is not connected.
      */
     fun requestRun(fromStart: Boolean): Boolean {
+        if (!syncEnabled()) {
+            log("Health sync is off, so no run was requested")
+            return false
+        }
         val connection = connection()
         if (connection == null || !connection.isOpen) {
             log("Health sync: connect the watch first, then sync")
@@ -209,10 +214,26 @@ class HealthImport(
         runCatching {
             if (!inbox.isDirectory && !inbox.mkdirs()) return null
             val file = File(inbox, String.format(Locale.ROOT, "%013d-%d%s%s", now, sequence, if (last) LAST_MARK else "", SUFFIX))
-            tmp = File(inbox, file.name + ".tmp").also { it.writeText(body) }
-            check(tmp!!.renameTo(file))
+            val temporary = File(inbox, file.name + ".tmp").also { it.writeText(body) }
+            tmp = temporary
+            check(temporary.renameTo(file))
+            pruneInbox()
+            if (!file.exists()) return null
             file
         }.onFailure { tmp?.delete() }.getOrNull()
+    }
+
+    /** Keeps a disabled or unavailable importer from filling the app's private storage forever. */
+    private fun pruneInbox() {
+        var total = pending().sumOf { it.length() }
+        for (file in pending()) {
+            if (total <= MAX_INBOX_BYTES) break
+            val size = file.length()
+            if (file.delete()) {
+                total -= size
+                log("Health sync: dropped old inbox chunk ${file.name} at the ${MAX_INBOX_BYTES / (1024 * 1024)} MiB limit")
+            }
+        }
     }
 
     /**
@@ -258,7 +279,7 @@ class HealthImport(
             _status.update { it.copy(busy = true) }
             try {
                 // Once more when chunks arrived while this ran: the run ended for a reason that no longer holds.
-                while (drainOnce()) Unit
+                while (drainOnce()) {}
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (unexpected: Exception) {
@@ -276,10 +297,15 @@ class HealthImport(
     /** Writes what the inbox holds. Returns true when chunks are left that arrived while this ran. */
     private suspend fun drainOnce(): Boolean {
         val sdk = writer.sdkStatus()
-        if (!writeEnabled() || sdk != HealthConnectClient.SDK_AVAILABLE) {
-            // Nothing will be written. The chunks count as handled, so the next run asks for what is newer only.
-            for (file in pending()) consume(file)
-            return pending().isNotEmpty()
+        if (!syncEnabled() || !writeEnabled() || sdk != HealthConnectClient.SDK_AVAILABLE) {
+            if (!syncEnabled()) {
+                log("Health sync is off, ${pending().size} chunk(s) wait")
+            } else if (!writeEnabled()) {
+                log("Health Connect: writing is off, ${pending().size} chunk(s) wait")
+            } else {
+                log("Health Connect: SDK is unavailable, ${pending().size} chunk(s) wait")
+            }
+            return false
         }
         val granted = writer.granted()
         _status.update { it.copy(granted = granted.size, needed = writer.permissions.size) }
@@ -333,13 +359,6 @@ class HealthImport(
         return pending().isNotEmpty()
     }
 
-    /** A chunk nothing is written from: it only moves the last sync time, when it ends its run. */
-    private fun consume(file: File) {
-        if (file.name.contains(LAST_MARK)) read(file)?.let { setLastSync(it.lastSyncTime) }
-        file.delete()
-        _status.update { it.copy(pending = (it.pending - 1).coerceAtLeast(0)) }
-    }
-
     private fun setLastSync(time: Long) {
         if (time > lastSyncTime()) store.put(LAST_SYNC, time.toString())
     }
@@ -380,5 +399,8 @@ class HealthImport(
 
         /** Between the answer of a chunk and the request of the next. */
         const val ASK_AGAIN_MILLIS = 2_000L
+
+        /** The inbox is bounded while the user has writing disabled or Health Connect is offline. */
+        const val MAX_INBOX_BYTES = 64L * 1024L * 1024L
     }
 }

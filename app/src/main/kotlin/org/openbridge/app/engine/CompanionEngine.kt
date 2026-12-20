@@ -101,6 +101,7 @@ class CompanionEngine(context: Context) {
         appContext,
         writeEnabled = { healthSettings.write.value },
         appLog = log.infoLine(),
+        syncEnabled = { healthSettings.enabled.value },
     )
 
     /** What the health sync did since the process started, for the Watch screen. */
@@ -128,6 +129,7 @@ class CompanionEngine(context: Context) {
     val healthSync = SamsungHealthSync(
         nodeId = { developer.identity.value.nodeId },
         capability = { if (healthSettings.enabled.value) healthCapability() else null },
+        enabled = { healthSettings.enabled.value },
         acknowledge = { healthImport.acknowledge },
         lastSyncTime = { healthImport.lastSyncTime() },
         capture = healthCapture,

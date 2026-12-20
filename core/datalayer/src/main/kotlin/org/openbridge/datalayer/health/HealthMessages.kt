@@ -69,7 +69,9 @@ public class HealthEnvelope internal constructor(
         public fun decode(text: String): HealthEnvelope? {
             val element = runCatching { JsonParser.parseString(text) }.getOrNull() as? JsonObject ?: return null
             val wireBody = element.string("body") ?: ""
-            return HealthEnvelope(element, HealthBodies.inflate(wireBody) ?: wireBody)
+            val inflated = HealthBodies.inflate(wireBody)
+            if (inflated == null && HealthBodies.isGzipEncoded(wireBody)) return null
+            return HealthEnvelope(element, inflated ?: wireBody)
         }
 
         /** [decode] of the UTF-8 text of [bytes]. */
@@ -122,10 +124,25 @@ public object HealthBodies {
     /** [text] when it is a compressed body, inflated; null when it is not a compressed one. */
     public fun inflate(text: String): String? {
         if (text.isEmpty()) return null
+        // Reject obviously oversized Base64 before decoding, then bound the decoded gzip and JSON.
+        if (text.length > MAX_COMPRESSED_BYTES * 2) return null
         val compressed = runCatching { Base64.getMimeDecoder().decode(text) }.getOrNull() ?: return null
+        if (compressed.size > MAX_COMPRESSED_BYTES) return null
         if (compressed.size < GZIP_HEADER.size || !compressed.copyOfRange(0, GZIP_HEADER.size).contentEquals(GZIP_HEADER)) return null
         return runCatching {
-            GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes().toString(Charsets.UTF_8) }
+            GZIPInputStream(ByteArrayInputStream(compressed)).use { input ->
+                val inflated = ByteArrayOutputStream()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_INFLATED_BYTES) return@runCatching null
+                    inflated.write(buffer, 0, count)
+                }
+                inflated.toByteArray().toString(Charsets.UTF_8)
+            }
         }.getOrNull()
     }
 
@@ -142,6 +159,18 @@ public object HealthBodies {
 
     /** True when [text] is a compressed body. */
     public fun isCompressed(text: String): Boolean = text.isNotEmpty() && inflate(text) != null
+
+    /** True when Base64 decodes to a gzip stream, even when the stream exceeds a safety limit. */
+    public fun isGzipEncoded(text: String): Boolean {
+        if (text.isEmpty()) return false
+        if (text.length > MAX_COMPRESSED_BYTES * 2) return true
+        val compressed = runCatching { Base64.getMimeDecoder().decode(text) }.getOrNull() ?: return false
+        return compressed.size >= GZIP_HEADER.size && compressed.copyOfRange(0, GZIP_HEADER.size).contentEquals(GZIP_HEADER)
+    }
+
+    /** Maximum compressed body and inflated JSON accepted from a watch. */
+    public const val MAX_COMPRESSED_BYTES: Int = 32 * 1024 * 1024
+    public const val MAX_INFLATED_BYTES: Int = 32 * 1024 * 1024
 
     /** The action of the body of [envelope], such as `REQUEST_DATA`. Null when the body has none. */
     public fun action(envelope: HealthEnvelope): String? = action(envelope.bodyJson)

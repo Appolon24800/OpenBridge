@@ -253,6 +253,15 @@ class SamsungHealthSyncTest {
     }
 
     @Test
+    fun aDisabledSyncDoesNotDeliverHealthMessagesToTheHost() {
+        val rig = rig(enabled = false)
+        watches.last().send(watchMessage(SamsungHealth.messagePath(10001), watchRequest(SamsungHealth.ACTION_SYNC_DATA, 10001)))
+
+        assertNull(rig.host.messages.poll(700, TimeUnit.MILLISECONDS))
+        assertNull(rig.watchListener.requests.poll(700, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
     fun answersEachRequestOfTheWatchWithSuccessAndTheSameSequence() {
         val rig = rig()
         watches.last().send(watchMessage(SamsungHealth.messagePath(10001), watchRequest(SamsungHealth.ACTION_REQUEST_DATA, 10001)))

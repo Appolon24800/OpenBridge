@@ -1,9 +1,9 @@
 package org.openbridge.app.ui
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.ui.platform.LocalContext
 import org.openbridge.app.engine.CompanionEngine
 import org.openbridge.datalayer.session.isActive
 import java.text.DateFormat
@@ -46,12 +49,19 @@ fun HealthScreen(
     val write by engine.healthSettings.write.collectAsStateWithLifecycle()
     val health by engine.healthImport.status.collectAsStateWithLifecycle()
     val state by engine.connection.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var confirmRemoval by remember { mutableStateOf(false) }
+    var permissionsAtRequest by remember { mutableStateOf<Int?>(null) }
+    var permissionRequestUnchanged by remember { mutableStateOf(false) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { engine.healthImport.refresh() }
 
     // Health Connect asks the user, and returns the permissions granted.
     val contract = remember { PermissionController.createRequestPermissionResultContract() }
     val permissionLauncher = rememberLauncherForActivityResult(contract) { granted ->
         engine.log.info("Health Connect: ${granted.size} of ${engine.healthImport.permissions.size} permission(s) granted")
+        permissionRequestUnchanged = permissionsAtRequest != null && granted.size == permissionsAtRequest
+        permissionsAtRequest = null
         engine.healthImport.refresh()
     }
 
@@ -78,9 +88,24 @@ fun HealthScreen(
         bottomBar = { AppBottomBar(Screen.Health, onSelect) },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            Section("Health sync") {
+                SwitchRow(
+                    label = "Health sync",
+                    checked = enabled,
+                    onChange = {
+                        engine.healthSettings.setEnabled(it)
+                        engine.healthImport.refresh()
+                    },
+                )
+                Text(
+                    "When on, OpenBridge receives health data from the watch and can write it to Health Connect. " +
+                        "When off, received data waits until you turn health sync on again.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             Section(if (available) "Health Connect" else "Health Connect is not available") {
                 when (health.sdk) {
                     HealthConnectClient.SDK_AVAILABLE -> Unit
@@ -95,7 +120,24 @@ fun HealthScreen(
                             "Allow OpenBridge to write each kind of data. Health Connect asks for them once.",
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        OutlinedButton(onClick = { permissionLauncher.launch(engine.healthImport.permissions) }) { Text("Allow in Health Connect") }
+                        OutlinedButton(onClick = {
+                            permissionsAtRequest = health.granted
+                            permissionRequestUnchanged = false
+                            permissionLauncher.launch(engine.healthImport.permissions)
+                        }) { Text("Allow in Health Connect") }
+                        if (permissionRequestUnchanged) {
+                            Text(
+                                "Health Connect did not change the permissions. Open its settings to choose them.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            OutlinedButton(onClick = {
+                                runCatching {
+                                    context.startActivity(HealthConnectClient.getHealthConnectManageDataIntent(context))
+                                }.onFailure {
+                                    context.startActivity(Intent("android.health.connect.action.HEALTH_CONNECT_SETTINGS"))
+                                }
+                            }) { Text("Open Health Connect settings") }
+                        }
                     }
                 }
             }
@@ -110,26 +152,25 @@ fun HealthScreen(
                     },
                 )
                 Text(
-                    "On, the health data the watch's Samsung Health sends goes into Health Connect: steps, distance, " +
+                    "When on, the health data the watch's Samsung Health sends goes into Health Connect: steps, distance, " +
                         "active calories, heart rate, heart rate variability, oxygen saturation, respiratory rate, sleep, " +
                         "workouts, floors, weight with body fat, height" +
                         (if (health.skinTemperature) " and skin temperature" else "") +
-                        ". Apps read it there under OpenBridge.",
+                        ". Apps read it there under OpenBridge. When off, received chunks wait in OpenBridge.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             Section("Status") {
-                StatusRow("Health sync", if (enabled) "On" else "Off")
                 StatusRow("Last sync", if (health.lastSyncTime > 0L) time(health.lastSyncTime) else "Nothing written yet")
-                if (health.storedRows > 0) StatusRow("Rows in Health Connect", "${health.storedRows} as ${health.storedRecords} records")
-                if (health.pending > 0) StatusRow("Chunks waiting", health.pending.toString())
+                if (health.storedRecords > 0) StatusRow("Records in Health Connect", health.storedRecords.toString())
+                if (health.pending > 0) StatusRow("Waiting to be written", health.pending.toString())
                 if (health.busy) StatusRow("Writing", "in progress")
                 // What this process did: the service writes before the screen is open, so these stay empty
                 // until a chunk arrives while OpenBridge runs.
                 if (health.receivedRows > 0 || health.writtenRows > 0 || health.refused > 0 || health.unsupported > 0) {
                     Text("Since OpenBridge started", style = MaterialTheme.typography.titleSmall)
-                    StatusRow("Rows received", health.receivedRows.toString())
-                    StatusRow("Rows written", "${health.writtenRows} as ${health.records} records")
+                    StatusRow("Records received", health.receivedRows.toString())
+                    StatusRow("Records written", health.records.toString())
                     if (health.duplicates > 0) StatusRow("Already written", health.duplicates.toString())
                     if (health.replaced > 0) StatusRow("Replaced", health.replaced.toString())
                     if (health.removed > 0) StatusRow("Removed", health.removed.toString())
@@ -148,9 +189,9 @@ fun HealthScreen(
                 }
             }
             Section("Ask the watch") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { engine.healthImport.requestRun(fromStart = false) }, enabled = state.isActive) { Text("Sync now") }
-                    OutlinedButton(onClick = { engine.healthImport.requestRun(fromStart = true) }, enabled = state.isActive) { Text("Sync everything again") }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { engine.healthImport.requestRun(fromStart = false) }, enabled = state.isActive && enabled) { Text("Sync now") }
+                    OutlinedButton(onClick = { engine.healthImport.requestRun(fromStart = true) }, enabled = state.isActive && enabled) { Text("Sync everything again") }
                 }
                 Text(
                     "The watch is asked while it is connected. A sync brings what changed since the last one. " +
