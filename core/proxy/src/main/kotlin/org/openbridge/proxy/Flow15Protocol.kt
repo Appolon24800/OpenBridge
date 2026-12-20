@@ -193,6 +193,17 @@ public object Flow15Limits {
     public const val MAX_FRAME_SIZE: Int = 65_567
     public const val MAX_SESSIONS: Int = 128
     public const val MAX_PULL_CHUNK: Int = 65_535
+    /** A probe request larger than this is unreasonable for the stock proxy and wastes memory. */
+    public const val MAX_PULL_BYTES: Int = 4 * 1024 * 1024
+    /** Bounds queued writes for one TCP stream while its destination is slow. */
+    public const val MAX_TCP_PENDING_BYTES: Int = 1 * 1024 * 1024
+    /** Bounds encoded frames waiting for one Bluetooth writer. */
+    public const val MAX_WRITER_QUEUE_BYTES: Int = 4 * 1024 * 1024
+    public const val MAX_WRITER_QUEUE_FRAMES: Int = 256
+    /** One session cannot hold more TCP and UDP flows than this combined limit. */
+    public const val MAX_FLOWS_PER_SESSION: Int = 128
+    /** The relay worker pool is shared by all sessions and never grows without bound. */
+    public const val MAX_WORKER_THREADS: Int = 256
 }
 
 public object Flow15Codec {

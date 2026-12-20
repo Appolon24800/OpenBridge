@@ -5,6 +5,9 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import org.openbridge.proxy.ActiveNetworkState
@@ -28,7 +31,6 @@ class AndroidProxyLifecycle(
         if (!hasConnectPermission(context)) error("BLUETOOTH_CONNECT not granted")
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
             ?: error("Bluetooth is unavailable")
-        if (!adapter.isEnabled) error("Bluetooth is off")
         val watchAddress = watchAddress() ?: error("No watch selected")
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
             ?: error("Network service is unavailable")
@@ -38,11 +40,37 @@ class AndroidProxyLifecycle(
             Flow15AndroidServer(adapter, relay, watchAddress, Flow15AndroidServer.FLOW_UUID, "Flow"),
         )
         return object : ProxyLifecycle {
+            private var started = false
+            private val bluetoothReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED &&
+                        intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) == BluetoothAdapter.STATE_ON
+                    ) tryStart()
+                }
+            }
+
+            @SuppressLint("MissingPermission") // checked before the lifecycle is created
+            private fun tryStart() {
+                if (started || !adapter.isEnabled) return
+                try {
+                    servers.forEach { it.start() }
+                    started = true
+                } catch (_: Throwable) {
+                    servers.forEach { runCatching { it.stop() } }
+                    // Bluetooth restart closes the old server. The state receiver retries after it is on.
+                }
+            }
+
             @SuppressLint("MissingPermission") // checked above
-            override fun start() = servers.forEach { it.start() }
+            override fun start() {
+                context.registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+                if (!adapter.isEnabled) return
+                tryStart()
+            }
 
             @SuppressLint("MissingPermission") // checked above
             override fun stop() {
+                runCatching { context.unregisterReceiver(bluetoothReceiver) }
                 servers.forEach { it.stop() }
                 relay.close()
             }

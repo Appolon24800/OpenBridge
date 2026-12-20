@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.openbridge.proxy
 
+import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.IOException
 import java.net.DatagramPacket
@@ -18,6 +19,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -85,6 +88,8 @@ private data class UdpKey(
     val x: Int,
 )
 
+private data class QueuedTcpOp(val bytes: Int, val action: () -> Unit)
+
 public data class Flow15RelayConfig(
     val maxSessions: Int = Flow15Limits.MAX_SESSIONS,
     val maxFrameSize: Int = Flow15Limits.MAX_FRAME_SIZE,
@@ -101,12 +106,14 @@ public data class Flow15RelayConfig(
      * either direction. The watch sends each DNS query from a new source port, so flows must expire.
      */
     val udpIdleMillis: Long = 60_000,
+    val maxFlowsPerSession: Int = Flow15Limits.MAX_FLOWS_PER_SESSION,
 ) {
     init {
         require(maxSessions > 0)
         require(maxFrameSize >= 1)
         require(idleTimeoutMillis == null || idleTimeoutMillis > 0)
         require(udpIdleMillis in 1..Int.MAX_VALUE)
+        require(maxFlowsPerSession > 0)
     }
 }
 
@@ -133,7 +140,15 @@ public class Flow15Relay(
     private val closed = AtomicBoolean(false)
     private val sessionIds = AtomicInteger()
     private val relayedBytesCounter = AtomicLong()
-    private val executor: ExecutorService = Executors.newCachedThreadPool(DaemonThreads)
+    private val executor: ExecutorService = ThreadPoolExecutor(
+        Flow15Limits.MAX_WORKER_THREADS,
+        Flow15Limits.MAX_WORKER_THREADS,
+        60L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(Flow15Limits.MAX_WORKER_THREADS),
+        DaemonThreads,
+        ThreadPoolExecutor.AbortPolicy(),
+    )
     private val sessions = ConcurrentHashMap<Int, PeerSession>()
     private val readTimeoutNanos: Long? = config.idleTimeoutMillis?.let(TimeUnit.MILLISECONDS::toNanos)
 
@@ -249,6 +264,10 @@ public class Flow15Relay(
     ) : Closeable {
         private val sessionClosed = AtomicBoolean(false)
         private val outputLock = Any()
+        private val outputQueue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(Flow15Limits.MAX_WRITER_QUEUE_FRAMES)
+        private var outputBytes = 0
+        private val writerPoison = ByteArray(0)
+        private var writerStarted = false
         private val tcp = ConcurrentHashMap<Long, TcpStream>()
         private val udp = ConcurrentHashMap<UdpKey, UdpFlow>()
         private val tasks = ConcurrentHashMap.newKeySet<Future<*>>()
@@ -259,6 +278,7 @@ public class Flow15Relay(
 
         fun run() {
             try {
+                startWriter()
                 if (legacyFlow) sendNetworkState()
                 val decoder = Flow15StreamDecoder(Flow15Direction.WATCH_TO_PHONE, config.maxFrameSize)
                 val input = peer.getInputStream()
@@ -334,7 +354,7 @@ public class Flow15Relay(
         }
 
         private fun openTcp(message: TcpOpen) {
-            if (tcp.size >= config.maxSessions) {
+            if (tcp.size + udp.size >= minOf(config.maxSessions, config.maxFlowsPerSession)) {
                 send(Flow15Codec.encode(TcpClose(message.streamId)))
                 return
             }
@@ -351,7 +371,8 @@ public class Flow15Relay(
          */
         private inner class TcpStream(private val open: TcpOpen) {
             private val streamId = open.streamId
-            private val ops = ConcurrentLinkedQueue<() -> Unit>()
+            private val ops = ConcurrentLinkedQueue<QueuedTcpOp>()
+            private val pendingBytes = AtomicInteger()
             private val draining = AtomicBoolean(false)
             private val finished = AtomicBoolean(false)
             @Volatile private var socket: Socket? = null
@@ -372,28 +393,36 @@ public class Flow15Relay(
                     opened.tcpNoDelay = true
                 } catch (_: SocketException) {
                 }
-                launch { readFromServer(opened) }
+                if (!launch({ readFromServer(opened) })) finish()
             }
 
-            fun write(payload: ByteArray) = enqueue {
+            fun write(payload: ByteArray) = enqueue(payload.size) {
                 val opened = socket ?: return@enqueue
                 try {
+                    // Queue the protocol ACK before the network can answer, keeping ACK/data ordering.
+                    send(Flow15Codec.encode(Ack(streamId)))
                     opened.getOutputStream().write(payload)
                     opened.getOutputStream().flush()
                     countRelayedBytes(payload.size)
-                    send(Flow15Codec.encode(Ack(streamId)))
                 } catch (_: IOException) {
                     finish()
                 }
             }
 
             /** The watch closed the stream. Writes it sent before still go out first. */
-            fun closeFromWatch() = enqueue { finish() }
+            fun closeFromWatch() = enqueue {
+                try {
+                    socket?.shutdownOutput()
+                } catch (_: IOException) {
+                    finish()
+                }
+            }
 
             /** Ends the stream without telling the watch: the session is closing or the id was reused. */
             fun abort() {
                 if (!finished.compareAndSet(false, true)) return
                 ops.clear()
+                pendingBytes.set(0)
                 closeQuietly(socket)
             }
 
@@ -423,9 +452,15 @@ public class Flow15Relay(
                 send(Flow15Codec.encode(TcpClose(streamId)))
             }
 
-            private fun enqueue(op: () -> Unit) {
+            private fun enqueue(bytes: Int = 0, op: () -> Unit) {
                 if (finished.get()) return
-                ops += op
+                val pending = pendingBytes.addAndGet(bytes)
+                if (pending > Flow15Limits.MAX_TCP_PENDING_BYTES) {
+                    pendingBytes.addAndGet(-bytes)
+                    finish()
+                    return
+                }
+                ops += QueuedTcpOp(bytes, op)
                 schedule()
             }
 
@@ -442,7 +477,8 @@ public class Flow15Relay(
                 while (true) {
                     while (true) {
                         val op = ops.poll() ?: break
-                        if (!finished.get()) op()
+                        pendingBytes.addAndGet(-op.bytes)
+                        if (!finished.get()) op.action()
                     }
                     draining.set(false)
                     // An op added after the last poll and before the flag dropped has no drain yet.
@@ -508,13 +544,17 @@ public class Flow15Relay(
         }
 
         private fun openUdp(key: UdpKey): UdpFlow? {
-            if (udp.size >= config.maxSessions) return null
+            if (tcp.size + udp.size >= minOf(config.maxSessions, config.maxFlowsPerSession)) return null
             return try {
                 val socket = socketFactory.openUdp()
                 socket.connect(InetSocketAddress(key.destinationIp, key.destinationPort))
                 val flow = UdpFlow(key, socket)
                 udp[key] = flow
-                launch { flow.receive(key.destinationIp) }
+                if (!launch({ flow.receive(key.destinationIp) })) {
+                    udp.remove(key, flow)
+                    closeQuietly(socket)
+                    return null
+                }
                 flow
             } catch (_: IOException) {
                 null
@@ -522,7 +562,7 @@ public class Flow15Relay(
         }
 
         private fun sendPullData(request: PullRequest) {
-            var remaining = request.nbytes.coerceAtMost(Int.MAX_VALUE.toLong())
+            var remaining = request.nbytes.coerceAtMost(Flow15Limits.MAX_PULL_BYTES.toLong())
             while (remaining > 0) {
                 val size = minOf(remaining, Flow15Limits.MAX_PULL_CHUNK.toLong()).toInt()
                 send(Flow15Codec.encode(PullData(request.id, ByteArray(size))))
@@ -533,16 +573,50 @@ public class Flow15Relay(
         private fun send(bytes: ByteArray) {
             if (sessionClosed.get()) return
             synchronized(outputLock) {
-                try {
-                    peer.getOutputStream().write(bytes)
-                    peer.getOutputStream().flush()
-                } catch (_: IOException) {
+                if (sessionClosed.get()) return
+                if (outputQueue.remainingCapacity() == 0 || outputBytes + bytes.size > Flow15Limits.MAX_WRITER_QUEUE_BYTES) {
+                    close()
+                    return
+                }
+                outputBytes += bytes.size
+                if (!outputQueue.offer(bytes)) {
+                    outputBytes -= bytes.size
                     close()
                 }
             }
         }
 
-        private fun launch(block: () -> Unit) {
+        private fun startWriter() {
+            synchronized(outputLock) {
+                if (writerStarted) return
+                writerStarted = true
+            }
+            launch({ writeOutput() }, closeOnReject = true)
+        }
+
+        private fun writeOutput() {
+            try {
+                BufferedOutputStream(peer.getOutputStream()).use { output ->
+                    while (true) {
+                        val first = outputQueue.take()
+                        if (first === writerPoison) return
+                        synchronized(outputLock) { outputBytes -= first.size }
+                        output.write(first)
+                        while (true) {
+                            val next = outputQueue.poll() ?: break
+                            if (next === writerPoison) return
+                            synchronized(outputLock) { outputBytes -= next.size }
+                            output.write(next)
+                        }
+                        output.flush()
+                    }
+                }
+            } catch (_: IOException) {
+                close()
+            }
+        }
+
+        private fun launch(block: () -> Unit, closeOnReject: Boolean = false): Boolean {
             try {
                 tasks += executor.submit {
                     try {
@@ -551,8 +625,10 @@ public class Flow15Relay(
                         tasks.removeIf { it.isDone }
                     }
                 }
+                return true
             } catch (_: RejectedExecutionException) {
-                close()
+                if (closeOnReject) close()
+                return false
             }
         }
 
@@ -561,6 +637,11 @@ public class Flow15Relay(
             tcp.values.forEach { it.abort() }
             udp.values.forEach { closeQuietly(it.socket) }
             tasks.forEach { it.cancel(true) }
+            synchronized(outputLock) {
+                outputQueue.clear()
+                outputBytes = 0
+                outputQueue.offer(writerPoison)
+            }
             closeQuietly(peer)
         }
     }
