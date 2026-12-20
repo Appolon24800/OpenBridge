@@ -44,6 +44,7 @@ fun MediaScreen(
     onBack: () -> Unit,
 ) {
     val enabled by engine.mediaSettings.enabled.collectAsStateWithLifecycle()
+    val developerMode by engine.developer.developerMode.collectAsStateWithLifecycle()
     val state by engine.mediaState.collectAsStateWithLifecycle()
     var displayedState by remember { mutableStateOf<MediaState?>(null) }
     LaunchedEffect(state) { displayedState = state }
@@ -150,7 +151,8 @@ fun MediaScreen(
                     OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.IncreaseDeviceVolume) }) { Text("Volume up") }
                 }
             }
-            Section("Wire") {
+            // Protocol detail, for the developer only.
+            if (developerMode) Section("Wire") {
                 Text(
                     "The watch's media app finds the phone by the capability adaptive_media_bridging, sends its " +
                         "subscription on /adaptive_media_bridging/rpc/watch_request and gets the sessions on " +

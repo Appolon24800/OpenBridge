@@ -6,8 +6,8 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.core.net.toUri
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -146,13 +146,15 @@ class MainActivity : ComponentActivity() {
         permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
     }
 
+    // Only compares names: the constants are inlined strings, harmless on API 29 and 30.
+    @android.annotation.SuppressLint("InlinedApi")
     private fun isNearbyPermission(permission: String): Boolean =
         permission == Manifest.permission.BLUETOOTH_SCAN ||
             permission == Manifest.permission.BLUETOOTH_CONNECT ||
             permission == Manifest.permission.ACCESS_FINE_LOCATION
 
     private fun openAppDetailsSettings() {
-        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
     }
 
     private fun isNotificationListenerEnabled(): Boolean =
