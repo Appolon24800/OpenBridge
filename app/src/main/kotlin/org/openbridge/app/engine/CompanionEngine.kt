@@ -243,8 +243,16 @@ class CompanionEngine(context: Context) {
         AndroidMediaSessionSource(appContext, android.content.ComponentName(appContext, WatchNotificationListener::class.java)),
     )
 
+    /** The latest media snapshot, read from the media listener off the main thread. */
+    private val _mediaState = MutableStateFlow<org.openbridge.bridges.MediaState?>(null)
+    val mediaState: StateFlow<org.openbridge.bridges.MediaState?> = _mediaState.asStateFlow()
+
     /** The phone's media volume and outputs, followed while the companion service is up. */
-    val audioChanges = AudioChanges(appContext) { outputs -> scheduleAudioPush(outputs) }
+    val audioChanges = AudioChanges(appContext) {
+        outputs ->
+        scheduleAudioPush(outputs)
+        refreshMediaState()
+    }
 
     val connection = ConnectionController(
         store = settings,
@@ -252,6 +260,7 @@ class CompanionEngine(context: Context) {
         link = WatchLinkFactory(appContext),
         handshake = { developer.handshake.value },
         log = log,
+        reconnectPolicy = developer::reconnectPolicy,
     )
 
     val proxy = ProxyController(
@@ -262,6 +271,8 @@ class CompanionEngine(context: Context) {
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mediaLock = Any()
+    private var mediaReferences = 0
     private val mediaPusher = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "openbridge-media-push").apply { isDaemon = true }
     }
@@ -277,6 +288,9 @@ class CompanionEngine(context: Context) {
         }
         // A change of the phone's media session goes to the watch, 250 ms after the last of a burst.
         scope.launch { media.media.drop(1).collect { scheduleMediaPush() } }
+        scope.launch {
+            media.media.collect { active -> updateMediaState(active.port) }
+        }
         // Every frame, both directions, in the testserver's two-line console format, while the developer
         // switch for frames is on.
         session.addFrameListener(
@@ -324,15 +338,61 @@ class CompanionEngine(context: Context) {
         }
     }
 
-    /** The companion service is up: follow the phone's media session, volume and outputs. */
-    fun startMedia() {
-        media.start()
-        audioChanges.start()
+    /** Holds one media-following reference. The source runs while at least one owner holds it. */
+    fun acquireMedia() {
+        val start = synchronized(mediaLock) {
+            mediaReferences++
+            mediaReferences == 1
+        }
+        if (start) {
+            media.start()
+            audioChanges.start()
+        }
     }
 
-    fun stopMedia() {
-        media.stop()
-        audioChanges.stop()
+    /** Releases a media-following reference. Extra releases are ignored. */
+    fun releaseMedia() {
+        val stop = synchronized(mediaLock) {
+            if (mediaReferences == 0) false else {
+                mediaReferences--
+                mediaReferences == 0
+            }
+        }
+        if (stop) {
+            media.stop()
+            audioChanges.stop()
+            _mediaState.value = null
+        }
+    }
+
+    /** The companion service is up: follow the phone's media session, volume and outputs. */
+    fun startMedia() = acquireMedia()
+
+    fun stopMedia() = releaseMedia()
+
+    private fun updateMediaState(port: org.openbridge.bridges.MediaControllerPort?) {
+        val snapshot = port?.let { runCatching { it.snapshot() }.getOrNull() }
+        val current = media.media.value.port
+        if (synchronized(mediaLock) { mediaReferences > 0 && current === port }) {
+            _mediaState.value = snapshot
+        }
+    }
+
+    /** Refreshes the current media snapshot on the background dispatcher. */
+    fun refreshMediaState() {
+        scope.launch(Dispatchers.Default) { updateMediaState(media.media.value.port) }
+    }
+
+    private val _foregroundStartError = MutableStateFlow<String?>(null)
+    /** The last foreground-service start failure, or null after a successful foreground start. */
+    val foregroundStartError: StateFlow<String?> = _foregroundStartError.asStateFlow()
+
+    fun noteForegroundStartFailure(message: String) {
+        _foregroundStartError.value = message
+    }
+
+    fun noteForegroundStarted() {
+        _foregroundStartError.value = null
     }
 
     /**

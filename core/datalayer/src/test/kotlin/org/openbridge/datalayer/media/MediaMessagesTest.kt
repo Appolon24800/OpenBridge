@@ -171,6 +171,12 @@ class MediaMessagesTest {
     }
 
     @Test
+    fun durationMillisSaturatesOnOverflow() {
+        assertEquals(Long.MAX_VALUE, SecondsNanos(Long.MAX_VALUE, 0).toMillis())
+        assertEquals(Long.MIN_VALUE, SecondsNanos(Long.MIN_VALUE, 0).toMillis())
+    }
+
+    @Test
     fun notAMediaRequestIsRejectedAndCommandsDecode() {
         assertNull(MediaMessages.decodeWatchRequest(ByteArray(0)))
         assertNull(MediaMessages.decodeWatchRequest("junk".toByteArray()))

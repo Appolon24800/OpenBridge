@@ -126,6 +126,26 @@ class SessionFollowUpTest {
     }
 
     @Test
+    fun aUserConnectDuringDisconnectConnectsOnceIdle() {
+        val rig = Rig(ReconnectPolicy.NONE)
+        var link = HoldingLink()
+        val connection = ConnectionController(store, rig.session, { link }, { HandshakeConfig() }, log)
+        val followUp = SessionFollowUp(connection, log)
+        connection.selectTarget(watch)
+        assertTrue(connection.connect())
+        connection.disconnect()
+        // The service records the same deferred action for a user connect as for resume.
+        assertFalse(connection.connect())
+        followUp.connectOnceIdle()
+        await(rig.session, "the idle state") { it == SessionState.Idle }
+        link = HoldingLink()
+        assertEquals(SessionAction.UPDATE_NOTIFICATION, followUp.onState(SessionState.Idle))
+        assertTrue(rig.session.state.value is SessionState.Connecting)
+        connection.endSession()
+        link.cancel()
+    }
+
+    @Test
     fun aBounceEndsTheSessionAndAsksForAReconnectOnceIdle() {
         val rig = Rig(ReconnectPolicy.NONE)
         var link: StreamPairFactory = HoldingLink()

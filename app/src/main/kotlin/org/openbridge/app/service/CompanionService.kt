@@ -60,6 +60,7 @@ class CompanionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observer: Job? = null
     private var transferClient: TransferGattClient? = null
+    private var mediaHeld = false
     /** Turns the session state into the service's next step. */
     private lateinit var followUp: SessionFollowUp
 
@@ -100,7 +101,10 @@ class CompanionService : Service() {
         engine.connection.setTransferRunning(false)
         engine.proxy.serviceStopped()
         engine.stopNetworkMonitor()
-        engine.stopMedia()
+        if (mediaHeld) {
+            engine.releaseMedia()
+            mediaHeld = false
+        }
         engine.stopFrameDump()
         engine.stopHealthCapture()
         // The system stopped us, or a session was left behind: a session never runs without this service.
@@ -113,7 +117,9 @@ class CompanionService : Service() {
     /** The user tapped Connect. With [transferAccounts], the session is a phone-switching one. */
     fun connect(transferAccounts: Set<String>?) {
         if (!goForeground()) return
-        engine.connection.connect(transferAccounts)
+        if (!engine.connection.connect(transferAccounts) && engine.connection.state.value.isActive) {
+            followUp.connectOnceIdle()
+        }
         sessionUp()
     }
 
@@ -139,7 +145,10 @@ class CompanionService : Service() {
     private fun sessionUp() {
         engine.proxy.serviceStarted()
         engine.startNetworkMonitor()
-        engine.startMedia()
+        if (!mediaHeld) {
+            engine.acquireMedia()
+            mediaHeld = true
+        }
         engine.startFrameDump()
         engine.startHealthCapture()
         observe()
@@ -246,7 +255,10 @@ class CompanionService : Service() {
         stopping = true
         engine.proxy.serviceStopped()
         engine.stopNetworkMonitor()
-        engine.stopMedia()
+        if (mediaHeld) {
+            engine.releaseMedia()
+            mediaHeld = false
+        }
         engine.stopFrameDump()
         engine.stopHealthCapture()
         observer?.cancel()
@@ -328,10 +340,13 @@ class CompanionService : Service() {
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, notificationFor(text ?: notificationText()), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
+        engine.noteForegroundStarted()
         true
     } catch (e: RuntimeException) {
         // SecurityException (missing FGS-type prerequisites) or ForegroundServiceStartNotAllowedException.
-        engine.log.error("Cannot start foreground service: ${e.message}")
+        val message = "Cannot start foreground service: ${e.message}"
+        engine.log.error(message)
+        engine.noteForegroundStartFailure(message)
         stopSelf()
         false
     }
@@ -371,7 +386,9 @@ class CompanionService : Service() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: RuntimeException) {
                 // ForegroundServiceStartNotAllowedException: the app is in the background and no exemption applies.
-                context.engine.log.error("Cannot start the companion service: ${e.message}")
+                val message = "Cannot start the companion service: ${e.message}"
+                context.engine.log.error(message)
+                context.engine.noteForegroundStartFailure(message)
             }
         }
     }

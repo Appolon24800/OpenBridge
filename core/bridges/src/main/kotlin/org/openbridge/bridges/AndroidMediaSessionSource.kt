@@ -261,8 +261,17 @@ private class AndroidMediaControllerPort(
     /** The session's id for the wire: the package of its app. One session per app is bridged. */
     private val sessionId: String = "phone:$packageName"
 
-    /** The last album art, with the metadata it came from. */
-    private var artworkCache: Pair<android.media.MediaMetadata, ByteArray?>? = null
+    /** The last album art, keyed by values that remain stable across metadata wrapper objects. */
+    private var artworkCache: ArtworkCache? = null
+
+    private data class ArtworkKey(
+        val bitmapGenerationId: Int?,
+        val uri: String?,
+        val mediaId: String,
+        val title: String,
+    )
+
+    private data class ArtworkCache(val key: ArtworkKey, val encoded: ByteArray?)
 
     /**
      * Skips to the next item: the session's own action when it has one, else its custom action for it, else
@@ -336,16 +345,22 @@ private class AndroidMediaControllerPort(
         return if (extras.getBoolean(SHOW_ON_WEAR, false)) "1" else "0"
     }
 
-    /**
-     * The album art of [metadata] as JPEG for the watch. The session's own bitmap when it carries one, else
-     * the image its URI names when this app may open it. Encoded once per metadata object, since the
-     * watch asks for a new snapshot after every change.
-     */
+    /** The album art of [metadata] as JPEG for the watch, encoded once per stable artwork key. */
     private fun artworkOf(metadata: android.media.MediaMetadata?): ByteArray? {
         if (metadata == null) return null
-        artworkCache?.let { (source, encoded) -> if (source === metadata) return encoded }
+        val bitmap = metadata.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: metadata.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART)
+        val uri = metadata.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            ?: metadata.getString(android.media.MediaMetadata.METADATA_KEY_ART_URI)
+        val key = ArtworkKey(
+            bitmapGenerationId = bitmap?.let { runCatching { it.generationId }.getOrNull() },
+            uri = uri,
+            mediaId = metadata.getString(android.media.MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty(),
+            title = metadata.getText(android.media.MediaMetadata.METADATA_KEY_TITLE)?.toString().orEmpty(),
+        )
+        artworkCache?.let { if (it.key == key) return it.encoded }
         val encoded = runCatching { readArtwork(metadata)?.let { encodeArtwork(it) } }.getOrNull()
-        artworkCache = metadata to encoded
+        artworkCache = ArtworkCache(key, encoded)
         return encoded
     }
 

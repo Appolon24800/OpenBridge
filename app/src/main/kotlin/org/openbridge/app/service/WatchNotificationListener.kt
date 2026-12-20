@@ -4,7 +4,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.openbridge.app.engine.LogKind
 import org.openbridge.app.engine.engine
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashSet
 
 /**
  * Notification capture for the notification bridge. Enabled by the user in the system settings
@@ -25,8 +25,11 @@ class WatchNotificationListener : NotificationListenerService() {
         engine.notification.noteActive(activeNotifications.map { it.packageName })
         if (engine.notification.enabled.value) engine.bridger.listenerConnected(this)
         // Keys dismissed on the watch while no listener was bound: dismiss them now that we can.
-        val deferred = deferredDismissals.toList()
-        deferredDismissals.clear()
+        val deferred = synchronized(deferredDismissals) {
+            val copy = deferredDismissals.toList()
+            deferredDismissals.clear()
+            copy
+        }
         deferred.forEach(::cancelNotification)
     }
 
@@ -65,12 +68,22 @@ class WatchNotificationListener : NotificationListenerService() {
         private var instance: WatchNotificationListener? = null
 
         /** Keys of notifications dismissed on the watch while no listener was bound. */
-        private val deferredDismissals: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private const val MAX_DEFERRED_DISMISSALS = 200
+        private val deferredDismissals = LinkedHashSet<String>()
 
         /** Dismisses the phone notification with this key, for a notification the user dismissed on the watch. */
         fun cancel(key: String) {
             val listener = instance
-            if (listener != null) listener.cancelNotification(key) else deferredDismissals += key
+            if (listener != null) {
+                listener.cancelNotification(key)
+            } else {
+                synchronized(deferredDismissals) {
+                    if (deferredDismissals.size >= MAX_DEFERRED_DISMISSALS) {
+                        deferredDismissals.iterator().let { if (it.hasNext()) { it.next(); it.remove() } }
+                    }
+                    deferredDismissals += key
+                }
+            }
         }
     }
 }

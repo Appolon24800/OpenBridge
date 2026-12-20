@@ -23,7 +23,8 @@ android {
             // releases), so that a release installs over the debug builds on the Pixel without an
             // uninstall. User decision of 2026-12-13.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

@@ -15,12 +15,21 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import org.openbridge.app.engine.CompanionEngine
+import org.openbridge.bridges.MediaState
 import org.openbridge.datalayer.media.MediaCommand
 
 /**
@@ -35,8 +44,55 @@ fun MediaScreen(
     onBack: () -> Unit,
 ) {
     val enabled by engine.mediaSettings.enabled.collectAsStateWithLifecycle()
-    val media by engine.media.media.collectAsStateWithLifecycle()
-    val state = media.port?.snapshot()
+    val state by engine.mediaState.collectAsStateWithLifecycle()
+    var displayedState by remember { mutableStateOf<MediaState?>(null) }
+    LaunchedEffect(state) { displayedState = state }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(engine, lifecycleOwner) {
+        var acquired = false
+        fun acquire() {
+            if (!acquired) {
+                engine.acquireMedia()
+                acquired = true
+            }
+        }
+        fun release() {
+            if (acquired) {
+                engine.releaseMedia()
+                acquired = false
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> acquire()
+                Lifecycle.Event.ON_STOP -> release()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) acquire()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            release()
+        }
+    }
+
+    // PlaybackState positions are snapshots. Refresh only while this screen is visible and playing.
+    LaunchedEffect(displayedState?.playing, displayedState?.speed) {
+        while (displayedState?.playing == true) {
+            kotlinx.coroutines.delay(1_000L)
+            val current = displayedState ?: break
+            if (!current.playing) break
+            val next = (current.positionMillis + (current.speed * 1_000L).toLong())
+                .coerceAtLeast(0L)
+                .let { position ->
+                    if (current.durationMillis >= 0L) position.coerceAtMost(current.durationMillis) else position
+                }
+            displayedState = current.copy(positionMillis = next)
+        }
+    }
+    val stateForDisplay = displayedState
 
     Scaffold(
         topBar = {
@@ -64,7 +120,7 @@ fun MediaScreen(
                 )
             }
             Section("What the phone plays") {
-                val current = state
+                val current = stateForDisplay
                 if (current == null) {
                     Text("No media session on the phone. Start playback in an app.")
                 } else {
@@ -82,12 +138,12 @@ fun MediaScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.Play(true)) }, enabled = state != null) { Text("Play") }
-                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.Play(false)) }, enabled = state != null) { Text("Pause") }
+                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.Play(true)) }, enabled = stateForDisplay != null) { Text("Play") }
+                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.Play(false)) }, enabled = stateForDisplay != null) { Text("Pause") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.SeekToPrevious) }, enabled = state != null) { Text("Previous") }
-                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.SeekToNext) }, enabled = state != null) { Text("Next") }
+                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.SeekToPrevious) }, enabled = stateForDisplay != null) { Text("Previous") }
+                    OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.SeekToNext) }, enabled = stateForDisplay != null) { Text("Next") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { engine.mediaCommand(MediaCommand.DecreaseDeviceVolume) }) { Text("Volume down") }

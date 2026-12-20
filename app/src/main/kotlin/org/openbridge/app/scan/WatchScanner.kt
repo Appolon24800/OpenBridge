@@ -12,6 +12,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +60,14 @@ data class ScannedDevice(
             bondedAddress.equals(other, ignoreCase = true)
 }
 
+/** Drops live rows and clears stale adverts while retaining bonded rows. */
+internal fun expireStale(devices: Collection<ScannedDevice>, nowElapsed: Long, timeoutMillis: Long): List<ScannedDevice> =
+    devices.mapNotNull { device ->
+        if (nowElapsed - device.lastSeenElapsed < timeoutMillis) device
+        else if (device.bonded) device.copy(advertisement = null, rssi = null)
+        else null
+    }
+
 internal fun mergeScanResult(current: List<ScannedDevice>, device: ScannedDevice): List<ScannedDevice> {
     val bredr = device.bredrAddress
     val matching = current.filter {
@@ -95,6 +105,15 @@ class WatchScanner(context: Context) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val expiryHandler = Handler(Looper.getMainLooper())
+    private val expiryRunnable = object : Runnable {
+        override fun run() {
+            if (!_scanning.value) return
+            expireNow()
+            expiryHandler.postDelayed(this, ADVERT_TIMEOUT_MILLIS / 3)
+        }
+    }
+
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) = record(result)
 
@@ -121,6 +140,7 @@ class WatchScanner(context: Context) {
             scanner == null -> _error.value = "Bluetooth is off"
             !hasScanPermission() -> _error.value = "Scan permission not granted"
             else -> {
+                expireNow()
                 val filters = listOf(SamsungAdvertisement.COMPANY_ID, SamsungAdvertisement.COMPANY_ID_SWAPPED).map {
                     ScanFilter.Builder().setManufacturerData(it, ByteArray(0), ByteArray(0)).build()
                 }
@@ -129,6 +149,7 @@ class WatchScanner(context: Context) {
                     scanner.startScan(filters, settings, callback)
                     _error.value = null
                     _scanning.value = true
+                    expiryHandler.postDelayed(expiryRunnable, ADVERT_TIMEOUT_MILLIS / 3)
                     true
                 } catch (e: SecurityException) {
                     _error.value = "Scan not permitted: ${e.message}"
@@ -143,6 +164,7 @@ class WatchScanner(context: Context) {
     fun stop() {
         if (!_scanning.value) return
         _scanning.value = false
+        expiryHandler.removeCallbacks(expiryRunnable)
         try {
             adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner?.stopScan(callback)
         } catch (_: SecurityException) {
@@ -151,6 +173,7 @@ class WatchScanner(context: Context) {
 
     /** Starts a new discovery session without carrying stale results into it. */
     fun prepareScan() {
+        expiryHandler.removeCallbacks(expiryRunnable)
         _devices.value = emptyList()
         _error.value = null
     }
@@ -199,6 +222,11 @@ class WatchScanner(context: Context) {
         _devices.value = emptyList()
     }
 
+    private fun expireNow() {
+        val now = SystemClock.elapsedRealtime()
+        _devices.update { expireStale(it, now, ADVERT_TIMEOUT_MILLIS) }
+    }
+
     private fun record(result: ScanResult) {
         val address = result.device.address
         val ad = result.scanRecord?.bytes?.let(SamsungAdvertisement::fromScanRecord)
@@ -224,4 +252,9 @@ class WatchScanner(context: Context) {
 
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(appContext, permission) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        /** A transfer advert is usable for thirty seconds after the last scan result. */
+        const val ADVERT_TIMEOUT_MILLIS = 30_000L
+    }
 }
