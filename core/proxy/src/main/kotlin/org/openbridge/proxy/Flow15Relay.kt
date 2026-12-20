@@ -21,6 +21,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -140,12 +141,14 @@ public class Flow15Relay(
     private val closed = AtomicBoolean(false)
     private val sessionIds = AtomicInteger()
     private val relayedBytesCounter = AtomicLong()
+    // A cached pool with a ceiling. No waiting queue: most tasks are socket readers that block for the
+    // life of their stream, so a queued one would never start. Past the ceiling a flow is refused.
     private val executor: ExecutorService = ThreadPoolExecutor(
-        Flow15Limits.MAX_WORKER_THREADS,
+        0,
         Flow15Limits.MAX_WORKER_THREADS,
         60L,
         TimeUnit.SECONDS,
-        ArrayBlockingQueue(Flow15Limits.MAX_WORKER_THREADS),
+        SynchronousQueue(),
         DaemonThreads,
         ThreadPoolExecutor.AbortPolicy(),
     )
@@ -264,8 +267,7 @@ public class Flow15Relay(
     ) : Closeable {
         private val sessionClosed = AtomicBoolean(false)
         private val outputLock = Any()
-        private val outputQueue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(Flow15Limits.MAX_WRITER_QUEUE_FRAMES)
-        private var outputBytes = 0
+        private val outputQueue = ArrayBlockingQueue<ByteArray>(Flow15Limits.MAX_WRITER_QUEUE_FRAMES)
         private val writerPoison = ByteArray(0)
         private var writerStarted = false
         private val tcp = ConcurrentHashMap<Long, TcpStream>()
@@ -399,24 +401,17 @@ public class Flow15Relay(
             fun write(payload: ByteArray) = enqueue(payload.size) {
                 val opened = socket ?: return@enqueue
                 try {
-                    // Queue the protocol ACK before the network can answer, keeping ACK/data ordering.
-                    send(Flow15Codec.encode(Ack(streamId)))
                     opened.getOutputStream().write(payload)
                     opened.getOutputStream().flush()
                     countRelayedBytes(payload.size)
+                    send(Flow15Codec.encode(Ack(streamId)))
                 } catch (_: IOException) {
                     finish()
                 }
             }
 
             /** The watch closed the stream. Writes it sent before still go out first. */
-            fun closeFromWatch() = enqueue {
-                try {
-                    socket?.shutdownOutput()
-                } catch (_: IOException) {
-                    finish()
-                }
-            }
+            fun closeFromWatch() = enqueue { finish() }
 
             /** Ends the stream without telling the watch: the session is closing or the id was reused. */
             fun abort() {
@@ -570,19 +565,18 @@ public class Flow15Relay(
             }
         }
 
+        /**
+         * Hands a frame to the session's writer. A full queue means the Bluetooth link is slower than the
+         * servers: the sender waits, which slows that stream's server reads, as the direct write did before.
+         * The timed wait only rechecks for a closed session; it does not run while the queue has room.
+         */
         private fun send(bytes: ByteArray) {
-            if (sessionClosed.get()) return
-            synchronized(outputLock) {
-                if (sessionClosed.get()) return
-                if (outputQueue.remainingCapacity() == 0 || outputBytes + bytes.size > Flow15Limits.MAX_WRITER_QUEUE_BYTES) {
-                    close()
-                    return
+            try {
+                while (!sessionClosed.get()) {
+                    if (outputQueue.offer(bytes, 1, TimeUnit.SECONDS)) return
                 }
-                outputBytes += bytes.size
-                if (!outputQueue.offer(bytes)) {
-                    outputBytes -= bytes.size
-                    close()
-                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
 
@@ -600,12 +594,11 @@ public class Flow15Relay(
                     while (true) {
                         val first = outputQueue.take()
                         if (first === writerPoison) return
-                        synchronized(outputLock) { outputBytes -= first.size }
                         output.write(first)
+                        // Frames that queued meanwhile go out in the same Bluetooth write.
                         while (true) {
                             val next = outputQueue.poll() ?: break
                             if (next === writerPoison) return
-                            synchronized(outputLock) { outputBytes -= next.size }
                             output.write(next)
                         }
                         output.flush()
@@ -613,6 +606,8 @@ public class Flow15Relay(
                 }
             } catch (_: IOException) {
                 close()
+            } catch (_: InterruptedException) {
+                // The session closed.
             }
         }
 
@@ -637,11 +632,9 @@ public class Flow15Relay(
             tcp.values.forEach { it.abort() }
             udp.values.forEach { closeQuietly(it.socket) }
             tasks.forEach { it.cancel(true) }
-            synchronized(outputLock) {
-                outputQueue.clear()
-                outputBytes = 0
-                outputQueue.offer(writerPoison)
-            }
+            // Frees senders waiting for room; the writer stops at the poison or at its interrupt above.
+            outputQueue.clear()
+            outputQueue.offer(writerPoison)
             closeQuietly(peer)
         }
     }

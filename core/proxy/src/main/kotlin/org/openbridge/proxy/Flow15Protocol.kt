@@ -197,9 +197,8 @@ public object Flow15Limits {
     public const val MAX_PULL_BYTES: Int = 4 * 1024 * 1024
     /** Bounds queued writes for one TCP stream while its destination is slow. */
     public const val MAX_TCP_PENDING_BYTES: Int = 1 * 1024 * 1024
-    /** Bounds encoded frames waiting for one Bluetooth writer. */
-    public const val MAX_WRITER_QUEUE_BYTES: Int = 4 * 1024 * 1024
-    public const val MAX_WRITER_QUEUE_FRAMES: Int = 256
+    /** Frames waiting for one Bluetooth writer; at most about 4 MiB with frames of MAX_FRAME_SIZE. */
+    public const val MAX_WRITER_QUEUE_FRAMES: Int = 64
     /** One session cannot hold more TCP and UDP flows than this combined limit. */
     public const val MAX_FLOWS_PER_SESSION: Int = 128
     /** The relay worker pool is shared by all sessions and never grows without bound. */

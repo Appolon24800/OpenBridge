@@ -332,6 +332,64 @@ class Flow15RelayTest {
         }
     }
 
+    @Test
+    fun aWatchThatReadsSlowlyKeepsItsSessionThroughALargeDownload() {
+        // Far more frames than the writer queue holds: the server's reads must wait for the Bluetooth
+        // side, not close the session (a large download on 2026-12-20's first queue did exactly that).
+        val total = 8 * 1024 * 1024
+        val origin = ServerSocket(0)
+        resources += AutoCloseable { origin.close() }
+        val serving = Executors.newSingleThreadExecutor()
+        serving.submit {
+            origin.accept().use { socket ->
+                val chunk = ByteArray(64 * 1024) { 1 }
+                repeat(total / chunk.size) { socket.getOutputStream().write(chunk) }
+                socket.getOutputStream().flush()
+            }
+        }
+        val relay = newRelay()
+        Socket("127.0.0.1", relayPort(relay)).use { watch ->
+            watch.soTimeout = 10_000
+            val output = watch.getOutputStream()
+            send(output, TcpOpen(3, "127.0.0.1", origin.localPort, 0))
+            Thread.sleep(1_000) // The relay fills its queue while nothing is read.
+            val frames = FrameReader(watch.getInputStream())
+            var received = 0
+            while (received < total) {
+                val next = frames.next()
+                if (next is TcpWrite) received += next.payload.size
+            }
+            assertEquals(total, received)
+            send(output, Ping(11))
+            while (true) {
+                val next = frames.next()
+                if (next == Ping(11)) break
+            }
+        }
+        serving.shutdownNow()
+    }
+
+    @Test
+    fun aPullRequestIsAnsweredUpToTheLimitOnly() {
+        val relay = newRelay()
+        Socket("127.0.0.1", relayPort(relay)).use { watch ->
+            watch.soTimeout = 10_000
+            val output = watch.getOutputStream()
+            send(output, PullRequest(4, 100L * 1024 * 1024))
+            send(output, Ping(12))
+            val frames = FrameReader(watch.getInputStream())
+            var pulled = 0L
+            while (true) {
+                when (val next = frames.next()) {
+                    is PullData -> pulled += next.data.size
+                    Ping(12) -> break
+                    else -> Unit
+                }
+            }
+            assertEquals(Flow15Limits.MAX_PULL_BYTES.toLong(), pulled)
+        }
+    }
+
     /** Reads frames one at a time from one decoder, so that frames that arrive together are all kept. */
     private class FrameReader(private val input: java.io.InputStream) {
         private val decoder = Flow15StreamDecoder(Flow15Direction.PHONE_TO_WATCH)

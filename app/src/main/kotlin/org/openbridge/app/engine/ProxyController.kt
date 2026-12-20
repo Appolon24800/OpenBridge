@@ -81,14 +81,6 @@ class ProxyController(
         }
     }
 
-    /** Called by the Bluetooth state receiver when the adapter returns. */
-    fun bluetoothStateChanged(enabled: Boolean) {
-        if (enabled) synchronized(lock) { reconcileLocked("Bluetooth was enabled") }
-    }
-
-    /** Called when the data-layer session reaches Connected. */
-    fun sessionConnected() = synchronized(lock) { reconcileLocked("the watch session connected") }
-
     fun setEnabled(value: Boolean) {
         _enabled.value = value
         store.putBoolean(KEY_PROXY_ENABLED, value)
