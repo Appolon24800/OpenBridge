@@ -3,7 +3,7 @@ package org.openbridge.app.ui
 import org.openbridge.app.scan.ScannedDevice
 
 /** The steps of "Set up a watch", in order. */
-enum class SetupStep { WATCH, PAIRING, NEARBY_DEVICES, NOTIFICATION_ACCESS }
+enum class SetupStep { NEARBY_DEVICES, WATCH, PAIRING, NOTIFICATION_ACCESS }
 
 /**
  * Where the setup stands. A connection can start once a watch is chosen and Nearby devices is allowed;
@@ -17,9 +17,9 @@ data class SetupState(
     /** Every step with whether it is done. Pairing is done once a watch is chosen, bonded here or before. */
     val steps: List<Pair<SetupStep, Boolean>>
         get() = listOf(
+            SetupStep.NEARBY_DEVICES to nearbyDevices,
             SetupStep.WATCH to hasWatch,
             SetupStep.PAIRING to hasWatch,
-            SetupStep.NEARBY_DEVICES to nearbyDevices,
             SetupStep.NOTIFICATION_ACCESS to notificationAccess,
         )
 

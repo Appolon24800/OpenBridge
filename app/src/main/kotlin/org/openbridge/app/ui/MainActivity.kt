@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,11 +29,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var scanner: WatchScanner
     private lateinit var association: CompanionAssociation
     private var scanAfterPermission = false
+    private var nearbyPermissionRequest = false
+    private var nearbyDenialCount = 0
+    private var notificationPermissionRequested = false
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val denied = result.filterValues { !it }.keys
             if (denied.isNotEmpty()) engine.log.error("Permissions denied: ${denied.joinToString()}")
+            if (denied.any(::isNearbyPermission)) nearbyDenialCount++ else if (result.keys.any(::isNearbyPermission)) nearbyDenialCount = 0
+            if (nearbyPermissionRequest && nearbyDenialCount >= 2 && denied.any(::isNearbyPermission) && denied.any { !shouldShowRequestPermissionRationale(it) }) {
+                openAppDetailsSettings()
+            }
+            nearbyPermissionRequest = false
             val resumeScan = scanAfterPermission
             scanAfterPermission = false
             if (resumeScan && scanner.hasScanPermission()) {
@@ -65,7 +74,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         scanner = WatchScanner(this)
         association = CompanionAssociation(this)
-        if (savedInstanceState == null) requestRuntimePermissions()
         scanner.loadBonded()
         // The app is opened: connect when the connection setting is on and nothing runs.
         engine.startIfEnabled()
@@ -92,8 +100,9 @@ class MainActivity : ComponentActivity() {
                     notificationAccess = ::isNotificationListenerEnabled,
                     onOpenNotificationAccess = ::openNotificationListenerSettings,
                     onAssociate = ::startAssociation,
-                    onRequestPermissions = { requestRuntimePermissions(scanAfterGrant = true) },
-                    onRequestNearbyPermission = { requestRuntimePermissions() },
+                    onRequestPermissions = { requestNearbyPermissions(scanAfterGrant = true) },
+                    onRequestNearbyPermission = { requestNearbyPermissions() },
+                    onRequestNotificationPermission = ::requestNotificationPermission,
                     onOpenBluetoothSettings = ::openBluetoothSettings,
                 )
             }
@@ -116,8 +125,9 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun requestRuntimePermissions(scanAfterGrant: Boolean = false) {
+    private fun requestNearbyPermissions(scanAfterGrant: Boolean = false) {
         scanAfterPermission = scanAfterGrant
+        nearbyPermissionRequest = true
         val wanted = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(Manifest.permission.BLUETOOTH_SCAN)
@@ -125,9 +135,24 @@ class MainActivity : ComponentActivity() {
             } else {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         permissionLauncher.launch(wanted.toTypedArray())
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || notificationPermissionRequested) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        notificationPermissionRequested = true
+        permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+    }
+
+    private fun isNearbyPermission(permission: String): Boolean =
+        permission == Manifest.permission.BLUETOOTH_SCAN ||
+            permission == Manifest.permission.BLUETOOTH_CONNECT ||
+            permission == Manifest.permission.ACCESS_FINE_LOCATION
+
+    private fun openAppDetailsSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
     private fun isNotificationListenerEnabled(): Boolean =

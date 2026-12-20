@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,13 +34,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.openbridge.app.R
 import org.openbridge.app.engine.CompanionEngine
+import org.openbridge.app.engine.LogKind
+import org.openbridge.bridges.ActiveMedia
+import org.openbridge.bridges.MediaState
 import org.openbridge.datalayer.session.SessionState
 import org.openbridge.datalayer.session.isActive
 import java.text.DateFormat
@@ -63,11 +74,11 @@ fun HomeScreen(
     onSetUpWatch: () -> Unit,
     onChangeWatch: () -> Unit,
     onTapVersion: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
 ) {
     val state by engine.connection.state.collectAsStateWithLifecycle()
     val target by engine.connection.target.collectAsStateWithLifecycle()
     val lastConnected by engine.connection.lastConnectedMillis.collectAsStateWithLifecycle()
-    val log by engine.log.entries.collectAsStateWithLifecycle()
     val notifications by engine.notification.enabled.collectAsStateWithLifecycle()
     val proxyEnabled by engine.proxy.enabled.collectAsStateWithLifecycle()
     val proxyStatus by engine.proxy.status.collectAsStateWithLifecycle()
@@ -76,7 +87,15 @@ fun HomeScreen(
     val media by engine.media.media.collectAsStateWithLifecycle()
     val healthEnabled by engine.healthSettings.enabled.collectAsStateWithLifecycle()
     val health by engine.health.collectAsStateWithLifecycle()
-    val mediaState = media.port?.snapshot()
+    val mediaState by rememberMediaState(media)
+    val loggedError by rememberLastError(engine)
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
     // System state, re-read whenever the screen resumes (the user may come back from system settings).
     var listenerEnabled by remember { mutableStateOf(notificationAccess()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { listenerEnabled = notificationAccess() }
@@ -84,7 +103,7 @@ fun HomeScreen(
     val hasWatch = target != null
     val status = watchStatus(state, hasWatch = hasWatch)
     // Why a start did nothing (a missing permission, a service the system would not start) is in the log.
-    val lastError = if (state is SessionState.Idle) log.takeLast(LAST_ERROR_WINDOW).lastOrNull { it.kind == org.openbridge.app.engine.LogKind.ERROR } else null
+    val lastError = if (state is SessionState.Idle) loggedError?.let { homeErrorMessage(it, developerMode) } else null
 
     Scaffold(
         topBar = {
@@ -109,12 +128,15 @@ fun HomeScreen(
                 name = target?.label ?: "No watch",
                 status = status,
                 state = state,
-                lastError = lastError?.text,
+                lastError = lastError,
                 lastConnectedMillis = lastConnected,
                 onChange = if (hasWatch) onChangeWatch else null,
                 onPrimary = {
                     when (status.primary) {
-                        PrimaryAction.CONNECT -> engine.connect()
+                        PrimaryAction.CONNECT -> {
+                            onRequestNotificationPermission()
+                            engine.connect()
+                        }
                         PrimaryAction.DISCONNECT -> engine.disconnect()
                         PrimaryAction.SET_UP_WATCH -> onSetUpWatch()
                     }
@@ -142,14 +164,14 @@ fun HomeScreen(
             )
             ServiceLine(
                 title = "Internet over Bluetooth",
-                detail = proxyLine(proxyStatus, proxyEnabled),
+                detail = proxyLine(proxyStatus, proxyEnabled, state.isActive),
                 checked = proxyEnabled,
                 onCheckedChange = engine.proxy::setEnabled,
                 onClick = onOpenInternet,
             )
             ServiceLine(
                 title = "Health sync",
-                detail = healthLine(health, healthEnabled, System.currentTimeMillis()),
+                detail = healthLine(health, healthEnabled, nowMillis),
                 checked = healthEnabled,
                 onCheckedChange = engine.healthSettings::setEnabled,
                 onClick = onOpenHealth,
@@ -219,7 +241,7 @@ private fun WatchCard(
     }
 }
 
-/** One service: its name, a line of state, and its switch. Tapping the text runs [onClick], or toggles. */
+/** One service: its name, a line of state, and its switch. The row toggles and may open its detail screen. */
 @Composable
 fun ServiceLine(
     title: String,
@@ -232,9 +254,44 @@ fun ServiceLine(
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(detail) },
-        trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange) },
-        modifier = Modifier.clickable(enabled = enabled) { onClick?.invoke() ?: onCheckedChange(!checked) },
+        trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = null) },
+        modifier = Modifier.toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = { onCheckedChange(it); onClick?.invoke() },
+        ),
     )
+}
+
+@Composable
+private fun rememberLastError(engine: CompanionEngine): androidx.compose.runtime.State<String?> {
+    val errors = remember(engine.log.entries) {
+        engine.log.entries
+            .map { entries -> entries.takeLast(LAST_ERROR_WINDOW).lastOrNull { it.kind == LogKind.ERROR }?.text }
+            .distinctUntilChanged()
+    }
+    return errors.collectAsStateWithLifecycle(initialValue = null)
+}
+
+@Composable
+private fun rememberMediaState(media: ActiveMedia): androidx.compose.runtime.State<MediaState?> =
+    androidx.compose.runtime.produceState<MediaState?>(initialValue = null, media.revision) {
+        value = withContext(Dispatchers.Default) { media.port?.snapshot() }
+    }
+
+internal fun homeErrorMessage(raw: String, developerMode: Boolean): String? {
+    if (developerMode) return raw
+    val normalized = raw.lowercase()
+    return when {
+        "post_notifications" in normalized -> "Allow notifications in Setup"
+        "permission" in normalized || "bluetooth_scan" in normalized || "bluetooth_connect" in normalized ->
+            "Allow Nearby devices in Setup"
+        "bluetooth is off" in normalized || "bluetooth off" in normalized -> "Turn on Bluetooth"
+        "not reachable" in normalized || "link lost" in normalized || "connection failed" in normalized ->
+            "The watch is not reachable"
+        else -> "OpenBridge could not connect"
+    }
 }
 
 /** The color of the state dot: green when connected, amber while trying, red after a failure. */

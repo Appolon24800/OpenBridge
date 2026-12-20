@@ -90,10 +90,18 @@ class HomeModelTest {
     fun theInternetLineNamesTheProxyStateAndTheBytes() {
         assertEquals("Off. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.DISABLED), enabled = false))
         assertEquals("Starts with the connection. 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.DISABLED, relayedBytes = 5_000), enabled = true))
-        assertEquals("Listening. 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.LISTENING, relayedBytes = 5_000), true))
-        assertEquals("Listening, 2 session(s). 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.LISTENING, activeSessions = 2, relayedBytes = 5_000), true))
+        assertEquals("Ready. 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.LISTENING, relayedBytes = 5_000), true))
+        assertEquals("Ready, 2 session(s). 5.0 KB relayed", proxyLine(ProxyStatus(ProxyStatusKind.LISTENING, activeSessions = 2, relayedBytes = 5_000), true))
         assertEquals("Error: Bluetooth is off. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.ERROR, error = "Bluetooth is off"), true))
         assertEquals("Error: unknown error. 0 B relayed", proxyLine(ProxyStatus(ProxyStatusKind.ERROR), true))
+    }
+
+    @Test
+    fun homeErrorsAreUserFacingOutsideDeveloperMode() {
+        assertEquals("Allow Nearby devices in Setup", homeErrorMessage("Permissions denied: android.permission.BLUETOOTH_CONNECT", false))
+        assertEquals("Turn on Bluetooth", homeErrorMessage("Bluetooth is off", false))
+        assertEquals("The watch is not reachable", homeErrorMessage("Connection failed: link lost", false))
+        assertEquals("raw detail", homeErrorMessage("raw detail", true))
     }
 
     @Test

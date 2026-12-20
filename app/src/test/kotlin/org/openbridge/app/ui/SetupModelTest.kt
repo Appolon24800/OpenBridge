@@ -38,14 +38,14 @@ class SetupModelTest {
     }
 
     @Test
-    fun theStepsAreInTheOrderWatchPairingNearbyNotifications() {
+    fun nearbyDevicesComesBeforeWatchSelection() {
         val fresh = SetupState(hasWatch = false, nearbyDevices = false, notificationAccess = false)
         assertEquals(
-            listOf(SetupStep.WATCH, SetupStep.PAIRING, SetupStep.NEARBY_DEVICES, SetupStep.NOTIFICATION_ACCESS),
+            listOf(SetupStep.NEARBY_DEVICES, SetupStep.WATCH, SetupStep.PAIRING, SetupStep.NOTIFICATION_ACCESS),
             fresh.steps.map { it.first },
         )
         assertTrue(fresh.steps.none { it.second })
-        assertEquals(SetupStep.WATCH, fresh.next)
+        assertEquals(SetupStep.NEARBY_DEVICES, fresh.next)
         assertFalse(fresh.canConnect)
         assertFalse(fresh.complete)
     }
