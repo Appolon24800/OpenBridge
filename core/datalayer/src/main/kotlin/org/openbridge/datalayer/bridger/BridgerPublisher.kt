@@ -213,7 +213,6 @@ public class BridgerPublisher(
             log("The watch asked for asset $digest, which this phone does not hold")
         }
         delegate.onFetchAsset(connection, fetchAsset)
-        delegate.onFetchAsset(connection, fetchAsset)
     }
 
     override fun onDataItem(connection: TransportConnection, item: SetDataItem) {

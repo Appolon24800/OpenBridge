@@ -52,6 +52,12 @@ class JsonTest {
     }
 
     @Test
+    fun refusesNonAsciiDigitsInNumbers() {
+        assertNull(Jsons.parse("{\"n\":١}"))
+        assertNull(Jsons.parse("{\"n\":1.٢}"))
+    }
+
+    @Test
     fun readsANumberWhereAStringWasExpected() {
         // The stock plugin's `put(key, int)` writes numbers where the watch's own requests write strings.
         val root = Jsons.parse("""{"timeOut":60000,"audioDeviceType":8,"value":"12","speed":0.0,"flag":true,"index":"3"}""")!!.obj()!!

@@ -281,21 +281,21 @@ internal object Jsons {
             val start = at
             if (at < text.length && text[at] == '-') at++
             var digits = 0
-            while (at < text.length && text[at].isDigit()) {
+            while (at < text.length && text[at] in '0'..'9') {
                 at++
                 digits++
             }
             if (digits == 0) return null
-            if (at + 1 < text.length && text[at] == '.' && text[at + 1].isDigit()) {
+            if (at + 1 < text.length && text[at] == '.' && text[at + 1] in '0'..'9') {
                 at++
-                while (at < text.length && text[at].isDigit()) at++
+                while (at < text.length && text[at] in '0'..'9') at++
             }
             if (at < text.length && (text[at] == 'e' || text[at] == 'E')) {
                 val mark = at
                 at++
                 if (at < text.length && (text[at] == '+' || text[at] == '-')) at++
                 var exponent = 0
-                while (at < text.length && text[at].isDigit()) {
+                while (at < text.length && text[at] in '0'..'9') {
                     at++
                     exponent++
                 }

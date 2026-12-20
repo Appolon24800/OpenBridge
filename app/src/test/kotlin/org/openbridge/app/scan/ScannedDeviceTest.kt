@@ -87,4 +87,11 @@ class ScannedDeviceTest {
         assertTrue("the advert names its BR/EDR address", device("11:22:33:44:55:66", null).hasClassicAddress)
         assertTrue("the bond has it", device(null, "11:22:33:44:55:66").hasClassicAddress)
     }
+
+    @Test
+    fun staleLiveRowsExpireButBondedRowsRemainWithoutTheirAdvert() {
+        val live = ScannedDevice("AA", "watch", -50, null, null, false, 1L)
+        val bonded = live.copy(bonded = true, bondedAddress = "BB", advertisement = null)
+        assertEquals(listOf(bonded.copy(rssi = null)), expireStale(listOf(live, bonded), 31_000L, WatchScanner.ADVERT_TIMEOUT_MILLIS))
+    }
 }

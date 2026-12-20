@@ -124,7 +124,12 @@ public class AndroidBridger(
     /** From `onNotificationPosted`. Does nothing for a notification that is not bridged. */
     public fun posted(sbn: StatusBarNotification, ranking: NotificationListenerService.RankingMap?) {
         val item = item(sbn, ranking)
-        if (item == null) publisher.removed(path(sbn)) else publisher.posted(item)
+        if (item == null) {
+            targets.remove(path(sbn))
+            publisher.removed(path(sbn))
+        } else {
+            publisher.posted(item)
+        }
     }
 
     /** From `onNotificationRemoved`. */

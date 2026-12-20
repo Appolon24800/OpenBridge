@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.openbridge.datalayer.session.HandshakeConfig
+import org.openbridge.datalayer.session.ReconnectPolicy
 import org.openbridge.datalayer.session.SessionManager
 import org.openbridge.datalayer.session.SessionState
 import org.openbridge.datalayer.session.StreamPairFactory
@@ -27,6 +28,7 @@ class ConnectionController(
     private val link: (address: String) -> StreamPairFactory,
     private val handshake: () -> HandshakeConfig,
     private val log: LogStore,
+    private val reconnectPolicy: (() -> ReconnectPolicy)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val policy = CompanionPolicy(store)
@@ -120,6 +122,8 @@ class ConnectionController(
             return false
         }
         session.handshake = handshake()
+        // Developer options are read for every connect, including a connect after disconnect.
+        reconnectPolicy?.let { session.reconnect = it() }
         val started = session.connect(link(device.address), transferAccounts, retryBeforeFirstHandshake = true)
         if (started) log.info("Connecting to ${device.label} (${device.address})")
         return started

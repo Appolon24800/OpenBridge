@@ -114,7 +114,19 @@ internal data class SecondsNanos(val seconds: Long, val nanos: Int = 0) {
         writer.varint(2, nanos.toLong())
     }
 
-    fun toMillis(): Long = seconds * 1000L + nanos / 1_000_000L
+    fun toMillis(): Long {
+        val base = try {
+            Math.multiplyExact(seconds, 1_000L)
+        } catch (_: ArithmeticException) {
+            return if (seconds >= 0) Long.MAX_VALUE else Long.MIN_VALUE
+        }
+        val millis = nanos / 1_000_000L
+        return try {
+            Math.addExact(base, millis)
+        } catch (_: ArithmeticException) {
+            if (base >= 0) Long.MAX_VALUE else Long.MIN_VALUE
+        }
+    }
 
     companion object {
         fun decode(bytes: ByteArray): SecondsNanos {

@@ -154,6 +154,27 @@ class ConnectionControllerTest {
     }
 
     @Test
+    fun reconnectPolicyIsReadForEachStart() {
+        val link = BlockingLink()
+        val session = SessionManager(
+            identity = { NodeIdentity(nodeId = "0b1d9e00", name = "OpenBridgeTest") },
+            reconnect = ReconnectPolicy.NONE,
+            gracefulCloseTimeoutMillis = 100L,
+        )
+        var policy = ReconnectPolicy.NONE
+        val controller = ConnectionController(
+            store, session, { link }, { HandshakeConfig() }, log,
+            reconnectPolicy = { policy },
+        )
+        controller.selectTarget(TargetDevice("AA:BB:CC:DD:EE:FF", "watch", "bonded"))
+        policy = ReconnectPolicy(maxAttempts = 2)
+        assertTrue(controller.connect())
+        assertEquals(policy, session.reconnect)
+        controller.disconnect()
+        link.cancel()
+    }
+
+    @Test
     fun disconnectTurnsTheSettingOffAndEndsTheSession() {
         val (controller, session, _) = controller()
         controller.selectTarget(TargetDevice("AA:BB:CC:DD:EE:FF", "Galaxy Watch6 Classic", "bonded"))
