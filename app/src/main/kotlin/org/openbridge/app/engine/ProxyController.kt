@@ -72,8 +72,22 @@ class ProxyController(
         val changed = _network.value != network
         _network.value = network
         if (!changed || network == null) return
-        synchronized(lock) { runCatching { lifecycle?.networkChanged() } }
+        synchronized(lock) {
+            if (lifecycle == null && serviceUp && _enabled.value) {
+                reconcileLocked("the phone network became available")
+            } else {
+                runCatching { lifecycle?.networkChanged() }
+            }
+        }
     }
+
+    /** Called by the Bluetooth state receiver when the adapter returns. */
+    fun bluetoothStateChanged(enabled: Boolean) {
+        if (enabled) synchronized(lock) { reconcileLocked("Bluetooth was enabled") }
+    }
+
+    /** Called when the data-layer session reaches Connected. */
+    fun sessionConnected() = synchronized(lock) { reconcileLocked("the watch session connected") }
 
     fun setEnabled(value: Boolean) {
         _enabled.value = value
@@ -91,6 +105,11 @@ class ProxyController(
     private fun reconcile(serviceUp: Boolean, reason: String) {
         synchronized(lock) {
             this.serviceUp = serviceUp
+            reconcileLocked(reason)
+        }
+    }
+
+    private fun reconcileLocked(reason: String) {
             if (!serviceUp || !_enabled.value) {
                 stopLocked()
                 return
@@ -111,7 +130,6 @@ class ProxyController(
                 runCatching { created.stop() }
                 failLocked(error)
             }
-        }
     }
 
     private fun stopLocked() {

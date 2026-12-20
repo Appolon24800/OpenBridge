@@ -16,6 +16,47 @@ import okio.ByteString.Companion.toByteString
 import org.openbridge.transport.proto.MessagePiece
 import org.openbridge.transport.proto.RootMessage
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.LinkedHashMap
+
+/** Shared connection-wide budget for incomplete message and asset reassemblies. */
+internal class AssemblyBudget(
+    private val maxBytes: Int,
+    private val maxQueues: Int,
+    private val onDrop: (String) -> Unit,
+) {
+    private data class Entry(var bytes: Int, val drop: () -> Unit)
+    private val entries = LinkedHashMap<String, Entry>()
+    private var bytes = 0
+
+    fun add(id: String, amount: Int, drop: () -> Unit): Boolean {
+        if (amount < 0) return false
+        val callbacks = mutableListOf<Pair<String, () -> Unit>>()
+        var kept = true
+        synchronized(this) {
+            val entry = entries.getOrPut(id) { Entry(0, drop) }
+            entry.bytes += amount
+            bytes += amount
+            while (bytes > maxBytes || entries.size > maxQueues) {
+                val oldest = entries.entries.firstOrNull() ?: break
+                entries.remove(oldest.key)
+                bytes -= oldest.value.bytes
+                callbacks += oldest.key to oldest.value.drop
+                if (oldest.key == id) kept = false
+            }
+        }
+        callbacks.forEach { (key, callback) ->
+            onDrop(key)
+            callback()
+        }
+        return kept && synchronized(this) { entries.containsKey(id) }
+    }
+
+    fun remove(id: String) {
+        synchronized(this) {
+            bytes -= entries.remove(id)?.bytes ?: 0
+        }
+    }
+}
 
 /** Splits a [RootMessage] into encoded `MessagePiece` frame bodies. Thread-safe. */
 internal class PieceEncoder(private val maxPieceDataSize: Int?) {
@@ -54,6 +95,7 @@ internal class PieceEncoder(private val maxPieceDataSize: Int?) {
  */
 internal class PieceAssembler(
     private val maxMessageSize: Int,
+    private val budget: AssemblyBudget = AssemblyBudget(64 * 1024 * 1024, 64) { },
     private val onError: (ProtocolError) -> Unit,
 ) {
     private class Queue(val digest: String?, val totalPieces: Int) {
@@ -61,7 +103,7 @@ internal class PieceAssembler(
         var received = 0
     }
 
-    private val queues = HashMap<Int?, Queue>()
+    private val queues = LinkedHashMap<Int?, Queue>()
 
     /** Returns the decoded message, or `null` if [frame] was malformed or only part of a message. */
     fun accept(frame: ByteArray): RootMessage? {
@@ -86,12 +128,14 @@ internal class PieceAssembler(
         val key = piece.queueId
         if (index == null || index < 1 || index > total) {
             queues.remove(key)
+            budget.remove(queueId(key))
             onError(ProtocolError(ProtocolError.Kind.MALFORMED_PIECE, "Piece index $index outside 1..$total (queue $key)", null))
             return null
         }
         if (index == 1) {
             val abandoned = queues.remove(key)
             if (abandoned != null) {
+                budget.remove(queueId(key))
                 onError(
                     ProtocolError(
                         ProtocolError.Kind.INCOMPLETE_MESSAGE,
@@ -106,16 +150,19 @@ internal class PieceAssembler(
         val queue = queues[key]
         if (queue == null || queue.digest != piece.digest || queue.totalPieces != total) {
             queues.remove(key)
+            budget.remove(queueId(key))
             onError(ProtocolError(ProtocolError.Kind.MALFORMED_PIECE, "Piece $index/$total of queue $key without a matching first piece", null))
             return null
         }
         if (queue.received + 1 != index) {
             queues.remove(key)
+            budget.remove(queueId(key))
             onError(ProtocolError(ProtocolError.Kind.MALFORMED_PIECE, "Received piece $index of queue $key, expected ${queue.received + 1}", null))
             return null
         }
-        if (queue.buffer.size + data.size > maxMessageSize) {
+        if (queue.buffer.size + data.size > maxMessageSize || !budget.add(queueId(key), data.size, { queues.remove(key) })) {
             queues.remove(key)
+            budget.remove(queueId(key))
             onError(ProtocolError(ProtocolError.Kind.MESSAGE_TOO_LARGE, "Message in queue $key exceeds $maxMessageSize bytes", null))
             return null
         }
@@ -124,6 +171,7 @@ internal class PieceAssembler(
         if (index < total) return null
 
         queues.remove(key)
+        budget.remove(queueId(key))
         val bytes = queue.buffer.readByteString()
         val actual = Digests.calculateDigest(bytes.toByteArray())
         if (piece.digest != null && actual != piece.digest) {
@@ -142,4 +190,6 @@ internal class PieceAssembler(
 
     /** Number of partially received multi-piece messages (for tests and diagnostics). */
     val pendingQueues: Int get() = queues.size
+
+    private fun queueId(key: Int?): String = "message:${key ?: 0}"
 }

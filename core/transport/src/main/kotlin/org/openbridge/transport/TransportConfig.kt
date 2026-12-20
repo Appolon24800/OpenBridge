@@ -69,6 +69,14 @@ public data class TransportConfig(
     val assembleAssets: Boolean = true,
     /** Upper bound for one reassembled asset. */
     val maxAssetSize: Int = 64 * 1024 * 1024,
+    /** Connection-wide memory cap for incomplete messages and assets. */
+    val maxIncompleteAssemblyBytes: Int = 64 * 1024 * 1024,
+    /** Connection-wide count cap for incomplete messages and assets. */
+    val maxIncompleteAssemblies: Int = 64,
+    /** Maximum encoded bytes waiting for the single outbound writer. */
+    val maxOutboundBytes: Int = 4 * 1024 * 1024,
+    /** Maximum outbound batches waiting for the writer. */
+    val maxOutboundBatches: Int = 256,
     /** Chunk size for outbound asset `FilePiece`s (microG WearableImpl.syncAssetToPeer uses 12215). */
     val assetPieceSize: Int = 12215,
     /** `Request.generation` stamped on outbound RPCs that take no id from [rpcSequence]. */
@@ -95,6 +103,10 @@ public data class TransportConfig(
             "Transfer accounts require a phone-switching connection"
         }
         require(assetPieceSize > 0) { "assetPieceSize must be > 0" }
+        require(maxIncompleteAssemblyBytes > 0) { "maxIncompleteAssemblyBytes must be > 0" }
+        require(maxIncompleteAssemblies > 0) { "maxIncompleteAssemblies must be > 0" }
+        require(maxOutboundBytes > 0) { "maxOutboundBytes must be > 0" }
+        require(maxOutboundBatches > 0) { "maxOutboundBatches must be > 0" }
     }
 
     /** The local node id (`localConnect.id`). */

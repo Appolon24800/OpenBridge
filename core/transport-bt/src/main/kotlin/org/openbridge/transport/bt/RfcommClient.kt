@@ -3,7 +3,6 @@ package org.openbridge.transport.bt
 
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 
 /** Service UUIDs used on the RFCOMM link to the watch (docs/protocol/bt-surfaces.md §1). */
 public object WearUuids {
@@ -70,16 +69,15 @@ public class RfcommClient(
     private val beforeConnect: () -> Unit = {},
     private val sleeper: (Long) -> Unit = { Thread.sleep(it) },
 ) {
-    private val pending = AtomicReference<PendingRfcomm?>(null)
-
-    @Volatile
+    private val stateLock = Any()
+    private var pending: PendingRfcomm? = null
     private var cancelled = false
 
     /** Connects to [address] / [uuid]. Throws [RfcommConnectException] or [RfcommConnectCancelledException]. */
     @Throws(IOException::class)
     public fun connect(address: String, uuid: UUID = WearUuids.DATA_LAYER): RfcommSocketAdapter {
         val normalized = BluetoothAddresses.normalize(address)
-        cancelled = false
+        synchronized(stateLock) { cancelled = false }
         val failures = mutableListOf<Throwable>()
         var tries = 0
         for (round in 1..policy.maxAttempts) {
@@ -92,26 +90,39 @@ public class RfcommClient(
                     failures += e
                     continue
                 }
-                if (!pending.compareAndSet(null, stream)) {
-                    closeQuietly(stream)
-                    throw IllegalStateException("RfcommClient.connect() is already running")
+                synchronized(stateLock) {
+                    if (pending != null) {
+                        closeQuietly(stream)
+                        throw IllegalStateException("RfcommClient.connect() is already running")
+                    }
+                    if (cancelled) {
+                        closeQuietly(stream)
+                        throw RfcommConnectCancelledException()
+                    }
+                    pending = stream
                 }
                 try {
                     beforeConnect()
                     checkCancelled()
                     stream.connect()
-                    checkCancelled()
-                    return RfcommSocketAdapter(stream)
+                    synchronized(stateLock) {
+                        if (cancelled || pending !== stream) throw RfcommConnectCancelledException()
+                        pending = null
+                        return RfcommSocketAdapter(stream)
+                    }
                 } catch (e: IOException) {
                     closeQuietly(stream)
-                    if (cancelled) throw RfcommConnectCancelledException().apply { addSuppressed(e) }
+                    val wasCancelled = synchronized(stateLock) { cancelled }
+                    if (wasCancelled) throw RfcommConnectCancelledException().apply { addSuppressed(e) }
                     failures += e
                 } catch (e: RuntimeException) {
                     // e.g. SecurityException when BLUETOOTH_CONNECT is missing: retrying cannot help.
                     closeQuietly(stream)
                     throw e
                 } finally {
-                    pending.set(null)
+                    synchronized(stateLock) {
+                        if (pending === stream) pending = null
+                    }
                 }
             }
             if (round < policy.maxAttempts) {
@@ -137,12 +148,17 @@ public class RfcommClient(
 
     /** Aborts a running [connect] (thread-safe; a no-op when nothing is connecting). */
     public fun cancel() {
-        cancelled = true
-        pending.getAndSet(null)?.let(::closeQuietly)
+        val stream = synchronized(stateLock) {
+            cancelled = true
+            pending.also { pending = null }
+        }
+        stream?.let(::closeQuietly)
     }
 
     private fun checkCancelled() {
-        if (cancelled) throw RfcommConnectCancelledException()
+        synchronized(stateLock) {
+            if (cancelled) throw RfcommConnectCancelledException()
+        }
     }
 
     private fun closeQuietly(stream: RfcommStreams) {

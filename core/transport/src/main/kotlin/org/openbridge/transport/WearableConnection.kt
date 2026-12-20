@@ -37,7 +37,7 @@ import java.io.IOException
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -66,16 +66,24 @@ public class WearableConnection(
     private val listener: TransportListener,
 ) : TransportConnection {
 
-    private class Outbound(val frames: List<ByteArray>, val future: CompletableFuture<Unit>)
+    private class Outbound(val frames: List<ByteArray>, val future: CompletableFuture<Unit>) {
+        val bytes: Int = frames.sumOf { it.size }
+    }
 
     private enum class TransferStage { CONNECT, ACCOUNTS, CONFIRMATION, SYNC }
 
     private val stateRef = AtomicReference(ConnectionState.NEW)
     private val log = config.logger
     private val encoder = PieceEncoder(config.maxOutboundPieceSize)
-    private val assembler = PieceAssembler(config.maxMessageSize) { reportError(it) }
-    private val assets = AssetAssembler(config.maxAssetSize)
-    private val queue = LinkedBlockingQueue<Outbound>()
+    private val assemblyBudget = AssemblyBudget(
+        config.maxIncompleteAssemblyBytes,
+        config.maxIncompleteAssemblies,
+    ) { id -> reportError(ProtocolError(ProtocolError.Kind.MESSAGE_TOO_LARGE, "Dropped oldest incomplete assembly $id", null)) }
+    private val assembler = PieceAssembler(config.maxMessageSize, assemblyBudget) { reportError(it) }
+    private val assets = AssetAssembler(config.maxAssetSize, assemblyBudget)
+    private val queue = ArrayBlockingQueue<Outbound>(config.maxOutboundBatches)
+    private val queueMonitor = Object()
+    private var queuedBytes = 0
     private val poison = Outbound(emptyList(), CompletableFuture())
     private val heartbeatFrames = encoder.encode(RootMessage(heartbeat = Heartbeat()))
     /** Used only without [TransportConfig.rpcSequence]: microG's counter, from 1 on each connection. */
@@ -159,7 +167,20 @@ public class WearableConnection(
             future.completeExceptionally(ConnectionClosedException("Connection is closed"))
             return future
         }
-        queue.put(Outbound(frames, future))
+        val item = Outbound(frames, future)
+        synchronized(queueMonitor) {
+            while (state != ConnectionState.CLOSED && !writerDone &&
+                ((queuedBytes + item.bytes > config.maxOutboundBytes && queuedBytes > 0) || queue.remainingCapacity() == 0)
+            ) {
+                queueMonitor.wait()
+            }
+            if (state == ConnectionState.CLOSED || writerDone) {
+                future.completeExceptionally(ConnectionClosedException("Connection closed before write"))
+                return future
+            }
+            queue.put(item)
+            queuedBytes += item.bytes
+        }
         if (writerDone) drainAndFail() // lost the race with shutdown: never leave a future pending
         return future
     }
@@ -410,6 +431,7 @@ public class WearableConnection(
             while (true) {
                 val item = nextOutbound() ?: continue
                 if (item === poison) break
+                releaseQueued(item)
                 try {
                     link.writeFrames(item.frames)
                     lastSentNanos = System.nanoTime()
@@ -458,9 +480,20 @@ public class WearableConnection(
     }
 
     private fun drainAndFail() {
-        while (true) {
-            val item = queue.poll() ?: return
-            if (item !== poison) item.future.completeExceptionally(ConnectionClosedException("Connection closed before write"))
+        synchronized(queueMonitor) {
+            while (true) {
+                val item = queue.poll() ?: break
+                queuedBytes -= item.bytes
+                if (item !== poison) item.future.completeExceptionally(ConnectionClosedException("Connection closed before write"))
+            }
+            queueMonitor.notifyAll()
+        }
+    }
+
+    private fun releaseQueued(item: Outbound) {
+        synchronized(queueMonitor) {
+            queuedBytes -= item.bytes
+            queueMonitor.notifyAll()
         }
     }
 
@@ -474,7 +507,17 @@ public class WearableConnection(
         val previous = stateRef.getAndSet(ConnectionState.CLOSED)
         if (previous == ConnectionState.CLOSED) return
         if (cause != null) log.log(TransportLogger.Level.INFO, "Connection closed: $cause", null)
-        queue.offer(poison)
+        synchronized(queueMonitor) {
+            if (!queue.offer(poison)) {
+                while (true) {
+                    val item = queue.poll() ?: break
+                    queuedBytes -= item.bytes
+                    item.future.completeExceptionally(ConnectionClosedException("Connection closed before write"))
+                }
+                queue.offer(poison)
+            }
+            queueMonitor.notifyAll()
+        }
         try {
             link.close()
         } catch (e: IOException) {
