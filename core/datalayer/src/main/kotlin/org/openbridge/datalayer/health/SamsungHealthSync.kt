@@ -168,6 +168,11 @@ public class SamsungHealthSync(
             delegate.onChannelOpened(channel)
             return
         }
+        if (!enabled()) {
+            log("Samsung Health channel on ${channel.path} ignored while health sync is off")
+            channel.close()
+            return
+        }
         channels[channel] = ByteArrayOutputStream()
         log("Samsung Health opened a channel on ${channel.path} from ${channel.connection.peerNodeId}")
     }
@@ -175,7 +180,20 @@ public class SamsungHealthSync(
     override fun onChannelData(channel: WearableChannel, payload: ByteArray, finalMessage: Boolean) {
         val buffer = channels[channel]
         if (buffer == null) {
+            if (SamsungHealth.isPath(channel.path) && !enabled()) return
             delegate.onChannelData(channel, payload, finalMessage)
+            return
+        }
+        if (!enabled()) {
+            channels.remove(channel)
+            log("Samsung Health channel on ${channel.path} ignored while health sync is off")
+            channel.close()
+            return
+        }
+        if (buffer.size() > MAX_CHANNEL_BYTES - payload.size) {
+            channels.remove(channel)
+            log("Samsung Health channel on ${channel.path} exceeded the ${MAX_CHANNEL_BYTES / (1024 * 1024)} MiB limit")
+            channel.close()
             return
         }
         buffer.write(payload)
@@ -183,7 +201,8 @@ public class SamsungHealthSync(
     }
 
     override fun onChannelClosed(channel: WearableChannel, errorCode: Int?, closedByPeer: Boolean) {
-        if (channels.containsKey(channel)) complete(channel) else delegate.onChannelClosed(channel, errorCode, closedByPeer)
+        if (channels.containsKey(channel)) complete(channel)
+        else if (!SamsungHealth.isPath(channel.path) || enabled()) delegate.onChannelClosed(channel, errorCode, closedByPeer)
     }
 
     override fun onDisconnected(connection: TransportConnection, cause: Throwable?) {
@@ -205,6 +224,10 @@ public class SamsungHealthSync(
     /** The whole content of a channel the watch wrote, as a message. */
     private fun complete(channel: WearableChannel) {
         val buffer = channels.remove(channel) ?: return
+        if (!enabled()) {
+            log("Samsung Health channel on ${channel.path} ignored while health sync is off")
+            return
+        }
         val bytes = buffer.toByteArray()
         if (bytes.isEmpty()) return
         val connection = channel.connection
@@ -267,7 +290,7 @@ public class SamsungHealthSync(
             "Samsung Health message from $source: ${envelope.message} $action sequence ${envelope.sequence} " +
                 "from ${envelope.sender} via ${envelope.sourceNode}, body ${describeBody(envelope)}",
         )
-        host?.onMessage(connection, source, envelope)
+        if (enabled()) host?.onMessage(connection, source, envelope)
         val watch = source ?: connection.peerNodeId
         if (envelope.message == "RESPONSE" && action == SamsungHealth.ACTION_CHECK_STATUS) {
             synchronized(lock) {
@@ -281,7 +304,7 @@ public class SamsungHealthSync(
             // That answer reset the marking table of the watch. Only a request of this phone starts a run
             // on a filled table (`y38.java:1602-1607`); the one the watch starts by itself at the connect
             // finds the table empty and sends nothing.
-            askForRun(connection, watch)
+            if (enabled()) askForRun(connection, watch)
             return
         }
         if (!enabled() || !acknowledge()) return
@@ -399,6 +422,10 @@ public class SamsungHealthSync(
 
     /** A request of the phone, with its own sequence number. For later use (`REQUEST_DATA`). */
     public fun request(connection: TransportConnection, action: String, lastSyncTime: Long = lastSyncTime()): Int {
+        if (!enabled()) {
+            log("Samsung Health $action request not sent while health sync is off")
+            return -1
+        }
         val watch = connection.peerNodeId ?: throw IllegalStateException("no peer node")
         val request = HealthEnvelope.build(
             message = "REQUEST",
@@ -426,6 +453,9 @@ public class SamsungHealthSync(
 
         /** No chunk stored yet. A `last_sync_time` of 0 makes the watch send its whole window. */
         const val LAST_SYNC_TIME_NEVER = 0L
+
+        /** Bounds the channel content before converting it to text. */
+        const val MAX_CHANNEL_BYTES = 32 * 1024 * 1024
 
         /** The actions of the data sync, the only requests this answers. */
         val ANSWERED_ACTIONS = setOf(SamsungHealth.ACTION_REQUEST_DATA, SamsungHealth.ACTION_SYNC_DATA, SamsungHealth.ACTION_LOG_DATA)
