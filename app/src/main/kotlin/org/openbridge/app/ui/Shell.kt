@@ -47,6 +47,7 @@ fun OpenBridgeShell(
     onRequestPermissions: () -> Unit,
     /** Asks for the runtime permissions without starting a scan afterwards. */
     onRequestNearbyPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
 ) {
     val screen by router.current.collectAsStateWithLifecycle()
@@ -67,6 +68,7 @@ fun OpenBridgeShell(
                 onSetUpWatch = { router.open(Screen.Setup) },
                 onChangeWatch = { router.open(Screen.Setup) },
                 onTapVersion = router::tapVersion,
+                onRequestNotificationPermission = onRequestNotificationPermission,
             )
             Screen.Health -> HealthScreen(
                 engine = engine,
@@ -87,6 +89,7 @@ fun OpenBridgeShell(
                 onOpenNotificationAccess = onOpenNotificationAccess,
                 onOpenBluetoothSettings = onOpenBluetoothSettings,
                 onRequestNearbyPermission = onRequestNearbyPermission,
+                onRequestNotificationPermission = onRequestNotificationPermission,
                 onDone = { router.back() },
             )
             Screen.Media -> MediaScreen(

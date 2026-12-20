@@ -1,13 +1,15 @@
 package org.openbridge.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,6 +19,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -64,8 +68,14 @@ fun SwitchRow(
     enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onChange)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
 }
@@ -85,11 +95,12 @@ fun DeviceRow(device: ScannedDevice, selected: Boolean, onClick: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Row {
+            RadioButton(selected = selected, onClick = null)
             Text(device.label, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, modifier = Modifier.weight(1f))
             device.rssi?.let { Text("$it dBm", style = MaterialTheme.typography.bodySmall) }
         }
@@ -110,10 +121,10 @@ fun DeviceRow(device: ScannedDevice, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun FrameLog(entries: List<LogEntry>, modifier: Modifier) {
     val state = rememberLazyListState()
-    LaunchedEffect(entries.size) {
+    LaunchedEffect(entries.lastOrNull()?.id) {
         if (entries.isNotEmpty()) state.animateScrollToItem(entries.size - 1)
     }
-    val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
+    val time = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT) }
     LazyColumn(modifier.background(MaterialTheme.colorScheme.surfaceVariant).padding(6.dp), state = state) {
         items(entries, key = { it.id }) { e ->
             Text(
@@ -125,6 +136,9 @@ fun FrameLog(entries: List<LogEntry>, modifier: Modifier) {
         }
     }
 }
+
+/** Keeps long screens readable on tablets and in landscape. Put this on the scrollable content. */
+fun Modifier.centeredContentWidth() = fillMaxWidth().widthIn(max = 600.dp)
 
 /**
  * The accounts of the watch for a phone-switching connection: one Google account email per line,

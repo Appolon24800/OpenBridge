@@ -51,4 +51,17 @@ class NotificationsModelTest {
         assertFalse(list.rows.any { it.posted })
         assertTrue(list.rows.all { it.allowed })
     }
+
+    @Test
+    fun installedSystemAppsAreKeptForUninstallDetectionButNotShownWithoutLauncherEntry() {
+        val list = notificationAppList(
+            seen = setOf("org.example.system"),
+            appsOff = setOf("org.example.carrier"),
+            installed = installed + mapOf("org.example.system" to "System UI", "org.example.carrier" to "Carrier"),
+            launcherPackages = installed.keys,
+        )
+
+        assertEquals(listOf("org.example.system", "org.example.chat", "org.example.mail", "org.example.maps", "org.example.player"), list.rows.map { it.packageName })
+        assertTrue(list.uninstalled.isEmpty())
+    }
 }

@@ -17,13 +17,21 @@ data class NotificationAppRow(
 data class NotificationAppList(val rows: List<NotificationAppRow>, val uninstalled: Set<String>)
 
 /**
- * Builds the list. [installed] maps the package name of every installed app to its label. An app that
+ * Builds the list. [installed] maps every installed package to its label. Posted packages always appear,
+ * including system apps without a launcher entry. Other rows come from [launcherPackages]. An app that
  * posted or was switched off but is no longer installed is in [NotificationAppList.uninstalled].
  */
-fun notificationAppList(seen: Set<String>, appsOff: Set<String>, installed: Map<String, String>): NotificationAppList {
+fun notificationAppList(
+    seen: Set<String>,
+    appsOff: Set<String>,
+    installed: Map<String, String>,
+    launcherPackages: Set<String> = installed.keys,
+): NotificationAppList {
     val gone = (seen + appsOff) - installed.keys
     val posted = (seen - gone).map { row(it, installed, posted = true, appsOff) }.sortedBy { it.label.lowercase() }
-    val others = (installed.keys - seen).map { row(it, installed, posted = false, appsOff) }.sortedBy { it.label.lowercase() }
+    val others = ((installed.keys - seen) intersect launcherPackages)
+        .map { row(it, installed, posted = false, appsOff) }
+        .sortedBy { it.label.lowercase() }
     return NotificationAppList(posted + others, gone)
 }
 

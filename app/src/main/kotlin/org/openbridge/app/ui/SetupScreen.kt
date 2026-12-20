@@ -54,6 +54,7 @@ fun SetupScreen(
     onOpenNotificationAccess: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onRequestNearbyPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
     onDone: () -> Unit,
 ) {
     val target by engine.connection.target.collectAsStateWithLifecycle()
@@ -78,6 +79,7 @@ fun SetupScreen(
             onConfirm = { accounts ->
                 showAccounts = false
                 onDone()
+                onRequestNotificationPermission()
                 engine.connect(accounts)
             },
             onDismiss = { showAccounts = false },
@@ -96,11 +98,19 @@ fun SetupScreen(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            StepTitle(1, "Pick your watch", done = state.hasWatch)
-            if (bonded.isEmpty()) {
+            StepTitle(1, "Allow Nearby devices", done = nearby)
+            Text("OpenBridge talks to the watch over Bluetooth. Nothing works without this permission.", style = MaterialTheme.typography.bodyMedium)
+            if (!nearby) {
+                Button(onClick = onRequestNearbyPermission) { Text("Allow Nearby devices") }
+            }
+
+            StepTitle(2, "Pick your watch", done = state.hasWatch)
+            if (!nearby) {
+                Text("Allow Nearby devices first to see paired watches.", style = MaterialTheme.typography.bodyMedium)
+            } else if (bonded.isEmpty()) {
                 Text("No watch is paired with this phone yet. Pair one in the next step.", style = MaterialTheme.typography.bodyMedium)
             }
-            for (device in bonded) {
+            if (nearby) for (device in bonded) {
                 DeviceRow(device, selected = target?.address == device.rfcommAddress) {
                     engine.connection.selectTarget(TargetDevice(device.rfcommAddress, device.label, "bonded"))
                 }
@@ -110,7 +120,7 @@ fun SetupScreen(
                 TextButton(onClick = { engine.connection.selectTarget(null) }) { Text("Forget this watch") }
             }
 
-            StepTitle(2, "Pair a new watch", done = state.hasWatch)
+            StepTitle(3, "Pair a new watch", done = state.hasWatch)
             Text(
                 "Pair the watch from the phone's Bluetooth settings; the code shows on both devices. " +
                     "A watch that is new or was reset is ready for it. A watch that has another phone: " +
@@ -118,12 +128,6 @@ fun SetupScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
             OutlinedButton(onClick = onOpenBluetoothSettings) { Text("Open Bluetooth settings") }
-
-            StepTitle(3, "Allow Nearby devices", done = nearby)
-            Text("OpenBridge talks to the watch over Bluetooth. Nothing works without this permission.", style = MaterialTheme.typography.bodyMedium)
-            if (!nearby) {
-                Button(onClick = onRequestNearbyPermission) { Text("Allow Nearby devices") }
-            }
 
             StepTitle(4, "Allow notification access", done = listenerEnabled)
             Text("Needed to show the phone's notifications on the watch. You can do this later in Notifications.", style = MaterialTheme.typography.bodyMedium)
@@ -143,6 +147,7 @@ fun SetupScreen(
             Button(
                 onClick = {
                     onDone()
+                    onRequestNotificationPermission()
                     engine.connect()
                 },
                 enabled = state.canConnect,

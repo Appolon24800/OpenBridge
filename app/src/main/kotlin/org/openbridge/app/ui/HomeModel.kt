@@ -92,14 +92,16 @@ fun healthLine(status: HealthStatus, enabled: Boolean, nowMillis: Long): String 
 }
 
 /** The line of the Internet service on the home screen. */
-fun proxyLine(status: ProxyStatus, enabled: Boolean): String {
-    val head = when (status.kind) {
-        ProxyStatusKind.ERROR -> "Error: ${status.error ?: "unknown error"}"
-        ProxyStatusKind.LISTENING -> buildString {
-            append("Listening")
-            if (status.activeSessions > 0) append(", ").append(status.activeSessions).append(" session(s)")
-        }
-        ProxyStatusKind.DISABLED -> if (enabled) "Starts with the connection" else "Off"
+fun proxyStatusText(status: ProxyStatus, enabled: Boolean, connected: Boolean): String = when (status.kind) {
+    ProxyStatusKind.ERROR -> "Error: ${status.error ?: "unknown error"}"
+    ProxyStatusKind.LISTENING -> buildString {
+        append("Ready")
+        if (status.activeSessions > 0) append(", ").append(status.activeSessions).append(" session(s)")
     }
+    ProxyStatusKind.DISABLED -> if (enabled && !connected) "Starts with the connection" else if (enabled) "Starting" else "Off"
+}
+
+fun proxyLine(status: ProxyStatus, enabled: Boolean, connected: Boolean = false): String {
+    val head = proxyStatusText(status, enabled, connected)
     return "$head. ${formatBytes(status.relayedBytes)} relayed"
 }

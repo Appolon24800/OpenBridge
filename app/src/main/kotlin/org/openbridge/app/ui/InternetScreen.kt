@@ -3,6 +3,7 @@ package org.openbridge.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,6 +15,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.openbridge.app.engine.CompanionEngine
@@ -43,10 +45,14 @@ fun InternetScreen(
         },
         bottomBar = { AppBottomBar(Screen.Internet, onSelect) },
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier
+                    .centeredContentWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
             Section("Share the phone's internet") {
                 SwitchRow(
                     label = "Internet over Bluetooth",
@@ -61,11 +67,7 @@ fun InternetScreen(
             Section("Status") {
                 StatusRow(
                     "Proxy",
-                    when (status.kind) {
-                        ProxyStatusKind.DISABLED -> if (enabled && state.isActive) "Starting" else "Off"
-                        ProxyStatusKind.LISTENING -> "Listening for the watch"
-                        ProxyStatusKind.ERROR -> "Error: ${status.error ?: "unknown error"}"
-                    },
+                    proxyStatusText(status, enabled, state.isActive),
                 )
                 StatusRow("Watch sessions", status.activeSessions.toString())
                 StatusRow("Bytes relayed", formatBytes(status.relayedBytes))
@@ -84,6 +86,7 @@ fun InternetScreen(
                     "The traffic leaves through the phone's default network. A VPN on the phone counts as that network.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
             }
         }
     }
