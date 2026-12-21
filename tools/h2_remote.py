@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-PKG = "org.openbridge"
+PKG = "dev.appolon.openbridge"  # org.openbridge until 0.3.0
 PREFS_MAIN = "shared_prefs/openbridge.xml"
 PREFS_NODE = "shared_prefs/cw_node.xml"
 

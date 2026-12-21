@@ -10,11 +10,14 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "org.openbridge"
+        // The user's apps are dev.appolon.<app> (user rule of 2026-12-21). Until 0.3.0 this was
+        // org.openbridge; Android treats the new ID as a separate app with its own data. The Kotlin
+        // packages and the namespace keep org.openbridge, and the watch never sees this ID.
+        applicationId = "dev.appolon.openbridge"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
     }
 
     buildTypes {
