@@ -6,3 +6,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# poll(), eventfd and a connect that does not block, which std does not have. On Android it calls the
+# C library, so the system still routes the sockets as for any other app.
+rustix = { version = "1.1", default-features = false, features = ["std", "event", "net"] }
