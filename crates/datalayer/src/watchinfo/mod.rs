@@ -201,6 +201,11 @@ impl WatchObserver {
         Arc::new(Self { info: Mutex::new(saved), clock, on_change: Box::new(on_change) })
     }
 
+    /// Forgets what it knows: another watch was chosen.
+    pub fn reset(&self) {
+        *lock(&self.info) = WatchInfo::default();
+    }
+
     pub fn snapshot(&self) -> WatchInfo {
         lock(&self.info).clone()
     }

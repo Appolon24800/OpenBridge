@@ -1,0 +1,198 @@
+//! The phone as each feature sees it, over [`Phone`].
+
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use openbridge_datalayer::notifications::Host as NotificationHost;
+use openbridge_health::{Provider, ProviderStatus, Record};
+use openbridge_media::player::from_json;
+use openbridge_media::{AppInfo, Audio, Command, IconFormat, Phone as MediaPhone, Session as Player};
+use openbridge_transport::{LinkFactory, Stream};
+use serde_json::{json, Value};
+
+use crate::applog::AppLog;
+use crate::platform::{Arg, Phone};
+
+/// The data layer of the watch, a Bluetooth service it offers (docs/protocol/bt-surfaces.md).
+pub const DATA_LAYER: &str = "5e8945b0-9525-11e3-a5e2-0800200c9a66";
+
+/// Opens the data-layer link: one secure try for each attempt of the session, which owns the waiting.
+pub struct WatchLink {
+    phone: Phone,
+    address: String,
+    log: AppLog,
+    state: Mutex<(Option<i32>, bool)>,
+}
+
+impl WatchLink {
+    pub fn new(phone: Phone, address: String, log: AppLog) -> Self {
+        Self { phone, address, log, state: Mutex::default() }
+    }
+
+    fn check(&self, socket: Option<i32>) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.1 {
+            if let Some(socket) = socket {
+                self.phone.close(socket);
+            }
+            return Err(io::Error::other("cancelled"));
+        }
+        state.0 = socket;
+        Ok(())
+    }
+}
+
+impl LinkFactory for WatchLink {
+    fn describe(&self) -> String {
+        format!("the watch at {}", self.address)
+    }
+
+    fn open(&self) -> io::Result<Stream> {
+        self.check(None)?;
+        let permissions = self.phone.permissions();
+        if !permissions.nearby {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Nearby devices is not allowed"));
+        }
+        if !permissions.bluetooth_on {
+            return Err(io::Error::other("Bluetooth is off"));
+        }
+        let socket = self.phone.0.number("openRfcomm", &[Arg::Text(&self.address), Arg::Text(DATA_LAYER)])?;
+        self.check(Some(socket))?;
+        let connected = self.phone.0.act("connectRfcomm", &[Arg::Int(socket)]);
+        let cancelled = {
+            let mut state = self.state.lock().unwrap();
+            state.0 = None;
+            state.1
+        };
+        match connected {
+            Ok(()) if !cancelled => Ok(self.phone.0.clone().stream(socket)),
+            Err(e) if e.denied => {
+                self.phone.close(socket);
+                Err(e.into())
+            }
+            other => {
+                self.phone.close(socket);
+                // Android's own words ("read failed, socket might closed or timeout") help nobody.
+                if let Err(e) = other {
+                    self.log.info(&format!("Bluetooth: {e}"));
+                }
+                Err(io::Error::other("The watch is out of reach"))
+            }
+        }
+    }
+
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.1 = true;
+        if let Some(socket) = state.0.take() {
+            self.phone.close(socket);
+        }
+    }
+}
+
+pub struct Notifications(pub Phone);
+
+impl NotificationHost for Notifications {
+    fn dismiss(&self, key: &str) {
+        self.0.act("cancelNotification", &[Arg::Text(key)]);
+    }
+    fn run_action(&self, key: &str, index: i32, inputs: &[(String, String)]) -> bool {
+        let inputs: serde_json::Map<String, Value> = inputs.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        self.0.ask("runAction", &[Arg::Text(key), Arg::Int(index), Arg::Text(&Value::Object(inputs).to_string())])
+    }
+}
+
+pub struct Players(pub Phone);
+
+impl Players {
+    fn read<T: serde::de::DeserializeOwned + Default>(&self, name: &str, args: &[Arg]) -> T {
+        let text = self.0 .0.text(name, args).unwrap_or_default();
+        from_json(&text).unwrap_or_else(|e| {
+            log::error!("{name}: {e}");
+            T::default()
+        })
+    }
+}
+
+impl MediaPhone for Players {
+    fn sessions(&self) -> Vec<Player> {
+        self.read("mediaSessions", &[])
+    }
+    fn audio(&self) -> Audio {
+        self.read("audio", &[])
+    }
+    fn command(&self, token: i64, command: Command) -> bool {
+        let value = command.value();
+        self.0.ask("mediaCommand", &[Arg::Long(token), Arg::Text(command.name()), value.as_deref().map_or(Arg::Null, Arg::Text)])
+    }
+    fn set_volume(&self, volume: i32) -> bool {
+        self.0 .0.act("setVolume", &[Arg::Int(volume)]).is_ok()
+    }
+    fn adjust_volume(&self, direction: i32) -> bool {
+        self.0 .0.act("adjustVolume", &[Arg::Int(direction)]).is_ok()
+    }
+    fn mute(&self, muted: bool) -> bool {
+        self.adjust_volume(if muted { 100 } else { -100 })
+    }
+    fn app(&self, package: &str) -> AppInfo {
+        self.read("appInfo", &[Arg::Text(package)])
+    }
+    fn icon(&self, package: &str, pixels: u32, format: IconFormat) -> Option<Vec<u8>> {
+        self.0.icon(package, pixels as i32, format.name())
+    }
+}
+
+pub struct HealthConnect(pub Phone);
+
+impl HealthConnect {
+    /// The answer of a call, or the member `error` in it.
+    fn call(&self, name: &str, args: &[Arg]) -> Result<Value, String> {
+        let answer: Value = self.0.read(name, args).map_err(|e| e.to_string())?;
+        match answer.get("error").and_then(Value::as_str) {
+            Some(error) => Err(error.into()),
+            None => Ok(answer),
+        }
+    }
+}
+
+impl Provider for HealthConnect {
+    fn status(&self) -> ProviderStatus {
+        self.0.read("healthStatus", &[]).unwrap_or_default()
+    }
+    fn insert(&self, records: &[Record]) -> Result<Vec<Option<String>>, String> {
+        let records = serde_json::to_string(records).map_err(|e| e.to_string())?;
+        let answer = self.call("healthInsert", &[Arg::Text(&records)])?;
+        serde_json::from_value(answer["ids"].clone()).map_err(|e| e.to_string())
+    }
+    fn delete(&self, kind: &str, ids: &[String]) -> Result<(), String> {
+        self.call("healthDelete", &[Arg::Text(kind), Arg::Text(&json!(ids).to_string())]).map(drop)
+    }
+    fn delete_all(&self) -> Result<(), String> {
+        self.call("healthDeleteAll", &[]).map(drop)
+    }
+}
+
+/// A thread for calls that can block, in order.
+#[derive(Clone)]
+pub struct Worker(Arc<Mutex<std::sync::mpsc::Sender<Job>>>);
+
+type Job = Box<dyn FnOnce() + Send>;
+
+impl Worker {
+    pub fn new(name: &str) -> Self {
+        let (sender, jobs) = std::sync::mpsc::channel::<Job>();
+        let run = move || {
+            for job in jobs {
+                // A bug in one job must not end the others.
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                    log::error!("a job panicked");
+                }
+            }
+        };
+        std::thread::Builder::new().name(name.into()).spawn(run).expect("a thread");
+        Self(Arc::new(Mutex::new(sender)))
+    }
+    pub fn run(&self, job: impl FnOnce() + Send + 'static) {
+        let _ = self.0.lock().unwrap().send(Box::new(job));
+    }
+}
