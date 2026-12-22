@@ -1,0 +1,207 @@
+// What the interface shows and what it asks for. Rust writes the properties of `App` and answers its
+// callbacks (crates/app/src/ui.rs); the screens only read and call. Every text comes ready to show.
+
+export enum Screen { watch, setup, notifications, media, internet, health, watch-settings, about, developer }
+
+export enum LinkState { none, off, connecting, connected, failed }
+
+export struct Watch {
+    // False until a watch is chosen. Then only `Set up a watch` makes sense.
+    chosen: bool,
+    name: string,
+    link: LinkState,
+    // "Connected", "Connecting", "Reconnecting in 8 s", "Not connected"
+    status: string,
+    // Why, or when it was last connected. Empty most of the time.
+    detail: string,
+    detail-is-error: bool,
+    // -1 when the watch has not said it.
+    battery: int,
+}
+
+// One feature: its switch and a short line of state.
+export struct Service {
+    enabled: bool,
+    line: string,
+    // The line says something the user must fix.
+    attention: bool,
+}
+
+export struct Row { label: string, value: string }
+export struct RowGroup { title: string, rows: [Row] }
+
+export struct AppRow { package: string, label: string, icon: image, has-icon: bool, allowed: bool, posted: bool }
+
+export struct Player { package: string, app: string, title: string, artist: string, playing: bool }
+
+export struct QueueRow { title: string, subtitle: string, current: bool }
+
+export struct DeviceRow {
+    address: string,
+    name: string,
+    // Developer only: address, signal, advert.
+    detail: string,
+    selected: bool,
+    // False for a bare Bluetooth LE address, which cannot be connected to.
+    usable: bool,
+}
+
+export struct SetupState {
+    nearby-allowed: bool,
+    bluetooth-on: bool,
+    notification-access: bool,
+    post-notifications: bool,
+    can-connect: bool,
+}
+
+export struct HealthState {
+    // "available", "update" (Health Connect must be updated), "missing"
+    provider: string,
+    write: bool,
+    granted: int,
+    needed: int,
+    // Health Connect answered the last request without a change: offer its settings instead.
+    request-unchanged: bool,
+    last-sync: string,
+    waiting: int,
+    busy: bool,
+    error: string,
+    can-sync: bool,
+}
+
+export struct Playing {
+    active: bool,
+    title: string,
+    artist: string,
+    app: string,
+    art: image,
+    has-art: bool,
+    playing: bool,
+    position: string,
+    duration: string,
+    // 0.0 to 1.0
+    progress: float,
+    can-previous: bool,
+    can-next: bool,
+    volume: int,
+    max-volume: int,
+}
+
+export struct LogRow { time: string, text: string, error: bool }
+
+// The developer's fields, all as text. Empty means "not set".
+export struct Identity { node-id: string, name: string, android-id: string, network-id: string, seq-start: string }
+export struct Handshake {
+    sync-version: string, unknown4: string, peer-version: string, peer-min-version: string,
+    cloud-seq-id: string, heartbeat-ms: string, peer-timeout-ms: string, handshake-timeout-ms: string,
+    max-piece: string,
+    connect-first: bool, migrating: bool, send-sync-start: bool, heartbeat-after-rpc: bool, single-attempt: bool,
+}
+export struct Developer {
+    session: string,
+    identity: Identity,
+    handshake: Handshake,
+    companion-identity: bool,
+    plugin-handshake: bool,
+    phone-name: string,
+    frame-log: bool,
+    dump-file: string,
+    scanning: bool,
+    scan-error: string,
+    // What the selected watch's advert allows: "" , "ask" or "pair".
+    transfer: string,
+    transfer-running: bool,
+    associations: string,
+    // The last refused input, or empty.
+    error: string,
+}
+
+export global App {
+    in-out property <Screen> screen: Screen.watch;
+    in property <bool> can-go-back;
+    in property <string> version;
+    in property <bool> developer-unlocked;
+
+    in property <Watch> watch;
+    in property <SetupState> setup;
+    in property <[DeviceRow]> bonded;
+
+    in property <Service> notifications;
+    in property <bool> apps-loading;
+    in property <[AppRow]> apps;
+    in-out property <string> app-filter;
+
+    in property <Service> media;
+    in property <Playing> playing;
+    in property <[Player]> players;
+    in property <[QueueRow]> queue;
+
+    in property <Service> internet;
+    in property <[Row]> internet-rows;
+
+    in property <Service> health;
+    in property <HealthState> health-state;
+    in property <[Row]> health-records;
+
+    // Read from the watch. Empty until it sent them once; kept for later.
+    in property <[RowGroup]> watch-settings;
+    in property <[RowGroup]> about;
+
+    in property <Developer> developer;
+    in property <[DeviceRow]> scanned;
+    in property <[LogRow]> log;
+
+    in property <string> transfer-accounts;
+    // A short message at the bottom, gone after a few seconds. Empty hides it.
+    in property <string> toast;
+
+    callback open(Screen);
+    callback back();
+    callback tap-version();
+
+    callback connect();
+    callback disconnect();
+    callback choose-watch(string);
+    callback forget-watch();
+    // The accounts of the watch, one per line: phone switching.
+    callback connect-transfer(string);
+
+    callback allow-nearby();
+    callback allow-notification-access();
+    callback open-bluetooth-settings();
+
+    callback set-notifications(bool);
+    callback set-app(string, bool);
+    callback filter-apps(string);
+    callback set-media(bool);
+    // "play", "pause", "next", "previous", "volume-up", "volume-down"
+    callback media-command(string);
+    callback play-queue-item(int);
+    callback set-internet(bool);
+    callback set-health(bool);
+    callback set-health-write(bool);
+    callback allow-health();
+    callback open-health-settings();
+    callback sync-health(/* everything */ bool);
+    callback remove-health();
+
+    callback save-identity(Identity);
+    callback regenerate-node-id();
+    callback save-handshake(Handshake);
+    callback reset-handshake();
+    callback set-companion-identity(bool);
+    callback set-plugin-handshake(bool);
+    callback save-phone-name(string);
+    callback set-frame-log(bool);
+    callback clear-log();
+    callback scan(bool);
+    callback pair-watch();
+    callback ask-transfer();
+    callback associate();
+}
+
+// The parts of the window under the system bars, in logical pixels.
+export global SafeArea {
+    in property <length> top;
+    in property <length> bottom;
+}
