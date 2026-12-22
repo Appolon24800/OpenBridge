@@ -3,7 +3,7 @@
 //! Also what a session keeps across restarts: who this phone is, and the numbers it handed out. The keys and
 //! the formats are those of the Kotlin app (up to 0.3.2), whose data is carried over.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -20,9 +20,9 @@ use crate::tap::{FrameListener, LinkTap, Taps};
 use crate::{CloseReason, Conn, ConnectionConfig, ConnectionEvent, Listener, LogFn, LogLevel, Store, Stream, WearConnection};
 
 /// How long the end of a session waits for its last messages to be written.
-/// How often a run that did a transfer tries again on a watch that still says it waits for one.
-const TRANSFER_LEFTOVERS: u32 = 5;
 const GRACEFUL_CLOSE: Duration = Duration::from_secs(2);
+/// A watch sends its `Connect` at once. One that has said nothing for this long hears ours first.
+const SILENT_WATCH: Duration = Duration::from_secs(5);
 
 // ---- the link
 
@@ -240,7 +240,7 @@ pub struct HandshakeConfig {
     pub peer_version: Option<i32>,
     pub peer_minimum_version: Option<i32>,
     pub send_connect_first: bool,
-    /// Announces a phone transfer. A run with accounts sets it by itself.
+    /// Announces a phone transfer, when the phone speaks first.
     pub is_migrating: bool,
     pub send_sync_start: bool,
     pub heartbeat_after_handshake: bool,
@@ -262,7 +262,7 @@ impl Default for HandshakeConfig {
             unknown4: Some(3),
             peer_version: Some(1),
             peer_minimum_version: None,
-            send_connect_first: true,
+            send_connect_first: false,
             is_migrating: false,
             send_sync_start: true,
             heartbeat_after_handshake: false,
@@ -358,8 +358,6 @@ impl ReconnectPolicy {
 pub struct ConnectOptions {
     pub handshake: HandshakeConfig,
     pub reconnect: ReconnectPolicy,
-    /// The accounts the user entered: this run takes the watch over from another phone.
-    pub transfer_accounts: Option<BTreeSet<String>>,
     /// False: the run ends when its first attempt fails.
     pub retry_first: bool,
 }
@@ -369,7 +367,6 @@ impl Default for ConnectOptions {
         Self {
             handshake: HandshakeConfig::default(),
             reconnect: ReconnectPolicy::default(),
-            transfer_accounts: None,
             retry_first: true,
         }
     }
@@ -400,6 +397,8 @@ pub enum SessionState {
     Connecting {
         attempt: u32,
         handshake: bool,
+        /// The watch waits for a phone transfer, which runs now.
+        transfer: bool,
     },
     Connected {
         peer_node: Option<String>,
@@ -414,10 +413,6 @@ pub enum SessionState {
     /// The run gave up.
     Failed {
         reason: String,
-        /// The watch and this run disagreed about a phone transfer. `Some(true)`: the watch waits for one, and
-        /// only a run with accounts can connect. `Some(false)`: this run was one, and the watch is not in
-        /// that mode, so a usual run can connect.
-        watch_in_transfer: Option<bool>,
     },
 }
 
@@ -515,6 +510,7 @@ impl Session {
                 SessionState::Connecting {
                     attempt: 1,
                     handshake: false,
+                    transfer: false,
                 },
             );
         }
@@ -524,8 +520,8 @@ impl Session {
                 inner: &inner,
                 run: &run,
                 inbox,
-                accounts: options.transfer_accounts.clone(),
                 options,
+                skipped: false,
             };
             let last = catch_unwind(AssertUnwindSafe(|| worker.run()));
             inner.end(last.unwrap_or_else(|panic| failed(CloseReason::Internal(panic_text(&*panic)).to_string())));
@@ -598,10 +594,7 @@ impl Session {
 }
 
 fn failed(reason: String) -> SessionState {
-    SessionState::Failed {
-        reason,
-        watch_in_transfer: None,
-    }
+    SessionState::Failed { reason }
 }
 
 impl Inner {
@@ -652,11 +645,6 @@ impl Inner {
 
 enum Outcome {
     Stopped,
-    /// The watch is, or is not, in transfer mode, against what this run expected.
-    TransferMode {
-        watch: bool,
-        reason: String,
-    },
     /// No other attempt can help.
     Fatal(String),
     Bounced {
@@ -667,8 +655,8 @@ enum Outcome {
         reason: String,
         /// Since the handshake. `None` before it.
         lasted: Option<Duration>,
-        /// The watch had said hello, and the link then closed without a refusal.
-        after_hello: bool,
+        /// A phone transfer was finished on it. The watch closes such a link itself.
+        transferred: bool,
     },
 }
 
@@ -677,7 +665,7 @@ impl Outcome {
         Self::Dropped {
             reason,
             lasted: None,
-            after_hello: false,
+            transferred: false,
         }
     }
 }
@@ -688,8 +676,8 @@ struct Worker<'a> {
     run: &'a Run,
     inbox: Receiver<Command>,
     options: ConnectOptions,
-    /// Until the phone transfer is done.
-    accounts: Option<BTreeSet<String>>,
+    /// The last wait was ended early.
+    skipped: bool,
 }
 
 impl Worker<'_> {
@@ -697,29 +685,12 @@ impl Worker<'_> {
     fn run(mut self) -> SessionState {
         let policy = self.options.reconnect.clone();
         let mut failures = 0;
-        let mut transfer_repeated = false;
-        let mut leftovers = 0;
         for attempt in 1.. {
             let (delay, reason, may_skip) = match self.attempt(attempt) {
                 Outcome::Stopped => break,
                 Outcome::Fatal(reason) => {
                     (self.inner.config.log)(LogLevel::Error, &format!("The session failed: {reason}"));
                     return failed(reason);
-                }
-                // The watch removes its transfer configuration a moment after the transfer. A link that comes
-                // back before that still meets it.
-                Outcome::TransferMode { watch: true, reason }
-                    if self.options.transfer_accounts.is_some() && leftovers < TRANSFER_LEFTOVERS =>
-                {
-                    leftovers += 1;
-                    (policy.initial_delay * 2, reason, false)
-                }
-                Outcome::TransferMode { watch, reason } => {
-                    (self.inner.config.log)(LogLevel::Error, &format!("The session failed: {reason}"));
-                    return SessionState::Failed {
-                        reason,
-                        watch_in_transfer: Some(watch),
-                    };
                 }
                 Outcome::Bounced { pause, lasted } => {
                     if lasted >= policy.stable_after {
@@ -730,22 +701,13 @@ impl Worker<'_> {
                 Outcome::Dropped {
                     reason,
                     lasted,
-                    after_hello,
+                    transferred,
                 } => {
                     self.inner.log(&reason);
-                    if self.accounts.is_some() {
-                        // The Galaxy Watch6 Classic drops the first connection of a phone transfer after its
-                        // hello (2026-11-28, 23:22). The second one works.
-                        if !after_hello || transfer_repeated {
-                            return failed(reason);
-                        }
-                        transfer_repeated = true;
-                        self.inner
-                            .log("The watch closed the phone transfer before the sync. Trying once more.");
-                    } else if attempt == 1 && lasted.is_none() && !self.options.retry_first {
+                    if attempt == 1 && lasted.is_none() && !self.options.retry_first {
                         return failed(reason);
                     }
-                    if lasted.is_some_and(|d| d >= policy.stable_after) {
+                    if transferred || lasted.is_some_and(|d| d >= policy.stable_after) {
                         failures = 0;
                     }
                     failures += 1;
@@ -772,6 +734,10 @@ impl Worker<'_> {
             if self.wait(delay, may_skip) {
                 break;
             }
+            // Something changed, so the failures before it say nothing about the next ones.
+            if std::mem::take(&mut self.skipped) {
+                failures = 0;
+            }
         }
         SessionState::Idle
     }
@@ -781,7 +747,7 @@ impl Worker<'_> {
     }
 
     /// Waits between two attempts. True when the run must stop.
-    fn wait(&self, delay: Duration, may_skip: bool) -> bool {
+    fn wait(&mut self, delay: Duration, may_skip: bool) -> bool {
         let until = Instant::now() + delay;
         // Something changed while the attempt was failing, such as Bluetooth coming on: try again at once.
         // Several such calls count once.
@@ -790,11 +756,15 @@ impl Worker<'_> {
             skip |= matches!(command, Command::RetryNow);
         }
         if skip && may_skip {
+            self.skipped = true;
             return self.stopped();
         }
         while !self.stopped() {
             match self.inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(Command::RetryNow) if may_skip => return self.stopped(),
+                Ok(Command::RetryNow) if may_skip => {
+                    self.skipped = true;
+                    return self.stopped();
+                }
                 Ok(_) => {}
                 Err(_) => return self.stopped(),
             }
@@ -806,16 +776,13 @@ impl Worker<'_> {
         let config = &self.inner.config;
         let factory = &self.run.factory;
         let session = self.inner.sessions.fetch_add(1, Ordering::Relaxed) + 1;
-        self.inner.publish(SessionState::Connecting { attempt, handshake: false });
+        self.connecting(attempt, false, false);
         self.inner.log(&format!(
             "Connecting to {} (attempt {attempt}, session s{session})",
             factory.describe()
         ));
 
-        let mut handshake = self.options.handshake.clone();
-        if self.options.transfer_accounts.is_some() {
-            handshake.is_migrating = self.accounts.is_some();
-        }
+        let handshake = self.options.handshake.clone();
         let identity = (config.identity)();
         if !identity.is_valid() {
             return Outcome::Fatal("The node id or the name of this phone is not valid.".into());
@@ -845,13 +812,11 @@ impl Worker<'_> {
             ConnectionConfig {
                 seq_ids: config.seq_ids.clone(),
                 rpc_sequence: config.rpc_sequence.clone(),
-                transfer_accounts: self.accounts.clone(),
                 log: config.log.clone(),
                 on_event: Arc::new(move |event| {
                     let _ = commands.send(Command::Connection(session, event));
                 }),
-                // The watch's answer to the account check holds the names of its accounts.
-                tap: self.accounts.is_none().then(|| LinkTap::new(self.inner.taps.clone(), session)),
+                tap: Some(LinkTap::new(self.inner.taps.clone(), session)),
                 ..handshake.connection_config(&identity)
             },
             config.listener.clone(),
@@ -860,16 +825,26 @@ impl Worker<'_> {
             Ok(conn) => CloseOnDrop { conn, inner: self.inner },
             Err(e) => return Outcome::no_link(CloseReason::Internal(e.to_string()).to_string()),
         };
-        self.inner.publish(SessionState::Connecting { attempt, handshake: true });
-        self.follow(&conn.conn, session, millis(handshake.handshake_timeout_millis))
+        self.connecting(attempt, true, false);
+        let greet = (!handshake.send_connect_first).then(|| Instant::now() + SILENT_WATCH);
+        self.follow(&conn.conn, session, attempt, greet, millis(handshake.handshake_timeout_millis))
     }
 
     /// Follows a connection to its end.
-    fn follow(&mut self, conn: &Arc<WearConnection>, session: u32, timeout: Option<Duration>) -> Outcome {
+    fn follow(
+        &mut self,
+        conn: &Arc<WearConnection>,
+        session: u32,
+        attempt: u32,
+        mut greet: Option<Instant>,
+        timeout: Option<Duration>,
+    ) -> Outcome {
         let deadline = timeout.map(|t| Instant::now() + t);
         let mut since: Option<Instant> = None;
+        let mut transfer = false;
         loop {
-            let command = match deadline.filter(|_| since.is_none()) {
+            let next = deadline.into_iter().chain(greet).min();
+            let command = match next.filter(|_| since.is_none()) {
                 Some(deadline) => self.inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())),
                 None => self.inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -878,6 +853,10 @@ impl Worker<'_> {
             }
             match command {
                 Err(RecvTimeoutError::Disconnected) | Ok(Command::Stop) => return self.stop(conn),
+                Err(RecvTimeoutError::Timeout) if greet.is_some_and(|at| at <= Instant::now()) => {
+                    greet = None;
+                    conn.greet();
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     let what = match conn.remote() {
                         Some(_) => "The watch did not finish the phone transfer",
@@ -886,7 +865,7 @@ impl Worker<'_> {
                     let seconds = timeout.unwrap_or_default().as_secs_f32();
                     return Outcome::no_link(format!("{what} within {seconds} seconds."));
                 }
-                Ok(Command::Bounce(_)) if self.accounts.is_some() => {
+                Ok(Command::Bounce(_)) if transfer && since.is_none() => {
                     self.inner.log("A phone transfer is running, so the connection stays.");
                 }
                 Ok(Command::Bounce(pause)) => {
@@ -897,9 +876,12 @@ impl Worker<'_> {
                         lasted: since.map_or(Duration::ZERO, |t| t.elapsed()),
                     };
                 }
+                Ok(Command::Connection(of, ConnectionEvent::Transfer)) if of == session => {
+                    transfer = true;
+                    self.connecting(attempt, true, true);
+                }
                 Ok(Command::Connection(of, ConnectionEvent::Handshake(remote))) if of == session && since.is_none() => {
                     since = Some(Instant::now());
-                    self.accounts = None;
                     self.inner.log(&format!(
                         "Connected to node {} ({})",
                         remote.id.as_deref().unwrap_or("without id"),
@@ -913,28 +895,29 @@ impl Worker<'_> {
                 }
                 Ok(Command::Connection(of, ConnectionEvent::Closed(reason))) if of == session => {
                     self.forget_connection();
-                    if let (None, CloseReason::TransferMode { peer }) = (since, &reason) {
-                        return Outcome::TransferMode {
-                            watch: *peer,
-                            reason: reason.to_string(),
-                        };
-                    }
                     let text = match reason {
                         CloseReason::PeerClosed if since.is_none() => {
                             "The watch closed the connection before the handshake was complete.".into()
                         }
                         _ => reason.to_string(),
                     };
-                    let refused = matches!(reason, CloseReason::TransferRefused(_));
                     return Outcome::Dropped {
                         reason: text,
                         lasted: since.map(|t| t.elapsed()),
-                        after_hello: conn.remote().is_some() && !refused,
+                        transferred: transfer && since.is_some(),
                     };
                 }
                 Ok(_) => {}
             }
         }
+    }
+
+    fn connecting(&self, attempt: u32, handshake: bool, transfer: bool) {
+        self.inner.publish(SessionState::Connecting {
+            attempt,
+            handshake,
+            transfer,
+        });
     }
 
     fn stop(&self, conn: &WearConnection) -> Outcome {
@@ -1089,7 +1072,7 @@ mod tests {
             (config.sync_start_version, config.cloud_seq_id, config.rpc_generation),
             (2, Some(1), 1)
         );
-        assert!(config.send_connect_first && config.send_sync_start && config.heartbeat_after_rpc);
+        assert!(!config.send_connect_first && config.send_sync_start && config.heartbeat_after_rpc);
         assert!(!config.heartbeat_after_handshake);
         assert_eq!(
             (config.heartbeat_interval, config.peer_timeout, config.max_outbound_piece),

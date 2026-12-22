@@ -112,6 +112,9 @@ pub struct Zone {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Bonded {
     pub address: String,
+    /// The address takes a classic connection. False when Android cannot tell.
+    #[serde(default)]
+    pub fixed: bool,
     #[serde(default)]
     pub name: Option<String>,
 }
@@ -165,8 +168,9 @@ impl Phone {
     pub fn zone(&self) -> Zone {
         self.read_or_default("timeZone")
     }
-    pub fn bonded(&self) -> Vec<Bonded> {
-        self.read_or_default("bonded")
+    /// An error is not an empty list: the watch may well be paired.
+    pub fn bonded(&self) -> Result<Vec<Bonded>> {
+        self.read("bonded", &[])
     }
     pub fn installed_apps(&self) -> Vec<InstalledApp> {
         self.read_or_default("installedApps")

@@ -4,7 +4,7 @@
 //! one that writes, so frames never mix. Senders put encoded batches in a bounded queue between the two.
 
 use std::any::Any;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -85,6 +85,8 @@ impl std::fmt::Display for CloseReason {
 /// What the owner of a connection hears, besides the listener.
 #[derive(Clone, Debug)]
 pub enum ConnectionEvent {
+    /// The watch waits for a phone transfer, and it has begun.
+    Transfer,
     /// The listener has handled the handshake, so its messages are queued before any other.
     Handshake(Connect),
     Problem(Problem),
@@ -98,7 +100,9 @@ pub type SeqIdFn = Arc<dyn Fn(&str) -> i64 + Send + Sync>;
 pub struct ConnectionConfig {
     /// Our hello. Its id is the local node.
     pub connect: Connect,
-    /// The phone speaks first. False: send our `Connect` after the peer's, as a watch does.
+    /// Speak first, in the transfer mode of [`Self::connect`]. False: wait for the peer's `Connect` and answer in
+    /// its mode. A watch that waits for a phone transfer gives it up, and forgets this phone, when it is
+    /// greeted in the other mode.
     pub send_connect_first: bool,
     pub send_sync_start: bool,
     pub sync_start_version: i32,
@@ -119,8 +123,6 @@ pub struct ConnectionConfig {
     pub rpc_generation: i32,
     /// Split messages into pieces of at most this many bytes.
     pub max_outbound_piece: Option<usize>,
-    /// The accounts the user entered for a phone transfer. `Some` runs the account check first.
-    pub transfer_accounts: Option<BTreeSet<String>>,
     pub max_frame: u32,
     pub max_skipped_frame: u32,
     pub log: LogFn,
@@ -144,7 +146,6 @@ impl ConnectionConfig {
             rpc_sequence: None,
             rpc_generation: 1,
             max_outbound_piece: None,
-            transfer_accounts: None,
             max_frame: MAX_FRAME,
             max_skipped_frame: MAX_SKIPPED_FRAME,
             log: Arc::new(|_, _| {}),
@@ -196,7 +197,10 @@ pub struct WearConnection {
     channels: Mutex<Channels>,
     peer: OnceLock<Connect>,
     advertised: Mutex<HashMap<String, i64>>,
-    connect_sent: AtomicBool,
+    /// Our `Connect` is sent, in this transfer mode.
+    greeted: OnceLock<bool>,
+    /// The frames of this link hold the names of accounts: the taps do not hear them.
+    private: AtomicBool,
     established: AtomicBool,
     rpc_ids: AtomicI32,
     channel_ids: AtomicI32,
@@ -226,7 +230,8 @@ impl WearConnection {
             channels: Mutex::default(),
             peer: OnceLock::new(),
             advertised: Mutex::default(),
-            connect_sent: AtomicBool::new(false),
+            greeted: OnceLock::new(),
+            private: AtomicBool::new(false),
             established: AtomicBool::new(false),
             rpc_ids: AtomicI32::new(0),
             channel_ids: AtomicI32::new(0),
@@ -239,7 +244,7 @@ impl WearConnection {
             config,
         });
         if conn.config.send_connect_first {
-            conn.send_connect();
+            conn.greet();
         }
         let spawn = |name: &str, body: ThreadBody| {
             let c = conn.clone();
@@ -268,6 +273,11 @@ impl WearConnection {
     /// The peer's `Connect`, once it arrived.
     pub fn remote(&self) -> Option<&Connect> {
         self.peer.get()
+    }
+
+    /// Sends our `Connect` if it is not sent yet, for a peer that says nothing.
+    pub fn greet(&self) {
+        self.send_connect(self.config.connect.is_migrating == Some(true));
     }
 
     /// The handshake is complete and the link is open.
@@ -419,13 +429,23 @@ impl WearConnection {
 
     // The sends of the connection itself ignore a closed link: the reader notices it on its own.
 
-    fn send_connect(&self) {
-        if !self.connect_sent.swap(true, Ordering::Relaxed) {
+    /// Returns the mode our `Connect` went out in, now or before.
+    fn send_connect(&self, migrating: bool) -> bool {
+        *self.greeted.get_or_init(|| {
+            let mut connect = self.config.connect.clone();
+            if migrating != (connect.is_migrating == Some(true)) {
+                connect.is_migrating = migrating.then_some(true);
+            }
             let _ = self.send(RootMessage {
-                connect: Some(self.config.connect.clone()),
+                connect: Some(connect),
                 ..Default::default()
             });
-        }
+            migrating
+        })
+    }
+
+    fn tap(&self) -> Option<&LinkTap> {
+        self.config.tap.as_ref().filter(|_| !self.private.load(Ordering::Relaxed))
     }
 
     fn send_heartbeat(&self) {
@@ -475,7 +495,7 @@ impl WearConnection {
     fn write_loop(&self, mut writer: Box<dyn Write + Send>) {
         let mut last_sent = Instant::now();
         while let Some(batch) = self.next_batch(last_sent) {
-            if let Some(tap) = &self.config.tap {
+            if let Some(tap) = self.tap() {
                 frames(&batch).for_each(|f| tap.frame(Direction::Tx, f));
             }
             if let Err(e) = writer.write_all(&batch).and_then(|()| writer.flush()) {
@@ -539,7 +559,7 @@ impl WearConnection {
         let mut inbound = Inbound {
             conn: self,
             parts: Assemblies::default(),
-            stage: self.config.transfer_accounts.as_ref().map(|_| Stage::Connect),
+            stage: None,
         };
         let reason = loop {
             let frame = match frames.read() {
@@ -712,7 +732,6 @@ impl Connection for WearConnection {
 /// Where a phone transfer is. The sync starts only after the watch confirmed the accounts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    Connect,
     Accounts,
     Confirmation,
     Sync,
@@ -729,7 +748,7 @@ struct Inbound<'a> {
 impl Inbound<'_> {
     fn frame(&mut self, frame: Frame) -> Result<(), CloseReason> {
         let conn = self.conn;
-        let tap = conn.config.tap.as_ref();
+        let tap = conn.tap();
         let bytes = match frame {
             Frame::Data(bytes) => bytes,
             Frame::Skipped(length) => {
@@ -755,9 +774,7 @@ impl Inbound<'_> {
     fn message(&mut self, message: RootMessage) -> Result<(), CloseReason> {
         let conn = self.conn;
         if let Some(stage) = self.stage {
-            if let (Some(connect), Stage::Connect) = (&message.connect, stage) {
-                self.connect(connect)?;
-            } else if let Some(control) = &message.control_message {
+            if let Some(control) = &message.control_message {
                 self.transfer(stage, control)?;
             } else if message.sync_start.is_some() && stage == Stage::Sync {
                 self.stage = None;
@@ -808,14 +825,16 @@ impl Inbound<'_> {
     fn connect(&mut self, connect: &Connect) -> Result<(), CloseReason> {
         let conn = self.conn;
         let peer = connect.is_migrating == Some(true);
-        if peer != (conn.config.connect.is_migrating == Some(true)) {
+        // Before the answer, whose copy in the queue the writer shows to the taps.
+        conn.private.fetch_or(peer, Ordering::Relaxed);
+        if conn.send_connect(peer) != peer {
             return Err(CloseReason::TransferMode { peer });
         }
         let _ = conn.peer.set(connect.clone());
-        conn.send_connect();
-        if self.stage.is_some() {
+        if peer && !conn.established.load(Ordering::Acquire) {
             self.stage = Some(Stage::Accounts);
-            conn.log("The watch accepted the phone transfer. Checking its accounts.");
+            (conn.config.on_event)(ConnectionEvent::Transfer);
+            conn.log("The watch waits for a phone transfer. Taking it over.");
             conn.send_account_match(Operation::GetAccounts);
         } else {
             self.complete_handshake(connect);
@@ -828,18 +847,13 @@ impl Inbound<'_> {
         if control.r#type != Some(ACCOUNT_MATCHING) {
             return refused("The watch ended the phone transfer.");
         }
+        // Which accounts the watch has does not matter: it offers a transfer only to a phone that its user has
+        // just paired with it.
         let Some(answer) = &control.account_match else {
             return refused("The watch sent an incomplete account check.");
         };
         match (stage, answer.operation.and_then(|o| Operation::try_from(o).ok())) {
             (Stage::Accounts, Some(Operation::AccountsResponse)) => {
-                let entered = self.conn.config.transfer_accounts.as_ref();
-                // The keyboard of a phone likes to start an address with a capital.
-                let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
-                let known = |name: &Option<String>| name.as_ref().is_some_and(|n| entered.is_some_and(|e| e.iter().any(|a| same(a, n))));
-                if answer.accounts.is_empty() || !answer.accounts.iter().all(|a| known(&a.name)) {
-                    return refused("The accounts you entered do not match all the accounts on the watch.");
-                }
                 self.stage = Some(Stage::Confirmation);
                 // As in the stock exchange, an empty list to remove keeps every account of the watch.
                 self.conn.send_account_match(Operation::RemoveAccounts);

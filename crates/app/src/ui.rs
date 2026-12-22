@@ -228,9 +228,7 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
             go(&window, engine);
         }
     };
-    let c = connected.clone();
-    app.on_connect(move || c(Event::Connect));
-    app.on_connect_transfer(move |accounts| connected(Event::ConnectTransfer(accounts.into())));
+    app.on_connect(move || connected(Event::Connect));
     on!(on_disconnect, || Event::Disconnect);
     on!(on_choose_watch, |address| Event::ChooseWatch(address.into()));
     on!(on_forget_watch, || Event::ForgetWatch);
@@ -369,7 +367,6 @@ fn show(window: &AppWindow, new: Arc<View>) {
             error: l.error,
         }
     })));
-    part!(transfer_accounts, set_transfer_accounts, SharedString::from);
     part!(toast, set_toast, SharedString::from);
     if old.permissions != v.permissions || old.can_connect != v.can_connect {
         let p = &v.permissions;
@@ -406,7 +403,7 @@ fn watch(w: &WatchView) -> Watch {
         detail: (&w.detail).into(),
         detail_is_error: w.detail_is_error,
         battery: w.battery.map_or(-1, i32::from),
-        transfer: w.transfer,
+        fix: w.fix.into(),
     }
 }
 

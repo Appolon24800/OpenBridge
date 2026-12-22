@@ -1,6 +1,7 @@
 //! The phone as each feature sees it, over [`Phone`].
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openbridge_datalayer::notifications::Host as NotificationHost;
@@ -11,24 +12,30 @@ use openbridge_transport::{LinkFactory, Stream};
 use serde_json::{json, Value};
 
 use crate::applog::AppLog;
-use crate::platform::{Arg, Phone};
+use crate::platform::{Arg, Bonded, Phone};
 
 /// The data layer of the watch, a Bluetooth service it offers (docs/protocol/bt-surfaces.md).
 pub const DATA_LAYER: &str = "5e8945b0-9525-11e3-a5e2-0800200c9a66";
+
+/// Why no link is opened right after a pairing.
+pub const GETTING_READY: &str = "The watch is getting ready";
 
 /// Opens the data-layer link: one secure try for each attempt of the session, which owns the waiting.
 pub struct WatchLink {
     phone: Phone,
     address: String,
+    /// The watch was paired a moment ago, and is not ready for a link yet.
+    settling: Arc<AtomicBool>,
     log: AppLog,
     state: Mutex<(Option<i32>, bool)>,
 }
 
 impl WatchLink {
-    pub fn new(phone: Phone, address: String, log: AppLog) -> Self {
+    pub fn new(phone: Phone, address: String, settling: Arc<AtomicBool>, log: AppLog) -> Self {
         Self {
             phone,
             address,
+            settling,
             log,
             state: Mutex::default(),
         }
@@ -60,6 +67,14 @@ impl LinkFactory for WatchLink {
         }
         if !permissions.bluetooth_on {
             return Err(io::Error::other("Bluetooth is off"));
+        }
+        // Without a pairing, each attempt would open Android's pairing dialog.
+        let ours = |b: &Bonded| !b.fixed || b.address.eq_ignore_ascii_case(&self.address);
+        if self.phone.bonded().is_ok_and(|list| !list.iter().any(ours)) {
+            return Err(io::Error::other("Not paired"));
+        }
+        if self.settling.load(Ordering::SeqCst) {
+            return Err(io::Error::other(GETTING_READY));
         }
         let socket = self
             .phone

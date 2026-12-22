@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import org.openbridge.app.Native
 import org.openbridge.app.Platform
 import java.io.IOException
@@ -35,8 +36,16 @@ internal object Bluetooth {
     fun bonded(): String {
         requireConnectPermission()
         val devices = adapter?.bondedDevices.orEmpty()
-        return jsonArray(devices.map { jsonObject("address" to it.address, "name" to it.name) }).toString()
+        val rows = devices.map { jsonObject("address" to it.address, "name" to it.name, "fixed" to isFixed(it)) }
+        return jsonArray(rows).toString()
     }
+
+    /**
+     * False when the address may be a private one of Bluetooth LE, which changes and takes no classic
+     * connection. The call that names the fixed address behind it is not open to apps.
+     */
+    private fun isFixed(device: BluetoothDevice): Boolean =
+        Build.VERSION.SDK_INT >= 35 && device.addressType == BluetoothDevice.ADDRESS_TYPE_PUBLIC
 
     /** Asks Android to pair. Android 17 can be told that the pairing is over Bluetooth Classic. */
     fun createBond(address: String): Boolean {
@@ -49,9 +58,11 @@ internal object Bluetooth {
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            if (Build.VERSION.SDK_INT >= 36) addAction(BluetoothDevice.ACTION_KEY_MISSING)
         }
-        // Exported, because the Bluetooth stack sends the second one and is not the system's own user.
-        // Only the system may send either.
+        // Exported, because the Bluetooth stack sends those about a device and is not the system's own user.
+        // Only the system may send them.
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
@@ -60,8 +71,13 @@ internal object Bluetooth {
             when (intent.action) {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> reportState(intent)
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> Native.bondedChanged()
+                BluetoothDevice.ACTION_ACL_CONNECTED -> address(intent)?.let(Native::deviceNear)
+                BluetoothDevice.ACTION_KEY_MISSING -> address(intent)?.let(Native::keyMissing)
             }
         }
+
+        private fun address(intent: Intent): String? =
+            IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)?.address
     }
 
     private fun reportState(intent: Intent) {

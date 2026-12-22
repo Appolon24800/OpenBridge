@@ -1,6 +1,6 @@
 //! The bytes on the wire are those of the Kotlin app, which the watch is known to accept.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Write;
 
 use openbridge_transport::fakewatch::whole_piece;
@@ -188,7 +188,6 @@ fn a_session_sends_the_bytes_of_the_kotlin_app() {
 fn a_phone_transfer_sends_the_bytes_of_the_kotlin_app() {
     let mut wire = Wire::start(|c| {
         c.connect.is_migrating = Some(true);
-        c.transfer_accounts = Some(BTreeSet::from(["a@b".into()]));
     });
     let account = |operation: Operation, names: &[&str]| {
         let accounts = names.iter().map(|n| WatchAccount { name: Some(n.to_string()) }).collect();

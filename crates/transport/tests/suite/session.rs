@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::io;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -20,7 +19,11 @@ struct Fixture {
 fn describe(state: &SessionState) -> String {
     match state {
         SessionState::Idle => "idle".into(),
-        SessionState::Connecting { attempt, handshake } => format!("connecting {attempt} {handshake}"),
+        SessionState::Connecting {
+            attempt,
+            handshake,
+            transfer,
+        } => format!("connecting {attempt} {handshake}{}", if *transfer { " transfer" } else { "" }),
         SessionState::Connected { peer_node, .. } => format!("connected {}", peer_node.as_deref().unwrap_or("-")),
         SessionState::Reconnecting { attempt, delay, reason } => {
             format!("reconnecting {attempt} {} {reason}", delay.as_millis())
@@ -231,6 +234,15 @@ fn a_silent_watch_fails_the_attempt() {
     let _watch = f.links.next_watch();
     assert_eq!(f.wait_failed(), "The watch did not answer the greeting within 0.05 seconds.");
     assert_eq!(f.opens(), 1);
+}
+
+#[test]
+fn a_watch_that_says_nothing_hears_the_phone_first() {
+    let f = fixture();
+    f.connect(quick());
+    let watch = f.links.next_watch();
+    let hello = watch.try_read(Duration::from_secs(8)).expect("the phone's hello");
+    assert_eq!(hello.connect.unwrap().is_migrating, None);
 }
 
 #[test]
@@ -519,7 +531,7 @@ fn frames_are_tapped_in_the_format_of_the_dumps() {
     lines.wait("1 4", 1);
     assert_eq!(
         lines.all(),
-        ["1 1 TX connect", "1 2 RX connect", "1 3 TX sync_start", "1 4 RX sync_start"]
+        ["1 1 RX connect", "1 2 TX connect", "1 3 TX sync_start", "1 4 RX sync_start"]
     );
     f.session.remove_frame_listener(id);
     watch.rpc("/quiet", &[], &example());
@@ -528,13 +540,6 @@ fn frames_are_tapped_in_the_format_of_the_dumps() {
 }
 
 // ---- phone transfers
-
-fn transfer_options() -> ConnectOptions {
-    ConnectOptions {
-        transfer_accounts: Some(BTreeSet::from(["watch@example.test".into()])),
-        ..quick()
-    }
-}
 
 fn account(operation: Operation, names: &[&str]) -> RootMessage {
     let accounts = names.iter().map(|n| WatchAccount { name: Some(n.to_string()) }).collect();
@@ -551,9 +556,8 @@ fn account(operation: Operation, names: &[&str]) -> RootMessage {
     }
 }
 
-/// The watch's side up to the phone's question for the accounts.
+/// The hello of a watch that waits for a transfer. The phone must answer in the same mode, or the watch gives up.
 fn migrating_hello(watch: &mut FakeWatch) {
-    assert_eq!(watch.read().connect.unwrap().is_migrating, Some(true));
     let connect = Connect {
         is_migrating: Some(true),
         ..FakeWatch::hello()
@@ -562,6 +566,7 @@ fn migrating_hello(watch: &mut FakeWatch) {
         connect: Some(connect),
         ..Default::default()
     });
+    assert_eq!(watch.read().connect.unwrap().is_migrating, Some(true));
     assert_eq!(watch.read(), account(Operation::GetAccounts, &[]));
 }
 
@@ -584,14 +589,16 @@ fn accept_transfer(watch: &mut FakeWatch) {
 }
 
 #[test]
-fn a_transfer_checks_the_accounts_and_then_reconnects_as_usual() {
+fn a_watch_that_waits_for_a_transfer_gets_it_and_reconnects_as_usual() {
     let f = fixture();
     let frames = Arc::new(Heard::default());
     let tapped = frames.clone();
     f.session.add_frame_listener(Arc::new(move |e| tapped.add(e.csv_line())));
-    f.connect(transfer_options());
+    f.connect(quick());
     let mut watch = f.links.next_watch();
+    assert_eq!(watch.try_read(QUIET), None, "the phone does not guess the mode");
     migrating_hello(&mut watch);
+    f.heard.wait("connecting 1 true transfer", 1);
     // A bounce would make the watch start the transfer again.
     f.session.bounce(Duration::ZERO);
     assert!(f.session.connection().is_none());
@@ -599,122 +606,79 @@ fn a_transfer_checks_the_accounts_and_then_reconnects_as_usual() {
     f.heard.wait("connected", 1);
     f.heard.wait("sync 2", 1);
     assert!(!f.heard.all().iter().any(|e| e.starts_with("rpc")));
-    assert!(frames.all().is_empty(), "the account check stays out of the logs");
+    assert_eq!(
+        frames.all().len(),
+        1,
+        "only the hello: the names of the accounts stay out of the logs"
+    );
     watch.close();
 
     let mut watch = f.links.next_watch();
     let (connect, _) = watch.handshake();
     assert_eq!(connect.is_migrating, None);
     f.heard.wait("connected", 2);
-    assert!(!frames.all().is_empty());
+    assert!(frames.all().len() > 1);
 }
 
 #[test]
-fn a_watch_that_still_clears_its_transfer_gets_a_moment() {
+fn a_transfer_and_a_skipped_wait_start_the_pauses_over() {
     let f = fixture();
-    f.connect(transfer_options());
+    let mut options = quick();
+    (options.reconnect.initial_delay, options.reconnect.max_delay) = (5 * MS, PATIENCE * 100);
+    options.reconnect.multiplier = 1000.0;
+    f.links.fail.store(1, Ordering::SeqCst);
+    f.connect(options);
+    // The second failure in a row makes the pause five seconds long.
+    f.links.next_watch().close();
+    let last = f.heard.wait("reconnecting 3 5000", 1).pop();
+    assert!(last.is_some());
+    f.session.retry_now();
     let mut watch = f.links.next_watch();
     migrating_hello(&mut watch);
     accept_transfer(&mut watch);
-    f.heard.wait("connected", 1);
     watch.close();
-    let mut late = f.links.next_watch();
-    let connect = Connect {
-        is_migrating: Some(true),
-        ..FakeWatch::hello()
-    };
-    late.send(RootMessage {
-        connect: Some(connect),
-        ..Default::default()
-    });
-    f.links.next_watch().handshake();
-    f.heard.wait("connected", 2);
+    f.heard.wait("reconnecting 4 5 ", 1);
+    f.links.next_watch().close();
+    f.heard.wait("reconnecting 5 5000", 1);
 }
 
 #[test]
-fn a_transfer_that_the_watch_drops_is_tried_once_more() {
-    let f = fixture();
-    f.connect(transfer_options());
-    migrating_hello(&mut f.links.next_watch());
-    let mut second = f.links.next_watch();
-    migrating_hello(&mut second);
-    accept_transfer(&mut second);
-    f.heard.wait("connected", 1);
-    assert_eq!(f.opens(), 2);
-
-    let f = fixture();
-    f.connect(transfer_options());
-    migrating_hello(&mut f.links.next_watch());
-    migrating_hello(&mut f.links.next_watch());
-    assert_eq!(
-        f.wait_failed(),
-        "The watch closed the connection before the handshake was complete."
-    );
-    assert_eq!(f.opens(), 2);
-}
-
-#[test]
-fn a_refused_transfer_is_not_tried_again() {
-    let other_type = ControlMessage {
-        r#type: Some(1),
-        account_match: None,
-    };
-    let no_match = ControlMessage {
-        r#type: Some(5),
-        account_match: None,
-    };
-    let mismatch = "The accounts you entered do not match all the accounts on the watch.";
+fn a_transfer_that_does_not_finish_is_tried_again() {
     let cancelled = "The watch refused or cancelled the phone transfer.";
-    let control = |c| RootMessage {
-        control_message: Some(c),
+    let control = |account_match, kind| RootMessage {
+        control_message: Some(ControlMessage {
+            r#type: Some(kind),
+            account_match,
+        }),
         ..Default::default()
     };
-    for (answer, reason) in [
-        (
-            account(Operation::AccountsResponse, &["watch@example.test", "other@example.test"]),
-            mismatch,
-        ),
-        (account(Operation::AccountsResponse, &[]), mismatch),
-        (account(Operation::Cancel, &[]), cancelled),
-        (account(Operation::RemoveAccountsConfirm, &[]), cancelled),
-        (control(other_type), "The watch ended the phone transfer."),
-        (control(no_match), "The watch sent an incomplete account check."),
-    ] {
-        let f = fixture();
-        f.connect(transfer_options());
-        let mut watch = f.links.next_watch();
-        migrating_hello(&mut watch);
-        watch.send(answer);
-        assert_eq!(f.wait_failed(), reason);
-        assert_eq!(watch.read_to_end(), [], "nothing more is sent to the watch");
-        assert_eq!(f.opens(), 1);
-    }
-}
-
-#[test]
-fn the_wrong_mode_ends_the_run() {
     let f = fixture();
     f.connect(quick());
-    let mut watch = f.links.next_watch();
-    let connect = Connect {
-        is_migrating: Some(true),
-        ..FakeWatch::hello()
-    };
-    watch.send(RootMessage {
-        connect: Some(connect),
-        ..Default::default()
-    });
-    assert_eq!(f.wait_failed(), "The watch is waiting for a phone transfer.");
-
-    let f = fixture();
-    f.connect(transfer_options());
-    let mut watch = f.links.next_watch();
-    watch.send(RootMessage {
-        connect: Some(FakeWatch::hello()),
-        ..Default::default()
-    });
-    assert_eq!(f.wait_failed(), "The watch is not in phone transfer mode.");
-    assert_eq!(f.opens(), 1);
+    for (n, (answer, reason)) in [
+        (None, "The watch closed the connection before the handshake was complete."),
+        (Some(account(Operation::Cancel, &[])), cancelled),
+        (Some(account(Operation::RemoveAccountsConfirm, &[])), cancelled),
+        (Some(control(None, 1)), "The watch ended the phone transfer."),
+        (Some(control(None, 5)), "The watch sent an incomplete account check."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut watch = f.links.next_watch();
+        migrating_hello(&mut watch);
+        match answer {
+            Some(answer) => {
+                watch.send(answer);
+                assert_eq!(watch.read_to_end(), [], "nothing more is sent to the watch");
+            }
+            None => watch.close(),
+        }
+        let last = f.heard.wait("reconnecting", n + 1).pop().unwrap();
+        assert!(last.ends_with(reason), "{last}");
+    }
+    // The watch has given up, and takes a usual connection.
+    f.links.next_watch().handshake();
+    f.heard.wait("connected", 1);
 }
 
 #[test]

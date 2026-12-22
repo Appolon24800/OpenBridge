@@ -356,6 +356,19 @@ On 2026-11-29 the user had cancelled the screen by hand a minute before the migr
 seen to be missing. A cancel (after two minutes without a connection) and a restart of the watch both close
 the screen and also remove the bond with the new phone (`removeNewCompanion`, `removeBondNewPhone`).
 
+A `Connect` whose `isMigrating` differs from the watch's is an error for the wizard: WearableService reports
+state -6, WearServices sets status 9, and the wizard removes the bond and shows "Connection failed". A link that
+closes before the phone's `Connect` gives -4, with the same result. The watch writes its own `Connect` before it
+reads the phone's (`depx.java`, `deqd.i` then `deqd.k`), so a phone can wait for it and answer in its mode.
+
+Outside a transfer the watch closes the link after both greetings when the phone's node id is not the stored
+`client_node_id` ("Mismatched node is attempting to connect"), and before any greeting when the address is in none
+of its configurations. A finished transfer stores the new id. A new installation of OpenBridge has a new id.
+
+When only the phone forgot the pairing, the watch still shows the phone as connected and is not visible. Android 16
+refuses the phone's first pairing request ("already bonded") and sends `KEY_MISSING` on the watch. There
+`KeyMissingReceiver` of WearServices removes the bond with the companion, and the next request succeeds.
+
 ### 5.1 Error / timeout handling (phase A–D). VERIFIED
 
 `WearableBLEListener.Reason` outcomes (`BLEDeviceManager` + `WatchTransferRequesterImpl`):

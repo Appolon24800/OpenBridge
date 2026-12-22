@@ -54,6 +54,8 @@ external fun mediaChanged()                 // any session or its state, metadat
 external fun audioChanged(outputs: Boolean) // the volume, or with true the outputs
 
 external fun bondedChanged()
+external fun deviceNear(address: String)    // a Bluetooth link with it opened
+external fun keyMissing(address: String)    // it lost the keys of its pairing (Android 16)
 external fun scanResult(address: String, name: String?, rssi: Int, record: ByteArray)
 external fun scanFailed(message: String)
 external fun gattEvent(event: String, status: Int, data: ByteArray?) // "ready", "written", "data", "failed" (data: UTF-8 reason)
@@ -84,7 +86,7 @@ fun remoteAddress(handle: Int): String
 fun read(handle: Int, buffer: ByteArray): Int      // -1 at the end
 fun write(handle: Int, data: ByteArray)            // whole, then flush
 fun close(handle: Int)                             // never throws
-fun bonded(): String        // [{address, name}]
+fun bonded(): String        // [{address, name, fixed}]: fixed unless the address may be a private one of Bluetooth LE
 fun startScan(); fun stopScan(); fun createBond(address: String): Boolean
 fun gattStart(address: String, service: String, characteristic: String, mtu: Int, request: ByteArray)
 fun gattStop()

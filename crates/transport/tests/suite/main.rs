@@ -105,6 +105,7 @@ fn settings(heard: &Arc<Heard>) -> ConnectionConfig {
     ConnectionConfig {
         seq_ids: Arc::new(|node| if node == PHONE { 7 } else { 3 }),
         on_event: Arc::new(move |event| match event {
+            ConnectionEvent::Transfer => heard.add("transfer"),
             ConnectionEvent::Handshake(_) => heard.add("established"),
             ConnectionEvent::Problem(p) => heard.add(format!("problem {:?}", p.kind)),
             ConnectionEvent::Closed(reason) => heard.add(format!("end {reason:?}")),

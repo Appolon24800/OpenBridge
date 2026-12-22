@@ -286,6 +286,12 @@ native!(Java_org_openbridge_app_Native_notificationRemoved(env, notification: JS
 native!(Java_org_openbridge_app_Native_mediaChanged(_env) { tell(Event::MediaChanged) });
 native!(Java_org_openbridge_app_Native_audioChanged(_env, outputs: jboolean) { tell(Event::AudioChanged(outputs)) });
 native!(Java_org_openbridge_app_Native_bondedChanged(_env) { tell(Event::BondedChanged) });
+native!(Java_org_openbridge_app_Native_deviceNear(env, address: JString<'l>) {
+    tell(Event::Near(text(env, &address)?.unwrap_or_default()))
+});
+native!(Java_org_openbridge_app_Native_keyMissing(env, address: JString<'l>) {
+    tell(Event::KeyMissing(text(env, &address)?.unwrap_or_default()))
+});
 native!(Java_org_openbridge_app_Native_scanResult(env, address: JString<'l>, name: JString<'l>, rssi: jint, record: JByteArray<'l>) {
     let record = env.convert_byte_array(&record)?;
     tell(Event::Heard { address: text(env, &address)?.unwrap_or_default(), name: text(env, &name)?, rssi, record })

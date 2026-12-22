@@ -444,42 +444,6 @@ fn a_bluetooth_restart_listens_again() {
 }
 
 #[test]
-fn a_phone_switch_checks_the_accounts() {
-    use openbridge_transport::proto::{AccountMatch, ControlMessage, Operation, RootMessage, WatchAccount};
-    let r = rig(r#"{"openbridge":{"target_address":"AA:BB:CC:DD:EE:FF","target_label":"Watch"}}"#);
-    r.engine.send(Event::ConnectTransfer(" ann@example.com \n\n".into()));
-    let mut watch = r.phone.watch();
-    let hello = watch.read_until(|m| m.connect.clone());
-    assert_eq!(hello.is_migrating, Some(true));
-    let answer = openbridge_transport::proto::Connect {
-        is_migrating: Some(true),
-        ..FakeWatch::hello()
-    };
-    watch.send(RootMessage {
-        connect: Some(answer),
-        ..Default::default()
-    });
-    watch.read_until(|m| m.control_message.clone());
-    let accounts = vec![WatchAccount {
-        name: Some("someone@example.com".into()),
-    }];
-    let account_match = Some(AccountMatch {
-        operation: Some(Operation::AccountsResponse as i32),
-        accounts,
-    });
-    watch.send(RootMessage {
-        control_message: Some(ControlMessage {
-            r#type: Some(5),
-            account_match,
-        }),
-        ..Default::default()
-    });
-    let view = r.see_link(LinkView::Failed);
-    assert!(view.watch.detail.to_lowercase().contains("account"), "{}", view.watch.detail);
-    assert_eq!(view.transfer_accounts, "ann@example.com");
-}
-
-#[test]
 fn the_watch_says_what_it_is_and_it_is_kept_for_later() {
     let r = rig(SAVED);
     let mut watch = r.phone.watch();
@@ -527,34 +491,17 @@ fn seven_taps_open_the_developer_page_and_wrong_input_is_refused() {
     });
 }
 
-fn hello(watch: &mut FakeWatch, migrating: bool) {
-    use openbridge_transport::proto::{Connect, RootMessage};
-    let connect = Connect {
-        is_migrating: migrating.then_some(true),
-        ..FakeWatch::hello()
-    };
+/// The watch's side of a whole phone transfer.
+fn transfer(watch: &mut FakeWatch) {
+    use openbridge_transport::proto::{AccountMatch, Connect, ControlMessage, Operation, RootMessage, SyncStart, WatchAccount};
     watch.send(RootMessage {
-        connect: Some(connect),
+        connect: Some(Connect {
+            is_migrating: Some(true),
+            ..FakeWatch::hello()
+        }),
         ..Default::default()
     });
-}
-
-#[test]
-fn a_watch_that_waits_for_a_transfer_is_offered_one() {
-    use openbridge_transport::proto::{AccountMatch, ControlMessage, Operation, RootMessage, SyncStart, WatchAccount};
-    let r = rig(SAVED);
-    let mut first = r.phone.watch();
-    hello(&mut first, true);
-    let view = r.see("the offer", |v| v.watch.transfer);
-    assert_eq!(
-        (view.watch.status.as_str(), view.watch.detail.as_str()),
-        ("The watch waits for its new phone", "")
-    );
-    r.phone.called("stopService");
-    // The case and the spaces of what the user types do not matter.
-    r.engine.send(Event::ConnectTransfer(" Ann@Example.com ".into()));
-    let mut watch = r.phone.watch();
-    hello(&mut watch, true);
+    assert_eq!(watch.read().connect.unwrap().is_migrating, Some(true));
     let answer = |operation: Operation, accounts| RootMessage {
         control_message: Some(ControlMessage {
             r#type: Some(5),
@@ -566,26 +513,85 @@ fn a_watch_that_waits_for_a_transfer_is_offered_one() {
         ..Default::default()
     };
     watch.read_until(|m| m.control_message.clone());
-    watch.send(answer(
-        Operation::AccountsResponse,
-        vec![WatchAccount {
-            name: Some("ann@example.com".into()),
-        }],
-    ));
+    let account = WatchAccount {
+        name: Some("ann@example.com".into()),
+    };
+    watch.send(answer(Operation::AccountsResponse, vec![account]));
     watch.read_until(|m| m.control_message.clone());
     watch.send(answer(Operation::RemoveAccountsConfirm, vec![]));
     watch.send(RootMessage {
         sync_start: Some(SyncStart::default()),
         ..Default::default()
     });
-    let view = r.see_link(LinkView::Connected);
-    assert!(!view.watch.transfer);
+}
+
+#[test]
+fn a_watch_that_waits_for_a_transfer_is_taken_over_without_the_user() {
+    let r = rig(SAVED);
+    let mut watch = r.phone.watch();
+    transfer(&mut watch);
+    r.see_link(LinkView::Connected);
     setup_complete(&mut watch);
     // The watch drops the link after a transfer. It may have missed the first message, so the next link has it too.
     watch.close();
     let mut next = r.phone.watch();
     next.handshake();
     setup_complete(&mut next);
+}
+
+#[test]
+fn a_watch_that_is_paired_again_is_connected_also_after_the_app_gave_up() {
+    let r = rig(r#"{"openbridge":{"target_address":"AA:BB:CC:DD:EE:FF","target_label":"Galaxy Watch6"}}"#);
+    r.phone.answer("bonded", json!([]));
+    r.engine.send(Event::BondedChanged);
+    r.engine.send(Event::Connect);
+    let view = r.see("the lost pairing", |v| !v.watch.fix.is_empty());
+    assert_eq!((view.watch.status.as_str(), view.watch.fix), ("Not paired", "Pair the watch"));
+    r.phone.called("createBond [Text(\"AA:BB:CC:DD:EE:FF\")]");
+    // The watch deletes its half of the old pairing after the first request.
+    r.phone.called("createBond");
+    r.engine.send(Event::PairWatch);
+    r.phone.called("createBond");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(r.phone.count("openRfcomm"), 0);
+    assert!(
+        r.phone.state.lock().unwrap().watches.is_empty(),
+        "no attempt opens a pairing dialog"
+    );
+    r.engine.send(Event::Disconnect);
+    r.see_link(LinkView::Off);
+    // The new pairing has another address than before.
+    r.phone.answer(
+        "bonded",
+        json!([{"address": "10:20:30:40:50:60", "name": "Galaxy Watch6", "fixed": true}]),
+    );
+    r.engine.send(Event::BondedChanged);
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    let view = r.see_link(LinkView::Connected);
+    assert!(view.watch.fix.is_empty() && view.bonded.iter().any(|d| d.selected && d.address == "10:20:30:40:50:60"));
+}
+
+#[test]
+fn a_returning_watch_ends_the_wait_and_a_lost_key_is_said() {
+    let r = rig(SAVED);
+    // Two failures make the pause two seconds long.
+    for _ in 0..2 {
+        r.phone.watch().close();
+    }
+    r.see("a pause", |v| v.watch.status == "Reconnecting");
+    r.engine.send(Event::KeyMissing("11:22:33:44:55:66".into()));
+    r.engine.send(Event::KeyMissing(WATCH.into()));
+    let view = r.see("the lost key", |v| !v.watch.fix.is_empty());
+    assert!(view.watch.detail.contains("lost its pairing"));
+    r.engine.send(Event::PairWatch);
+    r.phone.called("openBluetoothSettings");
+    let start = Instant::now();
+    r.engine.send(Event::Near(WATCH.into()));
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+    r.see("the connection", |v| v.watch.link == LinkView::Connected && v.watch.fix.is_empty());
 }
 
 /// What the watch's setup wizard waits for after a transfer.
@@ -600,13 +606,21 @@ fn setup_complete(watch: &mut FakeWatch) {
 }
 
 #[test]
-fn a_transfer_with_a_watch_that_is_done_with_it_connects_as_usual() {
-    let r = rig(r#"{"openbridge":{"target_address":"AA:BB:CC:DD:EE:FF","target_label":"Watch"}}"#);
-    r.engine.send(Event::ConnectTransfer("ann@example.com".into()));
-    let mut first = r.phone.watch();
-    hello(&mut first, false);
+fn a_watch_that_belongs_to_another_phone_is_named_as_such() {
+    let r = rig(SAVED);
+    for _ in 0..3 {
+        // It reads the greeting, finds another node id than its phone's, and closes the link.
+        r.phone.watch().handshake();
+    }
+    let view = r.see("the refusal", |v| v.watch.status == "The watch refuses the connection");
+    assert_eq!(view.watch.fix, "Open Bluetooth settings");
+    // Forgotten in the settings, and paired again in the transfer mode.
+    r.phone.answer("bonded", json!([]));
+    r.engine.send(Event::BondedChanged);
+    r.see("the missing pairing", |v| v.watch.fix == "Pair the watch");
+    r.phone.answer("bonded", json!([{"address": WATCH, "name": "Galaxy Watch6"}]));
+    r.engine.send(Event::BondedChanged);
     let mut watch = r.phone.watch();
-    let (connect, _) = watch.handshake();
-    assert_eq!(connect.is_migrating, None);
+    transfer(&mut watch);
     r.see_link(LinkView::Connected);
 }

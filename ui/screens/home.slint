@@ -143,19 +143,19 @@ export component HomePage inherits Rectangle {
                         horizontal-alignment: center;
                     }
                 }
-                if App.watch.transfer: HorizontalLayout {
+                if App.watch.fix != "": HorizontalLayout {
                     alignment: center;
                     padding-top: Spacing.l;
-                    Button { label: "Finish the transfer"; activated => { Overlay.dialog = DialogKind.transfer; } }
+                    Button { label: App.watch.fix; activated => { App.pair-watch(); } }
                 }
                 HorizontalLayout {
                     alignment: center;
-                    padding-top: App.watch.transfer ? Spacing.xs : App.watch.chosen ? Spacing.l : Spacing.xxl;
+                    padding-top: App.watch.fix != "" ? Spacing.xs : App.watch.chosen ? Spacing.l : Spacing.xxl;
                     spacing: Spacing.s;
                     if !App.watch.chosen: Button { label: "Set up a watch"; activated => { App.open(Screen.setup); } }
-                    if App.watch.chosen && !root.linked: Button { label: "Connect"; style: App.watch.transfer ? ButtonStyle.text : ButtonStyle.filled; activated => { App.connect(); } }
+                    if App.watch.chosen && !root.linked: Button { label: "Connect"; activated => { App.connect(); } }
                     if App.watch.chosen && !root.linked: Button { label: "Change watch"; style: ButtonStyle.text; activated => { App.open(Screen.setup); } }
-                    if App.watch.chosen && root.linked: Button { label: "Disconnect"; style: ButtonStyle.tonal; activated => { App.disconnect(); } }
+                    if App.watch.chosen && root.linked: Button { label: "Disconnect"; style: App.watch.fix != "" ? ButtonStyle.text : ButtonStyle.tonal; activated => { App.disconnect(); } }
                 }
             }
 

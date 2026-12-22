@@ -28,8 +28,8 @@ pub struct WatchView {
     pub detail: String,
     pub detail_is_error: bool,
     pub battery: Option<u8>,
-    /// The watch waits for the end of a phone transfer.
-    pub transfer: bool,
+    /// The button that repairs the pairing. Empty when it needs none.
+    pub fix: &'static str,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -118,6 +118,5 @@ pub struct View {
     pub about: Vec<(String, Rows)>,
     pub developer: DeveloperView,
     pub log: Vec<Line>,
-    pub transfer_accounts: String,
     pub toast: String,
 }

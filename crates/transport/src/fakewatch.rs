@@ -154,13 +154,13 @@ impl FakeWatch {
         microg_connect(WATCH, "Fake watch")
     }
 
-    /// Reads the phone's `Connect`, answers, and reads its `SyncStart`. The watch's own `SyncStart` follows.
+    /// Says hello as a watch does, without waiting, and reads the phone's `Connect` and its `SyncStart`. The watch's own `SyncStart` follows.
     pub fn handshake(&mut self) -> (Connect, SyncStart) {
-        let connect = self.read().connect.expect("the phone speaks first");
         self.send(RootMessage {
             connect: Some(Self::hello()),
             ..Default::default()
         });
+        let connect = self.read().connect.expect("the phone's hello");
         let sync = self.read().sync_start.expect("a SyncStart after the hello");
         let entry = SyncTableEntry {
             key: Some(WATCH.into()),

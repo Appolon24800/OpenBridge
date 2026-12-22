@@ -28,14 +28,14 @@ use openbridge_transport::{
     SeqIdStore, Session, SessionConfig, SessionState,
 };
 
-use crate::adapters::{HealthConnect, Notifications, Players, WatchLink, Worker};
+use crate::adapters::{HealthConnect, Notifications, Players, WatchLink, Worker, GETTING_READY};
 use crate::advert::Transfer;
 use crate::applog::{now_ms, AppLog};
 use crate::developer::{load_handshake, save_handshake, HandshakeText, IdentityText};
 use crate::devices::{Device, Devices};
 use crate::internet::Internet;
 use crate::link::{Link, Service, Session as SessionPhase, Step};
-use crate::platform::{Arg, InstalledApp, Permissions, Phone, PhoneInfo, Platform, PlatformError};
+use crate::platform::{Arg, Bonded, InstalledApp, Permissions, Phone, PhoneInfo, Platform, PlatformError};
 use crate::settings::{Settings, APP, NODE, NOTIFICATIONS, SEQUENCES};
 use crate::view::*;
 use crate::{text, transfer};
@@ -46,6 +46,15 @@ const MEDIA_PAUSE: Duration = Duration::from_millis(250);
 /// before that would die with the link.
 const BOUNCE_PAUSE: Duration = Duration::from_millis(2500);
 const TRANSFER_LIMIT: Duration = Duration::from_secs(60);
+/// From a new pairing or link of the watch to the next attempt. The watch needs about a second after a pairing
+/// to enter its transfer mode (2026-11-29), and a connection before that would miss it.
+const RETURN_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 3_000 });
+/// A watch that has another phone, or another installation of this app, closes each link right after the greeting.
+const REFUSED_WITHIN: Duration = Duration::from_secs(5);
+/// The watch also drops a single link now and then (2026-11-28).
+const REFUSALS: u32 = 3;
+const PAIR_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
+const NEAR_AGAIN: Duration = Duration::from_secs(30);
 const KEEP_DUMPS: usize = 30;
 const UNLOCK_TAPS: u32 = 7;
 
@@ -89,6 +98,10 @@ pub enum Event {
     MediaChanged,
     AudioChanged(bool),
     BondedChanged,
+    /// A Bluetooth link with this device opened, from either side.
+    Near(String),
+    /// This device no longer has the keys of its pairing.
+    KeyMissing(String),
     Heard {
         address: String,
         name: Option<String>,
@@ -111,7 +124,6 @@ pub enum Event {
     Page(Page),
     TapVersion,
     Connect,
-    ConnectTransfer(String),
     Disconnect,
     ChooseWatch(String),
     ForgetWatch,
@@ -152,6 +164,8 @@ enum Timer {
     Toast,
     Taps,
     SetupComplete,
+    Returned,
+    PairAgain,
 }
 
 /// The switches, read by the features on their own threads.
@@ -333,13 +347,23 @@ struct Core {
     state: SessionState,
     watch: Option<Watch>,
     watch_address: Arc<Mutex<Option<String>>>,
-    accounts: Option<BTreeSet<String>>,
     permissions: Permissions,
     problem: Option<String>,
     /// How often this connection still tells the watch that its setup is complete.
     setup_notices: u32,
-    /// The watch waits for the end of a phone transfer. Only a connection with its accounts can work.
-    watch_in_transfer: bool,
+    /// The chosen watch is among the paired devices. `None` until they were read.
+    paired: Option<bool>,
+    /// From a new pairing until [`RETURN_PAUSE`] later, no link is opened.
+    settling: Arc<AtomicBool>,
+    /// The user paired the chosen watch, so it is to be connected, also after the app gave up on it.
+    paired_again: bool,
+    /// The watch lost the keys of its pairing, and the phone still has them.
+    forgotten: bool,
+    /// When the current link opened, and how many in a row the watch closed at once.
+    opened: Option<Instant>,
+    refusals: u32,
+    /// When a link of the watch last ended a wait. The failing attempts open links too.
+    near: Option<Instant>,
     /// Why the last link ended.
     lost: String,
 
@@ -550,11 +574,16 @@ impl Core {
             state: SessionState::Idle,
             watch,
             watch_address,
-            accounts: None,
             permissions: Permissions::default(),
             problem: None,
             setup_notices: 0,
-            watch_in_transfer: false,
+            paired: None,
+            settling: Arc::default(),
+            paired_again: false,
+            forgotten: false,
+            opened: None,
+            refusals: 0,
+            near: None,
             lost: String::new(),
             internet: None,
             listening: None,
@@ -639,6 +668,22 @@ impl Core {
                 Timer::Toast => self.toast.clear(),
                 Timer::Taps => self.taps = 0,
                 Timer::SetupComplete => self.send_setup_complete(),
+                // Nothing happens when the first request already asks the user.
+                Timer::PairAgain => {
+                    if let Some(watch) = self.watch.as_ref().filter(|_| self.paired == Some(false)) {
+                        let started = self.phone.ask("createBond", &[Arg::Text(&watch.address)]);
+                        self.log.info(&format!("Pairing asked again: {started}"));
+                    }
+                }
+                Timer::Returned => {
+                    self.settling.store(false, Ordering::SeqCst);
+                    if std::mem::take(&mut self.paired_again) {
+                        self.link.refused = false;
+                        self.problem = None;
+                        self.want(true);
+                    }
+                    self.session.retry_now();
+                }
             }
         }
     }
@@ -648,6 +693,7 @@ impl Core {
             Event::Resume => {
                 self.link.refused = false;
                 self.read_permissions();
+                self.load_bonded();
             }
             Event::ServiceUp => {
                 self.link.service = Service::Up;
@@ -722,6 +768,8 @@ impl Core {
                 self.after(Timer::AudioPush, MEDIA_PAUSE);
             }
             Event::BondedChanged => self.load_bonded(),
+            Event::Near(address) => self.watch_is_near(&address),
+            Event::KeyMissing(address) => self.forgotten |= self.is_chosen(&address),
             Event::Heard {
                 address,
                 name,
@@ -785,13 +833,10 @@ impl Core {
                 }
             }
             Event::TapVersion => self.tap_version(),
-            Event::Connect => self.connect(None),
-            Event::ConnectTransfer(accounts) => {
-                let accounts: BTreeSet<String> = accounts.lines().map(str::trim).filter(|l| !l.is_empty()).map(Into::into).collect();
-                if !accounts.is_empty() {
-                    let text = accounts.iter().cloned().collect::<Vec<_>>().join("\n");
-                    self.settings.put(APP, "last_transfer_accounts", Some(&text));
-                    self.connect(Some(accounts));
+            Event::Connect => {
+                self.connect();
+                if self.paired == Some(false) && self.permissions.nearby {
+                    self.pair_watch();
                 }
             }
             Event::Disconnect => {
@@ -858,15 +903,8 @@ impl Core {
             Event::Scan(true) => self.start_scan(),
             Event::Scan(false) => self.stop_scan(),
             Event::ScanAll(all) => self.scan_all = all,
-            Event::PairWatch => {
-                if let Some(watch) = self.watch.clone() {
-                    if self.phone.ask("createBond", &[Arg::Text(&watch.address)]) {
-                        self.say("Compare the code on both devices");
-                    } else {
-                        self.say("Pairing did not start. Forget the watch in the Bluetooth settings first.");
-                    }
-                }
-            }
+            Event::PairWatch if self.paired != Some(false) => self.phone.act("openBluetoothSettings", &[]),
+            Event::PairWatch => self.pair_watch(),
             Event::AskTransfer => self.ask_transfer(),
             Event::Associate => {
                 let address = self.watch.as_ref().map(|w| w.address.clone());
@@ -888,17 +926,11 @@ impl Core {
         self.settings.set_flag("connection_enabled", wanted);
     }
 
-    fn connect(&mut self, accounts: Option<BTreeSet<String>>) {
+    fn connect(&mut self) {
         if self.watch.is_none() {
             return;
         }
-        if accounts.is_some() && self.link.session == SessionPhase::Running {
-            // A phone switch is another kind of session: the running one ends first.
-            self.end_session();
-        }
-        self.accounts = accounts;
         self.problem = None;
-        self.watch_in_transfer = false;
         self.link.refused = false;
         self.want(true);
         self.read_permissions();
@@ -906,6 +938,19 @@ impl Core {
             self.phone.act("requestNearby", &[]);
         } else if !self.permissions.post_notifications {
             self.phone.act("requestPostNotifications", &[]);
+        }
+    }
+
+    /// Pairs by the saved address. A watch that still has its half of an old pairing is not visible to a search. It
+    /// refuses the first request, and then deletes its half (`KeyMissingReceiver` of its WearServices), so the
+    /// second one succeeds.
+    fn pair_watch(&mut self) {
+        let Some(watch) = self.watch.clone() else { return };
+        if self.phone.ask("createBond", &[Arg::Text(&watch.address)]) {
+            self.say("Compare the code on the phone and the watch");
+            self.after(Timer::PairAgain, PAIR_AGAIN);
+        } else {
+            self.say("Pairing did not start. Pair the watch in the Bluetooth settings.");
         }
     }
 
@@ -942,7 +987,7 @@ impl Core {
 
     fn start_session(&mut self) {
         let Some(watch) = &self.watch else { return };
-        let link = WatchLink::new(self.phone.clone(), watch.address.clone(), self.log.clone());
+        let link = WatchLink::new(self.phone.clone(), watch.address.clone(), self.settling.clone(), self.log.clone());
         let reconnect = ReconnectPolicy {
             max_attempts: self.single_attempt.then_some(1),
             ..Default::default()
@@ -950,7 +995,6 @@ impl Core {
         let options = ConnectOptions {
             handshake: self.handshake.clone(),
             reconnect,
-            transfer_accounts: self.accounts.take(),
             retry_first: true,
         };
         // A run that is still there reports its end, and the next step connects.
@@ -961,20 +1005,11 @@ impl Core {
     fn session_state(&mut self, state: SessionState) {
         match &state {
             SessionState::Idle => self.link.session = SessionPhase::Idle,
-            SessionState::Failed {
-                watch_in_transfer: Some(false),
-                ..
-            } if self.link.session != SessionPhase::Ending => {
-                // The user asked to finish a transfer, and the watch is already done with it: connect as usual.
-                self.log.info("The watch is not in transfer mode. Connecting as usual.");
-                self.link.session = SessionPhase::Idle;
-            }
-            SessionState::Failed { reason, watch_in_transfer } => {
+            SessionState::Failed { reason } => {
                 // A run that was asked to end did not fail.
                 if self.link.session != SessionPhase::Ending {
                     self.log.error(&format!("The session failed: {reason}"));
                     self.problem = Some(reason.clone());
-                    self.watch_in_transfer = *watch_in_transfer == Some(true);
                     // Without the permission the link waits for it. Anything else needs the user.
                     self.read_permissions();
                     if self.permissions.nearby {
@@ -983,12 +1018,24 @@ impl Core {
                 }
                 self.link.session = SessionPhase::Idle;
             }
-            SessionState::Reconnecting { reason, .. } => self.lost = reason.clone(),
+            SessionState::Connecting {
+                handshake: true,
+                transfer: false,
+                ..
+            } => self.opened = Some(Instant::now()),
+            SessionState::Reconnecting { reason, .. } => {
+                self.lost = reason.clone();
+                if let Some(opened) = self.opened.take() {
+                    let refused = opened.elapsed() < REFUSED_WITHIN;
+                    self.refusals = if refused { self.refusals + 1 } else { 0 };
+                }
+            }
             SessionState::Connected { .. } => {
                 self.setup_notices = SETUP_COMPLETE_TIMES;
                 self.after(Timer::SetupComplete, Duration::ZERO);
                 self.settings.set_number("last_connected", now_ms());
                 self.problem = None;
+                self.forgotten = false;
             }
             _ => {}
         }
@@ -1024,6 +1071,7 @@ impl Core {
         match &self.state {
             SessionState::Connected { .. } => format!("Connected to {watch}"),
             SessionState::Reconnecting { .. } => format!("Looking for {watch}"),
+            SessionState::Connecting { transfer: true, .. } => format!("Setting up {watch}"),
             _ => format!("Connecting to {watch}"),
         }
     }
@@ -1058,8 +1106,11 @@ impl Core {
         *self.watch_address.lock().unwrap() = watch.as_ref().map(|w| w.address.clone());
         self.link.has_watch = watch.is_some();
         self.problem = None;
-        self.watch_in_transfer = false;
         self.watch = watch;
+        self.paired = None;
+        self.forgotten = false;
+        self.refusals = 0;
+        self.load_bonded();
     }
 
     fn set_handshake(&mut self, config: HandshakeConfig) {
@@ -1330,8 +1381,67 @@ impl Core {
         if !self.permissions.nearby {
             return;
         }
-        let bonded = self.phone.bonded().into_iter().map(|b| (b.address, b.name)).collect();
+        let bonded = match self.phone.bonded() {
+            Ok(bonded) => bonded,
+            Err(e) => return self.log.error(&format!("The paired devices: {e}")),
+        };
+        self.follow_pairing(&bonded);
+        let bonded = bonded.into_iter().map(|b| (b.address, b.name)).collect();
         self.devices.set_bonded(bonded, Instant::now());
+    }
+
+    fn is_chosen(&self, address: &str) -> bool {
+        self.watch.as_ref().is_some_and(|w| w.address.eq_ignore_ascii_case(address))
+    }
+
+    /// Keeps the chosen watch when it was paired again: it may have another address then.
+    fn follow_pairing(&mut self, bonded: &[Bonded]) {
+        // Android lists nothing while Bluetooth is off.
+        let Some(watch) = self.watch.as_ref().filter(|_| self.permissions.bluetooth_on) else {
+            return;
+        };
+        let is = |address: &str| watch.address.eq_ignore_ascii_case(address);
+        let named = |b: &&Bonded| b.name.as_ref() == Some(&watch.name);
+        // Listed under a private address, the name has to do, and the saved address stays the one to use.
+        let mut paired = bonded.iter().any(|b| is(&b.address) || (!b.fixed && named(&b)));
+        if !paired {
+            let named: Vec<_> = bonded.iter().filter(named).collect();
+            if let [found] = named[..] {
+                self.log.info(&format!("{} is paired as {} now", watch.name, found.address));
+                let address = found.address.to_uppercase();
+                self.settings.put(APP, "target_address", Some(&address));
+                *self.watch_address.lock().unwrap() = Some(address.clone());
+                self.watch = Some(Watch {
+                    address,
+                    name: watch.name.clone(),
+                });
+                if self.link.session == SessionPhase::Running {
+                    self.end_session();
+                }
+                paired = true;
+            }
+        }
+        let before = self.paired.replace(paired);
+        if before != Some(paired) {
+            self.forgotten = false;
+            self.refusals = 0;
+            if before == Some(false) {
+                self.paired_again = true;
+                self.settling.store(true, Ordering::SeqCst);
+                self.lost = GETTING_READY.into();
+                self.after(Timer::Returned, RETURN_PAUSE);
+            }
+        }
+    }
+
+    /// The watch came back by itself: do not let it wait for the end of a pause.
+    fn watch_is_near(&mut self, address: &str) {
+        let waits = matches!(self.state, SessionState::Reconnecting { .. });
+        let recent = self.near.is_some_and(|at| at.elapsed() < NEAR_AGAIN);
+        if waits && !recent && self.is_chosen(address) {
+            self.near = Some(Instant::now());
+            self.after(Timer::Returned, RETURN_PAUSE);
+        }
     }
 
     fn expire_adverts(&mut self) {
@@ -1442,7 +1552,9 @@ impl Core {
             self.read_permissions();
             self.load_bonded();
             // The user looks: do not let them wait for the end of a pause.
-            self.session.retry_now();
+            if !self.timers.contains_key(&Timer::Returned) {
+                self.session.retry_now();
+            }
             self.after(Timer::MediaPush, Duration::ZERO);
             if self.page == Page::Notifications {
                 self.load_apps();
@@ -1575,7 +1687,6 @@ impl Core {
                 previous.developer.clone()
             },
             log: if developer { self.log.lines() } else { Vec::new() },
-            transfer_accounts: self.settings.get(APP, "last_transfer_accounts").unwrap_or_default(),
             toast: self.toast.clone(),
         }
     }
@@ -1592,7 +1703,7 @@ impl Core {
             detail,
             detail_is_error,
             battery: self.observer.battery(),
-            transfer: false,
+            fix: "",
         };
         if self.link.wanted && !self.permissions.nearby {
             return view(LinkView::Failed, "Not connected", "Allow Nearby devices".into(), true);
@@ -1600,9 +1711,30 @@ impl Core {
         if self.link.wanted && !self.permissions.bluetooth_on {
             return view(LinkView::Connecting, "Waiting for Bluetooth", String::new(), false);
         }
+        let connected = matches!(self.state, SessionState::Connected { .. });
+        if self.link.wanted && !connected && (self.forgotten || self.paired == Some(false)) {
+            let (detail, fix) = if self.forgotten {
+                let detail = "The watch lost its pairing. If Android asks, confirm the code. Otherwise forget the watch and pair it again.";
+                (detail, "Open Bluetooth settings")
+            } else {
+                ("This phone has no pairing with the watch.", "Pair the watch")
+            };
+            return WatchView {
+                fix,
+                ..view(LinkView::Connecting, "Not paired", detail.into(), false)
+            };
+        }
+        if self.link.wanted && !connected && self.refusals >= REFUSALS {
+            let detail = "The watch belongs to another phone or app. Forget it in the Bluetooth settings. On the watch, open Settings, General, Transfer watch. Then come back here and pair it.";
+            return WatchView {
+                fix: "Open Bluetooth settings",
+                ..view(LinkView::Connecting, "The watch refuses the connection", detail.into(), false)
+            };
+        }
         match &self.state {
             _ if self.link.session == SessionPhase::Ending => view(LinkView::Off, "Disconnecting", String::new(), false),
             SessionState::Connected { .. } => view(LinkView::Connected, "Connected", String::new(), false),
+            SessionState::Connecting { transfer: true, .. } => view(LinkView::Connecting, "Setting up the watch", String::new(), false),
             // The reason stays during the next attempt, so that the page does not move with each one.
             SessionState::Connecting { attempt, .. } if *attempt > 1 => {
                 view(LinkView::Connecting, "Reconnecting", self.lost.clone(), false)
@@ -1610,10 +1742,6 @@ impl Core {
             SessionState::Connecting { .. } => view(LinkView::Connecting, "Connecting", String::new(), false),
             SessionState::Reconnecting { .. } => view(LinkView::Connecting, "Reconnecting", self.lost.clone(), false),
             _ if self.link.service == Service::Starting => view(LinkView::Connecting, "Connecting", String::new(), false),
-            _ if self.watch_in_transfer => WatchView {
-                transfer: true,
-                ..view(LinkView::Failed, "The watch waits for its new phone", String::new(), false)
-            },
             _ => match &self.problem {
                 Some(problem) => view(LinkView::Failed, "Not connected", problem.clone(), true),
                 None => view(LinkView::Off, "Not connected", last, false),
@@ -1752,7 +1880,8 @@ impl Core {
     fn developer_view(&self) -> DeveloperView {
         let session = match &self.state {
             SessionState::Idle => "Idle".into(),
-            SessionState::Connecting { attempt, handshake } => {
+            SessionState::Connecting { transfer: true, .. } => "Taking the watch over".into(),
+            SessionState::Connecting { attempt, handshake, .. } => {
                 format!(
                     "Connecting, attempt {attempt}, {}",
                     if *handshake { "waiting for the watch" } else { "opening the link" }

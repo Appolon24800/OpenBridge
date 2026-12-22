@@ -99,7 +99,7 @@ pub fn load_handshake(s: &Settings) -> HandshakeConfig {
         unknown4: field(s, "hs_unknown4", d.unknown4),
         peer_version: field(s, "hs_peer_version", d.peer_version),
         peer_minimum_version: field(s, "hs_peer_min_version", d.peer_minimum_version),
-        send_connect_first: s.flag("hs_send_connect_first", d.send_connect_first),
+        send_connect_first: s.flag("hs_speak_first", d.send_connect_first),
         is_migrating: s.flag("hs_is_migrating", d.is_migrating),
         send_sync_start: s.flag("hs_send_sync_start", d.send_sync_start),
         heartbeat_after_handshake: s.flag("hs_heartbeat_after_handshake", d.heartbeat_after_handshake),
@@ -129,7 +129,7 @@ pub fn save_handshake(s: &Settings, c: &HandshakeConfig) {
         s.put(APP, key, Some(&value));
     }
     for (key, value) in [
-        ("hs_send_connect_first", c.send_connect_first),
+        ("hs_speak_first", c.send_connect_first),
         ("hs_is_migrating", c.is_migrating),
         ("hs_send_sync_start", c.send_sync_start),
         ("hs_heartbeat_after_handshake", c.heartbeat_after_handshake),

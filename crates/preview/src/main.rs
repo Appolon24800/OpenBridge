@@ -218,9 +218,9 @@ const SCENES: &[(&str, Prepare)] = &[
             .set_watch(watch(LinkState::Failed, "Not connected", "The watch is not reachable", -1));
         show(p, Screen::Watch);
     }),
-    ("home-transfer", |p| {
-        let mut w = watch(LinkState::Failed, "The watch waits for its new phone", "", -1);
-        w.transfer = true;
+    ("home-pair", |p| {
+        let mut w = watch(LinkState::Connecting, "Not paired", "This phone has no pairing with the watch.", -1);
+        w.fix = "Pair the watch".into();
         p.ui.global::<App>().set_watch(w);
         show(p, Screen::Watch);
     }),
@@ -281,17 +281,9 @@ const SCENES: &[(&str, Prepare)] = &[
     }),
     ("setup-change", |p| show(p, Screen::Setup)),
     ("setup-transfer-dialog", |p| {
-        p.ui.global::<App>().set_transfer_accounts("sample@example.org".into());
         show(p, Screen::Setup);
         p.ui.global::<Overlay>().set_dialog(DialogKind::Transfer);
         p.advance(300);
-    }),
-    ("setup-transfer-keyboard", |p| {
-        show(p, Screen::Setup);
-        p.ui.global::<Overlay>().set_dialog(DialogKind::Transfer);
-        p.advance(300);
-        p.keyboard(260.0);
-        p.advance(100);
     }),
     ("developer-keyboard", |p| {
         show(p, Screen::Developer);

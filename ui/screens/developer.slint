@@ -87,12 +87,6 @@ export component DeveloperPage inherits ScrollPage {
         Buttons {
             if !root.linked: Button { label: "Connect"; interactive: root.free; activated => { App.connect(); } }
             if root.linked: Button { label: "Disconnect"; style: ButtonStyle.tonal; activated => { App.disconnect(); } }
-            Button {
-                label: "Phone switching";
-                style: ButtonStyle.outlined;
-                interactive: root.free;
-                activated => { Overlay.dialog = DialogKind.transfer; }
-            }
         }
     }
 

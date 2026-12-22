@@ -17,8 +17,8 @@ export struct Watch {
     detail-is-error: bool,
     // -1 when the watch has not said it.
     battery: int,
-    // The watch waits for the end of a phone transfer: only the transfer dialog helps.
-    transfer: bool,
+    // The button that repairs the pairing. Empty when it needs none.
+    fix: string,
 }
 
 // One feature: its switch and a short line of state.
@@ -155,7 +155,6 @@ export global App {
     in property <bool> scan-all;
     in property <[LogRow]> log;
 
-    in property <string> transfer-accounts;
     // A short message at the bottom, gone after a few seconds. Empty hides it.
     in property <string> toast;
 
@@ -169,8 +168,6 @@ export global App {
     callback disconnect();
     callback choose-watch(string);
     callback forget-watch();
-    // The accounts of the watch, one per line: phone switching.
-    callback connect-transfer(string);
 
     callback allow-nearby();
     callback allow-notification-access();
