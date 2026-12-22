@@ -202,8 +202,11 @@ fn rig(legacy: &str) -> Rig {
 fn start(phone: Arc<FakePhone>, legacy: &str) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let info = serde_json::from_value(json!({"model": "Pixel", "ownPackage": "dev.appolon.openbridge", "version": "0.4.0"})).unwrap();
+    // Held during the start: the engine may ask for the service at once, and the answer must find it.
+    let mut known = phone.engine.lock().unwrap();
     let engine = Engine::start(phone.clone(), dir.path(), &dir.path().join("databases"), legacy, info).unwrap();
-    *phone.engine.lock().unwrap() = Some(engine.clone());
+    *known = Some(engine.clone());
+    drop(known);
     engine.send(Event::Window(true));
     Rig { phone, engine, _dir: dir }
 }
@@ -421,7 +424,8 @@ fn the_watch_gets_the_internet_through_its_own_socket() {
     while !got.windows(4).any(|w| w == b"pong") {
         got.extend(read(1));
     }
-    let view = r.see("the amount", |v| v.internet.line.starts_with("In use"));
+    // The relay counts just after it hands the bytes on.
+    let view = r.see("the amount", |v| v.internet.line == "In use, 8 B");
     assert_eq!(view.internet_rows[2].1, "Wi-Fi");
     r.engine.send(Event::Set(Switch::Internet, false));
     r.see("the switch", |v| v.internet.line == "Off" && v.internet_rows[0].1 == "8 B");
@@ -521,4 +525,71 @@ fn seven_taps_open_the_developer_page_and_wrong_input_is_refused() {
     r.see("the new id", |v| {
         v.developer.identity.node_id == "abcd" && v.developer.error.is_empty()
     });
+}
+
+fn hello(watch: &mut FakeWatch, migrating: bool) {
+    use openbridge_transport::proto::{Connect, RootMessage};
+    let connect = Connect {
+        is_migrating: migrating.then_some(true),
+        ..FakeWatch::hello()
+    };
+    watch.send(RootMessage {
+        connect: Some(connect),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn a_watch_that_waits_for_a_transfer_is_offered_one() {
+    use openbridge_transport::proto::{AccountMatch, ControlMessage, Operation, RootMessage, SyncStart, WatchAccount};
+    let r = rig(SAVED);
+    let mut first = r.phone.watch();
+    hello(&mut first, true);
+    let view = r.see("the offer", |v| v.watch.transfer);
+    assert_eq!(
+        (view.watch.status.as_str(), view.watch.detail.as_str()),
+        ("The watch waits for its new phone", "")
+    );
+    r.phone.called("stopService");
+    // The case and the spaces of what the user types do not matter.
+    r.engine.send(Event::ConnectTransfer(" Ann@Example.com ".into()));
+    let mut watch = r.phone.watch();
+    hello(&mut watch, true);
+    let answer = |operation: Operation, accounts| RootMessage {
+        control_message: Some(ControlMessage {
+            r#type: Some(5),
+            account_match: Some(AccountMatch {
+                operation: Some(operation as i32),
+                accounts,
+            }),
+        }),
+        ..Default::default()
+    };
+    watch.read_until(|m| m.control_message.clone());
+    watch.send(answer(
+        Operation::AccountsResponse,
+        vec![WatchAccount {
+            name: Some("ann@example.com".into()),
+        }],
+    ));
+    watch.read_until(|m| m.control_message.clone());
+    watch.send(answer(Operation::RemoveAccountsConfirm, vec![]));
+    watch.send(RootMessage {
+        sync_start: Some(SyncStart::default()),
+        ..Default::default()
+    });
+    let view = r.see_link(LinkView::Connected);
+    assert!(!view.watch.transfer);
+}
+
+#[test]
+fn a_transfer_with_a_watch_that_is_done_with_it_connects_as_usual() {
+    let r = rig(r#"{"openbridge":{"target_address":"AA:BB:CC:DD:EE:FF","target_label":"Watch"}}"#);
+    r.engine.send(Event::ConnectTransfer("ann@example.com".into()));
+    let mut first = r.phone.watch();
+    hello(&mut first, false);
+    let mut watch = r.phone.watch();
+    let (connect, _) = watch.handshake();
+    assert_eq!(connect.is_migrating, None);
+    r.see_link(LinkView::Connected);
 }

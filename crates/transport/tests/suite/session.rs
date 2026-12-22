@@ -25,7 +25,7 @@ fn describe(state: &SessionState) -> String {
         SessionState::Reconnecting { attempt, delay, reason } => {
             format!("reconnecting {attempt} {} {reason}", delay.as_millis())
         }
-        SessionState::Failed { reason } => format!("failed {reason}"),
+        SessionState::Failed { reason, .. } => format!("failed {reason}"),
     }
 }
 
@@ -81,7 +81,7 @@ impl Fixture {
     }
     fn wait_failed(&self) -> String {
         match self.session.wait_for(PATIENCE, |s| matches!(s, SessionState::Failed { .. })) {
-            Some(SessionState::Failed { reason }) => reason,
+            Some(SessionState::Failed { reason, .. }) => reason,
             _ => panic!("the session did not fail: {:?}", self.session.state()),
         }
     }
@@ -607,6 +607,28 @@ fn a_transfer_checks_the_accounts_and_then_reconnects_as_usual() {
     assert_eq!(connect.is_migrating, None);
     f.heard.wait("connected", 2);
     assert!(!frames.all().is_empty());
+}
+
+#[test]
+fn a_watch_that_still_clears_its_transfer_gets_a_moment() {
+    let f = fixture();
+    f.connect(transfer_options());
+    let mut watch = f.links.next_watch();
+    migrating_hello(&mut watch);
+    accept_transfer(&mut watch);
+    f.heard.wait("connected", 1);
+    watch.close();
+    let mut late = f.links.next_watch();
+    let connect = Connect {
+        is_migrating: Some(true),
+        ..FakeWatch::hello()
+    };
+    late.send(RootMessage {
+        connect: Some(connect),
+        ..Default::default()
+    });
+    f.links.next_watch().handshake();
+    f.heard.wait("connected", 2);
 }
 
 #[test]

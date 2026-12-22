@@ -28,6 +28,8 @@ pub struct WatchView {
     pub detail: String,
     pub detail_is_error: bool,
     pub battery: Option<u8>,
+    /// The watch waits for the end of a phone transfer.
+    pub transfer: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

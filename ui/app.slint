@@ -53,13 +53,15 @@ component Dialog inherits Rectangle {
 component TransferDialog inherits Dialog {
     // Little height is left over the keyboard of a small phone: then only the field stays.
     in property <bool> tight;
-    title: "Take the watch over";
+    title: App.watch.transfer ? "Finish the transfer" : "Take the watch over";
     confirm: "Connect";
     can-confirm: App.setup.can-connect && accounts.text != "";
     confirmed => { App.connect-transfer(accounts.text); }
     init => { accounts.text = App.transfer-accounts; accounts.focus(); accounts.cursor-to-end(); }
     if !root.tight: Paragraph {
-        text: "Choose Transfer watch on the watch and pair it. Then enter its Google accounts and connect within two minutes.";
+        text: App.watch.transfer
+            ? "Enter every Google account that is on the watch."
+            : "Choose Transfer watch on the watch and pair it. Then enter its Google accounts and connect within two minutes.";
         color: Palette.on-surface-variant;
     }
     accounts := TextField {
@@ -109,6 +111,7 @@ export component AppWindow inherits Window {
     property <DialogKind> kept-dialog;
     property <DialogKind> open-dialog: Overlay.dialog;
     changed open-dialog => {
+        App.dialog-open(root.open-dialog != DialogKind.none);
         if (root.open-dialog != DialogKind.none) { root.kept-dialog = root.open-dialog; }
         if (root.open-dialog != DialogKind.transfer) { keys.focus(); }
     }

@@ -834,7 +834,9 @@ impl Inbound<'_> {
         match (stage, answer.operation.and_then(|o| Operation::try_from(o).ok())) {
             (Stage::Accounts, Some(Operation::AccountsResponse)) => {
                 let entered = self.conn.config.transfer_accounts.as_ref();
-                let known = |name: &Option<String>| name.as_ref().is_some_and(|n| entered.is_some_and(|e| e.contains(n)));
+                // The keyboard of a phone likes to start an address with a capital.
+                let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
+                let known = |name: &Option<String>| name.as_ref().is_some_and(|n| entered.is_some_and(|e| e.iter().any(|a| same(a, n))));
                 if answer.accounts.is_empty() || !answer.accounts.iter().all(|a| known(&a.name)) {
                     return refused("The accounts you entered do not match all the accounts on the watch.");
                 }

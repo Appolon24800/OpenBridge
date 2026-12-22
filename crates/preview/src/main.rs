@@ -218,6 +218,12 @@ const SCENES: &[(&str, Prepare)] = &[
             .set_watch(watch(LinkState::Failed, "Not connected", "The watch is not reachable", -1));
         show(p, Screen::Watch);
     }),
+    ("home-transfer", |p| {
+        let mut w = watch(LinkState::Failed, "The watch waits for its new phone", "", -1);
+        w.transfer = true;
+        p.ui.global::<App>().set_watch(w);
+        show(p, Screen::Watch);
+    }),
     ("home-no-battery-toast", |p| {
         let app = p.ui.global::<App>();
         app.set_watch(watch(LinkState::Connected, "Connected", "", -1));

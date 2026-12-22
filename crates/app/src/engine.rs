@@ -333,6 +333,8 @@ struct Core {
     accounts: Option<BTreeSet<String>>,
     permissions: Permissions,
     problem: Option<String>,
+    /// The watch waits for the end of a phone transfer. Only a connection with its accounts can work.
+    watch_in_transfer: bool,
     /// Why the last link ended.
     lost: String,
 
@@ -546,6 +548,7 @@ impl Core {
             accounts: None,
             permissions: Permissions::default(),
             problem: None,
+            watch_in_transfer: false,
             lost: String::new(),
             internet: None,
             listening: None,
@@ -888,6 +891,7 @@ impl Core {
         }
         self.accounts = accounts;
         self.problem = None;
+        self.watch_in_transfer = false;
         self.link.refused = false;
         self.want(true);
         self.read_permissions();
@@ -950,11 +954,20 @@ impl Core {
     fn session_state(&mut self, state: SessionState) {
         match &state {
             SessionState::Idle => self.link.session = SessionPhase::Idle,
-            SessionState::Failed { reason } => {
+            SessionState::Failed {
+                watch_in_transfer: Some(false),
+                ..
+            } if self.link.session != SessionPhase::Ending => {
+                // The user asked to finish a transfer, and the watch is already done with it: connect as usual.
+                self.log.info("The watch is not in transfer mode. Connecting as usual.");
+                self.link.session = SessionPhase::Idle;
+            }
+            SessionState::Failed { reason, watch_in_transfer } => {
                 // A run that was asked to end did not fail.
                 if self.link.session != SessionPhase::Ending {
                     self.log.error(&format!("The session failed: {reason}"));
                     self.problem = Some(reason.clone());
+                    self.watch_in_transfer = *watch_in_transfer == Some(true);
                     // Without the permission the link waits for it. Anything else needs the user.
                     self.read_permissions();
                     if self.permissions.nearby {
@@ -1025,6 +1038,7 @@ impl Core {
         *self.watch_address.lock().unwrap() = watch.as_ref().map(|w| w.address.clone());
         self.link.has_watch = watch.is_some();
         self.problem = None;
+        self.watch_in_transfer = false;
         self.watch = watch;
     }
 
@@ -1558,6 +1572,7 @@ impl Core {
             detail,
             detail_is_error,
             battery: self.observer.battery(),
+            transfer: false,
         };
         if self.link.wanted && !self.permissions.nearby {
             return view(LinkView::Failed, "Not connected", "Allow Nearby devices".into(), true);
@@ -1575,6 +1590,10 @@ impl Core {
             SessionState::Connecting { .. } => view(LinkView::Connecting, "Connecting", String::new(), false),
             SessionState::Reconnecting { .. } => view(LinkView::Connecting, "Reconnecting", self.lost.clone(), false),
             _ if self.link.service == Service::Starting => view(LinkView::Connecting, "Connecting", String::new(), false),
+            _ if self.watch_in_transfer => WatchView {
+                transfer: true,
+                ..view(LinkView::Failed, "The watch waits for its new phone", String::new(), false)
+            },
             _ => match &self.problem {
                 Some(problem) => view(LinkView::Failed, "Not connected", problem.clone(), true),
                 None => view(LinkView::Off, "Not connected", last, false),
@@ -1723,7 +1742,7 @@ impl Core {
             SessionState::Reconnecting { attempt, delay, reason } => {
                 format!("Attempt {attempt} after {} s. {reason}", delay.as_secs())
             }
-            SessionState::Failed { reason } => format!("Failed. {reason}"),
+            SessionState::Failed { reason, .. } => format!("Failed. {reason}"),
         };
         let file = self.frame_tap.as_ref().and_then(|(_, dump)| dump.current_file());
         DeveloperView {

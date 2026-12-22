@@ -29,6 +29,7 @@ pub fn watch(link: LinkState, status: &str, detail: &str, battery: i32) -> Watch
         detail: detail.into(),
         detail_is_error: link == LinkState::Failed,
         battery,
+        transfer: false,
     }
 }
 

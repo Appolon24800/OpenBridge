@@ -1,5 +1,5 @@
 import { Palette, Shape, Spacing, Type, Motion } from "../m3/tokens.slint";
-import { ActionArea, Button, ButtonStyle, Label, ListRow, Paragraph, RowText, Switch, Symbol } from "../m3/components.slint";
+import { DialogKind, Overlay, ActionArea, Button, ButtonStyle, Label, ListRow, Paragraph, RowText, Switch, Symbol } from "../m3/components.slint";
 import { App, LinkState, SafeArea, Screen, Service } from "../state.slint";
 
 // A drawn round watch. The ring is the battery, or the state of the link when the battery is unknown.
@@ -143,12 +143,17 @@ export component HomePage inherits Rectangle {
                         horizontal-alignment: center;
                     }
                 }
+                if App.watch.transfer: HorizontalLayout {
+                    alignment: center;
+                    padding-top: Spacing.l;
+                    Button { label: "Finish the transfer"; activated => { Overlay.dialog = DialogKind.transfer; } }
+                }
                 HorizontalLayout {
                     alignment: center;
-                    padding-top: App.watch.chosen ? Spacing.l : Spacing.xxl;
+                    padding-top: App.watch.transfer ? Spacing.xs : App.watch.chosen ? Spacing.l : Spacing.xxl;
                     spacing: Spacing.s;
                     if !App.watch.chosen: Button { label: "Set up a watch"; activated => { App.open(Screen.setup); } }
-                    if App.watch.chosen && !root.linked: Button { label: "Connect"; activated => { App.connect(); } }
+                    if App.watch.chosen && !root.linked: Button { label: "Connect"; style: App.watch.transfer ? ButtonStyle.text : ButtonStyle.filled; activated => { App.connect(); } }
                     if App.watch.chosen && !root.linked: Button { label: "Change watch"; style: ButtonStyle.text; activated => { App.open(Screen.setup); } }
                     if App.watch.chosen && root.linked: Button { label: "Disconnect"; style: ButtonStyle.tonal; activated => { App.disconnect(); } }
                 }

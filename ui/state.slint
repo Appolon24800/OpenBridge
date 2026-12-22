@@ -17,6 +17,8 @@ export struct Watch {
     detail-is-error: bool,
     // -1 when the watch has not said it.
     battery: int,
+    // The watch waits for the end of a phone transfer: only the transfer dialog helps.
+    transfer: bool,
 }
 
 // One feature: its switch and a short line of state.
@@ -160,6 +162,8 @@ export global App {
     callback open(Screen);
     callback back();
     callback tap-version();
+    // A dialog opened or closed: the system's back closes it first.
+    callback dialog-open(bool);
 
     callback connect();
     callback disconnect();

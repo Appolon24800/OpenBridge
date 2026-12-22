@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -31,6 +31,7 @@ const QUEUE_ROWS: usize = 100;
 
 static WINDOW: Mutex<Option<Weak<AppWindow>>> = Mutex::new(None);
 static STACK: Mutex<Vec<Screen>> = Mutex::new(Vec::new());
+static DIALOG: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU32 = AtomicU32::new(0);
 static SAFE_AREA: Mutex<(u32, u32)> = Mutex::new((0, 0));
 
@@ -96,10 +97,9 @@ fn apply_look(window: &AppWindow, phone: &Phone) {
     window.global::<Motion>().set_reduced(!look.animations);
 }
 
-/// The system's back. False at the home screen, where Android leaves the app. Dialogs open on pages only,
-/// so a page is there to go back from whenever a dialog is open.
+/// The system's back: closes a dialog, or the page. False at the home screen, where Android leaves the app.
 pub fn back() -> bool {
-    if STACK.lock().unwrap().is_empty() {
+    if STACK.lock().unwrap().is_empty() && !DIALOG.load(Ordering::SeqCst) {
         return false;
     }
     on_window(|window| {
@@ -120,6 +120,7 @@ pub fn frames_drawn() -> bool {
 /// Runs the window until Android closes it.
 pub fn run(engine: &'static Arc<Engine>) -> Result<(), slint::PlatformError> {
     FRAMES.store(0, Ordering::SeqCst);
+    DIALOG.store(false, Ordering::SeqCst);
     let window = AppWindow::new()?;
     count_frames(&window);
     apply_look(&window, engine.phone());
@@ -216,6 +217,7 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
         }
     });
 
+    app.on_dialog_open(|open| DIALOG.store(open, Ordering::SeqCst));
     on!(on_tap_version, || Event::TapVersion);
     // The setup ends with Connect. The home screen then shows how it goes.
     let w = weak.clone();
@@ -404,6 +406,7 @@ fn watch(w: &WatchView) -> Watch {
         detail: (&w.detail).into(),
         detail_is_error: w.detail_is_error,
         battery: w.battery.map_or(-1, i32::from),
+        transfer: w.transfer,
     }
 }
 

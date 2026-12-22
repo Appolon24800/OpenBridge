@@ -20,6 +20,8 @@ use crate::tap::{FrameListener, LinkTap, Taps};
 use crate::{CloseReason, Conn, ConnectionConfig, ConnectionEvent, Listener, LogFn, LogLevel, Store, Stream, WearConnection};
 
 /// How long the end of a session waits for its last messages to be written.
+/// How often a run that did a transfer tries again on a watch that still says it waits for one.
+const TRANSFER_LEFTOVERS: u32 = 5;
 const GRACEFUL_CLOSE: Duration = Duration::from_secs(2);
 
 // ---- the link
@@ -412,6 +414,10 @@ pub enum SessionState {
     /// The run gave up.
     Failed {
         reason: String,
+        /// The watch and this run disagreed about a phone transfer. `Some(true)`: the watch waits for one, and
+        /// only a run with accounts can connect. `Some(false)`: this run was one, and the watch is not in
+        /// that mode, so a usual run can connect.
+        watch_in_transfer: Option<bool>,
     },
 }
 
@@ -592,7 +598,10 @@ impl Session {
 }
 
 fn failed(reason: String) -> SessionState {
-    SessionState::Failed { reason }
+    SessionState::Failed {
+        reason,
+        watch_in_transfer: None,
+    }
 }
 
 impl Inner {
@@ -643,6 +652,11 @@ impl Inner {
 
 enum Outcome {
     Stopped,
+    /// The watch is, or is not, in transfer mode, against what this run expected.
+    TransferMode {
+        watch: bool,
+        reason: String,
+    },
     /// No other attempt can help.
     Fatal(String),
     Bounced {
@@ -684,12 +698,28 @@ impl Worker<'_> {
         let policy = self.options.reconnect.clone();
         let mut failures = 0;
         let mut transfer_repeated = false;
+        let mut leftovers = 0;
         for attempt in 1.. {
             let (delay, reason, may_skip) = match self.attempt(attempt) {
                 Outcome::Stopped => break,
                 Outcome::Fatal(reason) => {
                     (self.inner.config.log)(LogLevel::Error, &format!("The session failed: {reason}"));
                     return failed(reason);
+                }
+                // The watch removes its transfer configuration a moment after the transfer. A link that comes
+                // back before that still meets it.
+                Outcome::TransferMode { watch: true, reason }
+                    if self.options.transfer_accounts.is_some() && leftovers < TRANSFER_LEFTOVERS =>
+                {
+                    leftovers += 1;
+                    (policy.initial_delay * 2, reason, false)
+                }
+                Outcome::TransferMode { watch, reason } => {
+                    (self.inner.config.log)(LogLevel::Error, &format!("The session failed: {reason}"));
+                    return SessionState::Failed {
+                        reason,
+                        watch_in_transfer: Some(watch),
+                    };
                 }
                 Outcome::Bounced { pause, lasted } => {
                     if lasted >= policy.stable_after {
@@ -883,8 +913,11 @@ impl Worker<'_> {
                 }
                 Ok(Command::Connection(of, ConnectionEvent::Closed(reason))) if of == session => {
                     self.forget_connection();
-                    if since.is_none() && matches!(reason, CloseReason::TransferMode { .. }) {
-                        return Outcome::Fatal(reason.to_string());
+                    if let (None, CloseReason::TransferMode { peer }) = (since, &reason) {
+                        return Outcome::TransferMode {
+                            watch: *peer,
+                            reason: reason.to_string(),
+                        };
                     }
                     let text = match reason {
                         CloseReason::PeerClosed if since.is_none() => {
