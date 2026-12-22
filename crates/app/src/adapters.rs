@@ -84,7 +84,7 @@ impl LinkFactory for WatchLink {
                 if let Err(e) = other {
                     self.log.info(&format!("Bluetooth: {e}"));
                 }
-                Err(io::Error::other("The watch is out of reach"))
+                Err(io::Error::other("Out of reach"))
             }
         }
     }

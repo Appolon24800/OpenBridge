@@ -333,6 +333,8 @@ struct Core {
     accounts: Option<BTreeSet<String>>,
     permissions: Permissions,
     problem: Option<String>,
+    /// Why the last link ended.
+    lost: String,
 
     // The internet.
     internet: Option<Internet>,
@@ -544,6 +546,7 @@ impl Core {
             accounts: None,
             permissions: Permissions::default(),
             problem: None,
+            lost: String::new(),
             internet: None,
             listening: None,
             proxy_sessions: 0,
@@ -960,6 +963,7 @@ impl Core {
                 }
                 self.link.session = SessionPhase::Idle;
             }
+            SessionState::Reconnecting { reason, .. } => self.lost = reason.clone(),
             SessionState::Connected { .. } => {
                 self.settings.set_number("last_connected", now_ms());
                 self.problem = None;
@@ -1272,6 +1276,7 @@ impl Core {
             None => return Vec::new(),
             Some(apps) => apps
                 .iter()
+                .filter(|a| a.package != self.source.own_package)
                 .filter(|a| a.launcher || seen.contains(&a.package) || off.contains(&a.package))
                 .map(|a| AppView {
                     posted: seen.contains(&a.package),
@@ -1563,8 +1568,12 @@ impl Core {
         match &self.state {
             _ if self.link.session == SessionPhase::Ending => view(LinkView::Off, "Disconnecting", String::new(), false),
             SessionState::Connected { .. } => view(LinkView::Connected, "Connected", String::new(), false),
+            // The reason stays during the next attempt, so that the page does not move with each one.
+            SessionState::Connecting { attempt, .. } if *attempt > 1 => {
+                view(LinkView::Connecting, "Reconnecting", self.lost.clone(), false)
+            }
             SessionState::Connecting { .. } => view(LinkView::Connecting, "Connecting", String::new(), false),
-            SessionState::Reconnecting { reason, .. } => view(LinkView::Connecting, "Reconnecting", reason.clone(), false),
+            SessionState::Reconnecting { .. } => view(LinkView::Connecting, "Reconnecting", self.lost.clone(), false),
             _ if self.link.service == Service::Starting => view(LinkView::Connecting, "Connecting", String::new(), false),
             _ => match &self.problem {
                 Some(problem) => view(LinkView::Failed, "Not connected", problem.clone(), true),

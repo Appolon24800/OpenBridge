@@ -14,7 +14,7 @@ Layers (docs/protocol/handshake-sequence.md, message-catalog.md):
   snoop -> L2CAP (fragment reassembly) -> RFCOMM (UIH frames, DLCI 1..30)
         -> u32 big-endian length prefix -> ``MessagePiece`` -> ``RootMessage``
 
-Field numbers come from core/transport/src/main/proto/wearable.proto (microG's
+Field numbers come from docs/protocol/wearable.proto (microG's
 wearable.proto plus OpenBridge's additions). Fields that proto does not name are printed
 as ``fNN``. Stdlib only.
 
@@ -88,7 +88,7 @@ SYNC_FIELDS = {1: "received_seq", 2: "table", 3: "version"}
 # Google's DataBundle (com.google.android.gms.wearable.util.proto.DataBundle): what a DataMap looks
 # like inside a data item. A DataBundle is repeated Field {1: name, 2: TypedValue {1: Type, 2: Value}},
 # and the Value submessage has one field set, whose number is the type. Schema (read from the Galaxy
-# Watch6 Classic's WearServices.apk): core/transport/src/main/proto/databundle.proto.
+# Watch6 Classic's WearServices.apk): docs/protocol/databundle.proto.
 BRIDGER_ITEM_PREFIX = "bridger/stream_item"  # data_item()["path"] has no leading slash
 
 SNOOP_MAGIC = b"btsnoop\0"

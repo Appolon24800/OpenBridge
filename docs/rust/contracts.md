@@ -1,7 +1,7 @@
 # How the parts of the Rust app fit together
 
 OpenBridge is a Rust library, `libopenbridge.so`, and a thin Android shell in Kotlin. The rules, the
-protocol, the storage and the interface are in Rust. The shell only calls Android classes that have no
+protocol, the storage and the interface are in Rust. The shell only calls the Android classes that have no
 native interface: Bluetooth sockets, the notification listener, media sessions, Health Connect, the
 foreground service.
 

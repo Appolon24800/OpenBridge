@@ -102,7 +102,7 @@ export component AppWindow inherits Window {
     // 0 on home, 1 on a page: the shared axis.
     property <float> depth: App.screen == Screen.watch ? 0 : 1;
     animate depth { duration: Motion.reduced ? 0ms : Motion.medium-2; easing: Easing.standard; }
-    // The back key arrives only while something has the focus, so it returns here with each change.
+    // Keys arrive only while something has the focus, so it returns here with each change.
     property <Screen> current: App.screen;
     changed current => { keys.focus(); }
 
@@ -124,7 +124,8 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         focus-on-click: false;
         capture-key-pressed(event) => {
-            if (event.text == Key.Escape || event.text == Key.Back) {
+            // Android's back comes through Native.back. Taken here as well, one press would go back twice.
+            if (event.text == Key.Escape) {
                 if (Overlay.modal) { Overlay.dialog = DialogKind.none; return accept; }
                 if (App.can-go-back) { App.back(); return accept; }
             }

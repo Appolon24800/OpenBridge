@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Debug builds only. CHANGE_NETWORK_STATE: a normal (install-time) permission that satisfies the
-     Android 14+ prerequisite of the connectedDevice foreground-service type even when BLUETOOTH_CONNECT
-     was not granted. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-</manifest>

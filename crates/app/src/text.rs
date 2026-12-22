@@ -19,6 +19,7 @@ pub fn bytes(n: i64) -> String {
 }
 
 /// "4:05", "1:02:09".
+#[cfg(any(test, target_os = "android"))]
 pub fn duration(ms: i64) -> String {
     let s = ms.max(0) / 1000;
     match s / 3600 {

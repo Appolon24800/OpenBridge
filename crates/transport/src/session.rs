@@ -938,7 +938,8 @@ fn open_error(e: &io::Error) -> String {
     match e.kind() {
         TimedOut | ConnectionRefused | HostUnreachable | NetworkUnreachable => {}
         _ if e.to_string().contains(android) => {}
-        _ => return format!("The connection to the watch did not open ({e})."),
+        // The factory says it in words for a person.
+        _ => return e.to_string(),
     }
     "The watch did not answer. It may be off or out of range.".into()
 }
@@ -1129,9 +1130,6 @@ mod tests {
         let android = "read failed, socket might closed or timeout, read ret: -1";
         assert_eq!(open_error(&io::Error::other(android)), no_answer);
         assert_eq!(open_error(&io::ErrorKind::TimedOut.into()), no_answer);
-        assert_eq!(
-            open_error(&io::Error::other("odd")),
-            "The connection to the watch did not open (odd)."
-        );
+        assert_eq!(open_error(&io::Error::other("odd")), "odd");
     }
 }

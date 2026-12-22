@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Compose draws the UI; keep the first window frame in the system light or dark mode. -->
-    <style name="Theme.OpenBridge" parent="android:Theme.DeviceDefault.DayNight">
-        <item name="android:windowActionBar">false</item>
-        <item name="android:windowNoTitle">true</item>
-        <item name="android:windowBackground">@color/openbridge_window_background</item>
-    </style>
-</resources>

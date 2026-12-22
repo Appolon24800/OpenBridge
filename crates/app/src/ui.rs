@@ -15,7 +15,7 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Shar
 
 use crate::developer::{HandshakeText, IdentityText};
 use crate::engine::{Engine, Event, Page, Switch};
-use crate::platform::{Arg, Phone};
+use crate::platform::Phone;
 use crate::view::*;
 use crate::{text, theme};
 
@@ -177,7 +177,15 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
     let app = window.global::<App>();
     let weak = window.as_weak();
     macro_rules! on {
-        ($set:ident, |$($arg:ident),*| $event:expr) => { app.$set(move |$($arg),*| engine.send($event)); };
+        ($set:ident, || $event:expr) => {
+            app.$set(move || engine.send($event));
+        };
+        ($set:ident, |$arg:ident| $event:expr) => {
+            app.$set(move |$arg| engine.send($event));
+        };
+        ($set:ident, |$one:ident, $two:ident| $event:expr) => {
+            app.$set(move |$one, $two| engine.send($event));
+        };
     }
     let w = weak.clone();
     app.on_open(move |screen| {

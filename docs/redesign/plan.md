@@ -1,5 +1,21 @@
 # Phone app rebuild plan
 
+Status on 2026-12-22: version 0.4.0 is the app written again in Rust, with a Slint interface. The parts are
+described in [contracts.md](../rust/contracts.md). The Kotlin app this plan speaks of ends with commit
+`96957e7` (v0.3.2), and the file names below refer to it.
+
+| Screen | State in 0.4.0 |
+| --- | --- |
+| Watch (home) | The watch with its battery and one button, then one row for each feature. The bar of five tabs is gone: the rows open the pages. |
+| Set up a watch | Four steps, of which only the current one is open. Phone switching is behind one row. |
+| Notifications, Media, Internet, Health | Done |
+| Watch settings | Read only. The watch sends 58 settings that OpenBridge can name. Writing one back has no capture yet. |
+| About the watch | Name, model, software, battery and the number of apps, as far as the watch sent them |
+| Developer | Seven taps on the version |
+
+The interface has no accessibility tree on Android: Slint 1.19 does not offer one there, so TalkBack does not
+read it. The Kotlin app named its switches for TalkBack.
+
 Written 2026-11-29 at 02:05 Europe/Paris, after the user asked for "a full cleanup, simplification and
 redesign of the phone app, with all the features of the original wearable app". It is the reference for
 the rebuild. The feature inventory of the stock app is being written separately
