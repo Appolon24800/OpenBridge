@@ -22,8 +22,8 @@ use openbridge_media::player::Audio;
 use openbridge_media::{Action, Media, Phone as MediaPhone, Session as Player};
 use openbridge_proxy::{Event as RelayEvent, NetworkState, ProxyWatchdog, Relay};
 use openbridge_transport::{
-    ConnectOptions, CsvDump, Direction, HandshakeConfig, NodeIdentity, NodeIdentityStore, ReconnectPolicy, Router, RpcSequence,
-    SeqIdStore, Session, SessionConfig, SessionState,
+    ConnectOptions, CsvDump, Direction, HandshakeConfig, NodeIdentity, NodeIdentityStore, ReconnectPolicy, Router, RpcSequence, SeqIdStore,
+    Session, SessionConfig, SessionState,
 };
 
 use crate::adapters::{HealthConnect, Notifications, Players, WatchLink, Worker};
@@ -87,7 +87,12 @@ pub enum Event {
     MediaChanged,
     AudioChanged(bool),
     BondedChanged,
-    Heard { address: String, name: Option<String>, rssi: i32, record: Vec<u8> },
+    Heard {
+        address: String,
+        name: Option<String>,
+        rssi: i32,
+        record: Vec<u8>,
+    },
     ScanFailed(String),
     Gatt(String, Vec<u8>),
     HealthAnswered(i32),
@@ -113,7 +118,9 @@ pub enum Event {
     SetApp(String, bool),
     Media(Action),
     AllowHealth,
-    SyncHealth { everything: bool },
+    SyncHealth {
+        everything: bool,
+    },
     RemoveHealth,
     SaveIdentity(IdentityText),
     RegenerateNode,
@@ -167,8 +174,20 @@ fn switch_key(switch: Switch) -> (&'static str, bool) {
 impl Switches {
     fn load(settings: Arc<Settings>) -> Self {
         use Switch::*;
-        let all = [Notifications, Media, Internet, Health, HealthWrite, CompanionIdentity, PluginHandshake, FrameLog];
-        let on = all.map(switch_key).map(|(key, default)| (key, AtomicBool::new(settings.flag(key, default)))).into();
+        let all = [
+            Notifications,
+            Media,
+            Internet,
+            Health,
+            HealthWrite,
+            CompanionIdentity,
+            PluginHandshake,
+            FrameLog,
+        ];
+        let on = all
+            .map(switch_key)
+            .map(|(key, default)| (key, AtomicBool::new(settings.flag(key, default))))
+            .into();
         Self { settings, on }
     }
     fn get(&self, switch: Switch) -> bool {
@@ -197,6 +216,7 @@ pub struct Engine {
     rules: Arc<AppRules>,
     switches: Arc<Switches>,
     own_package: String,
+    phone: Phone,
 }
 
 impl Engine {
@@ -220,15 +240,32 @@ impl Engine {
             rules: rules.clone(),
             switches: switches.clone(),
             own_package: info.own_package.clone(),
+            phone: Phone(platform),
         });
-        let core = Core::new(Setup { phone: Phone(platform), files, databases, info, settings, switches, rules, events })?;
+        let core = Core::new(Setup {
+            phone: engine.phone.clone(),
+            files,
+            databases,
+            info,
+            settings,
+            switches,
+            rules,
+            events,
+        })?;
         let weak = Arc::downgrade(&engine);
-        std::thread::Builder::new().name("engine".into()).spawn(move || core.run(inbox, weak))?;
+        std::thread::Builder::new()
+            .name("engine".into())
+            .spawn(move || core.run(inbox, weak))?;
         Ok(engine)
     }
 
     pub fn send(&self, event: Event) {
         let _ = self.events.lock().unwrap().send(event);
+    }
+
+    /// The phone, for a page of the settings that the window opens.
+    pub fn phone(&self) -> &Phone {
+        &self.phone
     }
 
     /// The last thing to show.
@@ -242,7 +279,11 @@ impl Engine {
     }
 
     /// Android asks before it draws the images of a notification.
+    /// Every app that posts is remembered here, because one that is refused is not reported again.
     pub fn wants_notification(&self, package: &str, flags: i32, template: Option<&str>) -> bool {
+        if package != self.own_package {
+            self.rules.note_seen([package]);
+        }
         self.switches.get(Switch::Notifications) && wanted(package, flags, template, &self.own_package, &self.rules)
     }
 }
@@ -333,7 +374,16 @@ struct Core {
 
 impl Core {
     fn new(setup: Setup) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let Setup { phone, files, databases, info, settings, switches, rules, events } = setup;
+        let Setup {
+            phone,
+            files,
+            databases,
+            info,
+            settings,
+            switches,
+            rules,
+            events,
+        } = setup;
         let log = AppLog::default();
         let say = log.function();
         let clock = system_clock();
@@ -397,7 +447,10 @@ impl Core {
             changed: Arc::new(tell(|| Event::HealthChanged)),
             log: say.clone(),
         }));
-        let saved = settings.get(APP, "watch_info").and_then(|t| serde_json::from_str::<WatchInfo>(&t).ok()).unwrap_or_default();
+        let saved = settings
+            .get(APP, "watch_info")
+            .and_then(|t| serde_json::from_str::<WatchInfo>(&t).ok())
+            .unwrap_or_default();
         let observer = WatchObserver::new(saved, clock.clone(), tell(|| Event::WatchInfo));
 
         let health_on = on(Switch::Health);
@@ -423,7 +476,14 @@ impl Core {
         };
 
         // The order on the wire after a handshake.
-        let router = Router::new(vec![advertiser, opening, publisher.clone(), media.clone(), health.clone(), observer.clone()]);
+        let router = Router::new(vec![
+            advertiser,
+            opening,
+            publisher.clone(),
+            media.clone(),
+            health.clone(),
+            observer.clone(),
+        ]);
         let start = settings.clone();
         let states = Mutex::new(events.clone());
         let current = identity.clone();
@@ -447,7 +507,11 @@ impl Core {
             address,
         });
         *watch_address.lock().unwrap() = watch.as_ref().map(|w| w.address.clone());
-        let link = Link { wanted: settings.flag("connection_enabled", false), has_watch: watch.is_some(), ..Default::default() };
+        let link = Link {
+            wanted: settings.flag("connection_enabled", false),
+            has_watch: watch.is_some(),
+            ..Default::default()
+        };
         let mut core = Self {
             handshake: load_handshake(&settings),
             single_attempt: settings.flag("hs_single_attempt", false),
@@ -645,7 +709,12 @@ impl Core {
                 self.after(Timer::AudioPush, MEDIA_PAUSE);
             }
             Event::BondedChanged => self.load_bonded(),
-            Event::Heard { address, name, rssi, record } => {
+            Event::Heard {
+                address,
+                name,
+                rssi,
+                record,
+            } => {
                 self.devices.heard(address, name, rssi, &record, Instant::now());
                 self.expire_adverts();
             }
@@ -860,7 +929,10 @@ impl Core {
     fn start_session(&mut self) {
         let Some(watch) = &self.watch else { return };
         let link = WatchLink::new(self.phone.clone(), watch.address.clone(), self.log.clone());
-        let reconnect = ReconnectPolicy { max_attempts: self.single_attempt.then_some(1), ..Default::default() };
+        let reconnect = ReconnectPolicy {
+            max_attempts: self.single_attempt.then_some(1),
+            ..Default::default()
+        };
         let options = ConnectOptions {
             handshake: self.handshake.clone(),
             reconnect,
@@ -925,7 +997,10 @@ impl Core {
             self.say("Pair the watch first, then choose it from the paired devices");
             return;
         }
-        let watch = Watch { address: device.classic().to_uppercase(), name: device.label() };
+        let watch = Watch {
+            address: device.classic().to_uppercase(),
+            name: device.label(),
+        };
         self.set_watch(Some(watch));
     }
 
@@ -966,7 +1041,10 @@ impl Core {
             let network = self.network.clone();
             let state = move || {
                 let (network_type, metered) = network.lock().unwrap().unwrap_or((-1, false));
-                NetworkState { network_type: if network_type > 4 { -1 } else { network_type }, metered }
+                NetworkState {
+                    network_type: if network_type > 4 { -1 } else { network_type },
+                    metered,
+                }
             };
             // Each piece of traffic is an event. The engine hears of the first one after it looked.
             let noticed = Arc::new(AtomicBool::new(false));
@@ -980,9 +1058,16 @@ impl Core {
             });
             let listening = Mutex::new(self.events.clone());
             let bluetooth = self.permissions.bluetooth_on;
-            let internet = Internet::start(self.phone.clone(), watch.address.clone(), bluetooth, relay, noticed, move |result| {
-                let _ = listening.lock().unwrap().send(Event::Listening(result));
-            });
+            let internet = Internet::start(
+                self.phone.clone(),
+                watch.address.clone(),
+                bluetooth,
+                relay,
+                noticed,
+                move |result| {
+                    let _ = listening.lock().unwrap().send(Event::Listening(result));
+                },
+            );
             self.internet = Some(internet);
         } else if !run && self.internet.is_some() {
             self.save_bytes();
@@ -1039,7 +1124,8 @@ impl Core {
                 self.timers.remove(&Timer::Watchdog);
                 if self.watchdog.gave_up() && !self.told_gave_up {
                     self.told_gave_up = true;
-                    self.log.error("Internet: the watch does not attach. Turn its Bluetooth off and on, or restart it.");
+                    self.log
+                        .error("Internet: the watch does not attach. Turn its Bluetooth off and on, or restart it.");
                 }
             }
         }
@@ -1047,7 +1133,8 @@ impl Core {
 
     fn watchdog_due(&mut self) {
         if self.watchdog.take_bounce() {
-            self.log.error("Internet: the watch did not attach. Reconnecting, so that it starts its proxy again.");
+            self.log
+                .error("Internet: the watch did not attach. Reconnecting, so that it starts its proxy again.");
             self.session.bounce(BOUNCE_PAUSE);
         }
         self.arm_watchdog();
@@ -1130,7 +1217,11 @@ impl Core {
     fn sync_health(&mut self, everything: bool) {
         let since = if everything { 0 } else { self.importer.last_sync_time() };
         let asked = self.session.connection().is_some_and(|conn| self.health.request(&conn, since));
-        self.say(if asked { "The watch was asked for its data" } else { "Connect the watch first" });
+        self.say(if asked {
+            "The watch was asked for its data"
+        } else {
+            "Connect the watch first"
+        });
     }
 
     // ---- the apps of the notifications page
@@ -1154,9 +1245,15 @@ impl Core {
         }
         let installed: BTreeSet<&str> = apps.iter().map(|a| a.package.as_str()).collect();
         let known: Vec<String> = self.rules.seen_apps().into_iter().chain(self.rules.apps_off()).collect();
-        self.rules.forget(known.iter().map(String::as_str).filter(|p| !installed.contains(p)));
+        self.rules
+            .forget(known.iter().map(String::as_str).filter(|p| !installed.contains(p)));
         self.installed = Some(apps);
-        let missing: Vec<String> = self.app_rows().into_iter().map(|a| a.package).filter(|p| !self.icons.contains_key(p)).collect();
+        let missing: Vec<String> = self
+            .app_rows()
+            .into_iter()
+            .map(|a| a.package)
+            .filter(|p| !self.icons.contains_key(p))
+            .collect();
         let (phone, events) = (self.phone.clone(), self.events.clone());
         self.slow.run(move || {
             for some in missing.chunks(24) {
@@ -1401,7 +1498,11 @@ impl Core {
         let developer = self.page == Page::Developer;
         let (internet, internet_rows) = self.internet_view();
         let (health, health_state, health_records) = self.health_view();
-        let apps = if self.page == Page::Notifications { Arc::new(self.app_rows()) } else { previous.apps.clone() };
+        let apps = if self.page == Page::Notifications {
+            Arc::new(self.app_rows())
+        } else {
+            previous.apps.clone()
+        };
         let groups = |groups: Vec<openbridge_datalayer::watchinfo::Group>| {
             let rows = |rows: Vec<(&str, String)>| rows.into_iter().map(|(l, v)| (l.to_string(), v)).collect();
             groups.into_iter().map(|g| (g.title.to_string(), rows(g.rows))).collect()
@@ -1429,7 +1530,11 @@ impl Core {
             health_records,
             watch_settings: groups(self.observer.settings_groups()),
             about: groups(self.observer.about_groups()),
-            developer: if developer { self.developer_view() } else { previous.developer.clone() },
+            developer: if developer {
+                self.developer_view()
+            } else {
+                previous.developer.clone()
+            },
             log: if developer { self.log.lines() } else { Vec::new() },
             transfer_accounts: self.settings.get(APP, "last_transfer_accounts").unwrap_or_default(),
             toast: self.toast.clone(),
@@ -1492,7 +1597,11 @@ impl Core {
             }
             None => "Nothing playing".into(),
         };
-        ServiceView { enabled, line, attention: false }
+        ServiceView {
+            enabled,
+            line,
+            attention: false,
+        }
     }
 
     fn internet_view(&self) -> (ServiceView, Rows) {
@@ -1512,7 +1621,10 @@ impl Core {
         if let Some(internet) = &self.internet {
             rows.push(("Since connecting".into(), text::bytes(internet.relayed())));
         }
-        rows.push(("Phone network".into(), text::network(network).into()));
+        // Android reports it while the service runs.
+        if self.link.service == Service::Up && network.is_some() {
+            rows.push(("Phone network".into(), text::network(network).into()));
+        }
         (ServiceView { enabled, line, attention }, rows)
     }
 
@@ -1582,14 +1694,21 @@ impl Core {
 
     fn scanned(&self) -> Vec<DeviceView> {
         let all = self.scan_all;
-        self.devices.iter().filter(|d| all || d.bonded.is_some() || d.looks_like_a_watch()).map(|d| self.device_view(d, true)).collect()
+        self.devices
+            .iter()
+            .filter(|d| all || d.bonded.is_some() || d.looks_like_a_watch())
+            .map(|d| self.device_view(d, true))
+            .collect()
     }
 
     fn developer_view(&self) -> DeveloperView {
         let session = match &self.state {
             SessionState::Idle => "Idle".into(),
             SessionState::Connecting { attempt, handshake } => {
-                format!("Connecting, attempt {attempt}, {}", if *handshake { "waiting for the watch" } else { "opening the link" })
+                format!(
+                    "Connecting, attempt {attempt}, {}",
+                    if *handshake { "waiting for the watch" } else { "opening the link" }
+                )
             }
             SessionState::Connected { peer_node, .. } => format!("Connected to node {}", peer_node.as_deref().unwrap_or("?")),
             SessionState::Reconnecting { attempt, delay, reason } => {
@@ -1606,7 +1725,9 @@ impl Core {
             plugin_handshake: self.switches.get(Switch::PluginHandshake),
             phone_name: self.phone_name.lock().unwrap().clone(),
             frame_log: self.switches.get(Switch::FrameLog),
-            dump_file: file.and_then(|f| Some(f.file_name()?.to_string_lossy().into_owned())).unwrap_or_default(),
+            dump_file: file
+                .and_then(|f| Some(f.file_name()?.to_string_lossy().into_owned()))
+                .unwrap_or_default(),
             scanning: self.scanning,
             scan_error: self.scan_error.clone(),
             transfer: match self.transfer_now() {

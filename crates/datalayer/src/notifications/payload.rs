@@ -74,8 +74,9 @@ pub fn item_payload(c: &Content, revision: i64) -> Vec<u8> {
     w = match c.style {
         Style::Standard => w,
         Style::BigText => text(text(w, "big_text", &c.big_text), "big_title", &c.big_title),
-        Style::BigPicture => text(text(w, "big_title", &c.big_title), "summary", &c.summary)
-            .asset("big_picture", c.big_picture.as_ref().map(|_| images)),
+        Style::BigPicture => {
+            text(text(w, "big_title", &c.big_title), "summary", &c.summary).asset("big_picture", c.big_picture.as_ref().map(|_| images))
+        }
         Style::Inbox => {
             let html: Vec<_> = c.inbox_lines.iter().map(|l| l.html.clone()).collect();
             let raw: Vec<_> = c.inbox_lines.iter().map(|l| l.raw.as_deref().unwrap_or(&l.html)).collect();
@@ -96,20 +97,28 @@ pub fn item_payload(c: &Content, revision: i64) -> Vec<u8> {
             .boolean("progressIndeterminate", c.progress_indeterminate),
     };
     // Keys the watch reads and the plugin of the capture does not write.
-    let vibration = if c.vibration.is_empty() { DEFAULT_VIBRATION.into() } else { c.vibration.clone() };
+    let vibration = if c.vibration.is_empty() {
+        DEFAULT_VIBRATION.into()
+    } else {
+        c.vibration.clone()
+    };
     w.int("priority", c.priority)
         .boolean("uses_chronometer", c.chronometer)
         .boolean("chronometer_count_down", c.chronometer_down)
         .boolean("has_sound", c.sound.then_some(true))
         .longs("vibrate", (c.vibrate || c.sound).then_some(vibration))
-        .int("appIconDominantColor", (c.app_icon.is_some() && c.app_icon_color != 0).then_some(c.app_icon_color))
+        .int(
+            "appIconDominantColor",
+            (c.app_icon.is_some() && c.app_icon_color != 0).then_some(c.app_icon_color),
+        )
         .encode()
 }
 
 /// `<prefix>_html`, and `<prefix>_raw` when the text is plain.
 fn text(w: Writer, prefix: &str, value: &Option<Text>) -> Writer {
     let Some(value) = value else { return w };
-    w.string(&format!("{prefix}_html"), value.html.as_str()).string(&format!("{prefix}_raw"), value.raw.as_deref())
+    w.string(&format!("{prefix}_html"), value.html.as_str())
+        .string(&format!("{prefix}_raw"), value.raw.as_deref())
 }
 
 fn message(m: &super::content::Message) -> DataBundle {
@@ -216,7 +225,10 @@ mod tests {
             ..Default::default()
         };
         let b = payload(&all);
-        assert_eq!((b.asset("app_icon"), b.asset("icon"), b.asset("large_icon")), (Some(0), Some(1), Some(2)));
+        assert_eq!(
+            (b.asset("app_icon"), b.asset("icon"), b.asset("large_icon")),
+            (Some(0), Some(1), Some(2))
+        );
         assert_eq!(b.asset("big_picture"), None);
         assert_eq!(b.boolean("is_small_icon_vector_drawable"), Some(true));
         assert_eq!(b.int("appIconDominantColor"), Some(0xff0033));
@@ -225,12 +237,19 @@ mod tests {
         // An image that is not there leaves no gap.
         let two = Content { app_icon: None, ..all };
         let b = payload(&two);
-        assert_eq!((b.asset("app_icon"), b.asset("icon"), b.asset("large_icon")), (None, Some(0), Some(1)));
+        assert_eq!(
+            (b.asset("app_icon"), b.asset("icon"), b.asset("large_icon")),
+            (None, Some(0), Some(1))
+        );
         assert_eq!(b.int("appIconDominantColor"), None, "no color without an app icon");
         assert_eq!(assets(&two).len(), 2);
 
-        let picture =
-            Content { style: Style::BigPicture, app_icon: image(1), big_picture: image(4), ..Default::default() };
+        let picture = Content {
+            style: Style::BigPicture,
+            app_icon: image(1),
+            big_picture: image(4),
+            ..Default::default()
+        };
         assert_eq!(payload(&picture).asset("big_picture"), Some(1));
         assert_eq!(assets(&picture).iter().map(|i| i[0]).collect::<Vec<_>>(), [1, 4]);
     }
@@ -361,9 +380,16 @@ mod tests {
         for key in ["vibrate", "defaults", "has_sound", "content_intent_id"] {
             assert!(b.value(key).is_none(), "{key}");
         }
-        let sound = payload(&Content { sound: true, ..Default::default() });
+        let sound = payload(&Content {
+            sound: true,
+            ..Default::default()
+        });
         assert_eq!(sound.longs("vibrate").unwrap(), [0, 250]);
-        let own = payload(&Content { vibrate: true, vibration: vec![0, 10, 20], ..Default::default() });
+        let own = payload(&Content {
+            vibrate: true,
+            vibration: vec![0, 10, 20],
+            ..Default::default()
+        });
         assert_eq!(own.longs("vibrate").unwrap(), [0, 10, 20]);
     }
 
@@ -392,8 +418,12 @@ mod tests {
         assert_eq!(message.string("message_text_raw"), Some("hello"));
         assert_eq!(message.long("message_timestamp"), Some(99));
 
-        let progress =
-            payload(&Content { style: Style::Progress, progress: Some(20), progress_max: 100, ..Default::default() });
+        let progress = payload(&Content {
+            style: Style::Progress,
+            progress: Some(20),
+            progress_max: 100,
+            ..Default::default()
+        });
         assert_eq!(progress.int("notification_style"), Some(10));
         assert_eq!((progress.int("progress_int"), progress.int("progress_max")), (Some(20), Some(100)));
         assert_eq!(progress.float("progress"), Some(20.0));
@@ -410,7 +440,11 @@ mod tests {
         assert_eq!(inbox.strings("inbox_lines").unwrap(), ["one", "<b>two</b>"]);
         assert_eq!(inbox.string("big_title_raw"), Some("Two"));
 
-        let big = payload(&Content { style: Style::BigText, big_text: plain("long"), ..Default::default() });
+        let big = payload(&Content {
+            style: Style::BigText,
+            big_text: plain("long"),
+            ..Default::default()
+        });
         assert_eq!((big.int("notification_style"), big.string("big_text_raw")), (Some(3), Some("long")));
     }
 
@@ -427,12 +461,18 @@ mod tests {
             .boolean("is_wearable_action", false)
             .string("intent_id", "a1")
             .string(INVOCATION_ID, "1f")
-            .bundle("remote_input_results", Writer::new().bundle("reply", reply).bundle("other", styled).build())
+            .bundle(
+                "remote_input_results",
+                Writer::new().bundle("reply", reply).bundle("other", styled).build(),
+            )
             .encode();
         let request = parse_action(&body).unwrap();
         assert_eq!(request.path, path);
         assert_eq!(request.item.unwrap().key.as_deref(), Some("k"));
-        assert_eq!((request.intent_id.as_deref(), request.index, request.is_wearable), (Some("a1"), 1, false));
+        assert_eq!(
+            (request.intent_id.as_deref(), request.index, request.is_wearable),
+            (Some("a1"), 1, false)
+        );
         assert_eq!(request.inputs, [("reply".into(), "ok".into()), ("other".into(), "<b>x</b>".into())]);
 
         let result = DataBundle::decode(&action_result(request.invocation_id.as_deref(), true)[..]).unwrap();

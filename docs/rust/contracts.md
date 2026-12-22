@@ -74,6 +74,7 @@ All `@JvmStatic`, from any thread. An exception reaches Rust as an error, with
 fun startService(text: String); fun updateService(text: String); fun stopService()
 fun permissions(): String   // {nearby, scan, postNotifications, notificationAccess, bluetoothOn}
 fun phone(): String         // the same object as above, read again (the locale changes)
+fun look(): String          // {seed: 0xRRGGBB|absent before Android 12, dark, animations}
 fun timeZone(): String      // {id, rawOffset, offsetNow, offsetInTenDays, nextTransition} in ms; nextTransition null when none
 fun openRfcomm(address: String, uuid: String): Int // a handle; not connected yet
 fun connectRfcomm(handle: Int)                     // blocks; close(handle) from another thread ends it
@@ -105,7 +106,7 @@ fun appIcon(packageName: String, pixels: Int, format: String): ByteArray? // "pn
 fun installedApps(): String // [{package, label, launcher}]
 
 fun healthStatus(): String  // {provider: "available"|"update"|"missing", granted, needed, skinTemperature}
-fun healthInsert(records: String): String // {ids: [string|null]} null: refused; or {error}
+fun healthInsert(records: String): String // {ids: [string|null]} null: refused. With {error} too when it failed, and then ids has what went in
 fun healthDelete(type: String, ids: String): String // {} or {error}
 fun healthDeleteAll(): String // {} or {error}
 fun requestHealthPermissions(); fun openHealthSettings()

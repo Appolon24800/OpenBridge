@@ -275,12 +275,7 @@ impl Session {
     pub fn is_playing(&self) -> bool {
         matches!(
             self.state,
-            STATE_PLAYING
-                | STATE_BUFFERING
-                | STATE_FAST_FORWARDING
-                | STATE_REWINDING
-                | STATE_SKIPPING_TO_NEXT
-                | STATE_SKIPPING_TO_PREVIOUS
+            STATE_PLAYING | STATE_BUFFERING | STATE_FAST_FORWARDING | STATE_REWINDING | STATE_SKIPPING_TO_NEXT | STATE_SKIPPING_TO_PREVIOUS
         )
     }
 
@@ -377,7 +372,9 @@ impl VolumeScale {
     const STEPS: i32 = 15;
 
     pub fn new(phone_max: i32) -> Self {
-        Self { phone_max: phone_max.max(0) }
+        Self {
+            phone_max: phone_max.max(0),
+        }
     }
     /// The maximum the watch is told.
     pub fn wire_max(self) -> i32 {
@@ -403,11 +400,21 @@ mod tests {
     use super::*;
 
     fn custom(name: &str, action: &str) -> CustomAction {
-        CustomAction { name: name.into(), action: action.into(), show_on_wear: None }
+        CustomAction {
+            name: name.into(),
+            action: action.into(),
+            show_on_wear: None,
+        }
     }
 
     fn items(count: i64) -> Vec<QueueItem> {
-        (0..count).map(|id| QueueItem { id, title: format!("T{id}"), ..Default::default() }).collect()
+        (0..count)
+            .map(|id| QueueItem {
+                id,
+                title: format!("T{id}"),
+                ..Default::default()
+            })
+            .collect()
     }
 
     #[test]
@@ -424,7 +431,10 @@ mod tests {
         assert_eq!((first.token, first.position, first.duration, first.queue_id), (7, -1, -1, 12));
         assert_eq!((first.speed, first.playback_type, first.artist.as_str()), (1.5, 2, ""));
         assert!(first.reserve_previous && !first.reserve_next);
-        assert_eq!(first.custom.iter().map(|c| c.show_on_wear).collect::<Vec<_>>(), [Some(true), Some(false), None]);
+        assert_eq!(
+            first.custom.iter().map(|c| c.show_on_wear).collect::<Vec<_>>(),
+            [Some(true), Some(false), None]
+        );
         assert_eq!((first.queue[0].id, first.queue[0].uri.as_str()), (12, "song://1"));
         assert_eq!(sessions[1], Session::default());
 
@@ -439,7 +449,10 @@ mod tests {
     #[test]
     fn commands_cross_to_the_shell_by_name_and_value() {
         assert_eq!((Command::Play.name(), Command::Play.value()), ("play", None));
-        assert_eq!((Command::Seek(90_000).name(), Command::Seek(90_000).value()), ("seek", Some("90000".into())));
+        assert_eq!(
+            (Command::Seek(90_000).name(), Command::Seek(90_000).value()),
+            ("seek", Some("90000".into()))
+        );
         assert_eq!(Command::Custom("like".into()).value(), Some("like".into()));
     }
 
@@ -453,22 +466,46 @@ mod tests {
                 updated,
                 ..Default::default()
             };
-            shown_first(vec![session("youtube", youtube), session("resonus", resonus)]).remove(0).package
+            shown_first(vec![session("youtube", youtube), session("resonus", resonus)])
+                .remove(0)
+                .package
         };
-        assert_eq!(order((STATE_PAUSED, 10), (STATE_PAUSED, 20)), "resonus", "none plays: the last change");
+        assert_eq!(
+            order((STATE_PAUSED, 10), (STATE_PAUSED, 20)),
+            "resonus",
+            "none plays: the last change"
+        );
         assert_eq!(order((STATE_PLAYING, 30), (STATE_PAUSED, 40)), "youtube", "the one that plays");
-        assert_eq!(order((STATE_PLAYING, 30), (STATE_PLAYING, 50)), "resonus", "both play: the last change");
-        assert_eq!(order((STATE_PAUSED, 0), (STATE_PAUSED, 0)), "youtube", "nothing changed: Android's order");
+        assert_eq!(
+            order((STATE_PLAYING, 30), (STATE_PLAYING, 50)),
+            "resonus",
+            "both play: the last change"
+        );
+        assert_eq!(
+            order((STATE_PAUSED, 0), (STATE_PAUSED, 0)),
+            "youtube",
+            "nothing changed: Android's order"
+        );
         assert!(shown_first(Vec::new()).is_empty());
 
-        let state = |state| Session { state, ..Default::default() }.is_playing();
+        let state = |state| {
+            Session {
+                state,
+                ..Default::default()
+            }
+            .is_playing()
+        };
         assert!(state(STATE_PLAYING) && state(STATE_BUFFERING));
         assert!(!state(STATE_PAUSED) && !state(STATE_NONE));
     }
 
     #[test]
     fn the_others_keep_their_order_and_an_app_appears_once() {
-        let session = |package: &str, updated| Session { package: package.into(), updated, ..Default::default() };
+        let session = |package: &str, updated| Session {
+            package: package.into(),
+            updated,
+            ..Default::default()
+        };
         let sessions = shown_first(vec![session("a", 1), session("b", 2), session("c", 1), session("c", 9)]);
         let order: Vec<_> = sessions.iter().map(|s| (s.package.as_str(), s.updated)).collect();
         assert_eq!(order, [("c", 9), ("a", 1), ("b", 2)]);
@@ -499,7 +536,11 @@ mod tests {
 
     #[test]
     fn a_long_queue_is_cut_to_a_window_around_the_current_item() {
-        let mut session = Session { queue: items(1000), queue_id: 900, ..Default::default() };
+        let mut session = Session {
+            queue: items(1000),
+            queue_id: 900,
+            ..Default::default()
+        };
         let (index, window) = session.queue_window(100).unwrap();
         assert_eq!((index, window.len(), window[0].id), (50, 100, 850));
 

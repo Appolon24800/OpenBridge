@@ -33,10 +33,7 @@ const IMPORTANCE_DEFAULT: i32 = 3;
 /// from the media bridge.
 pub fn wanted(package: &str, flags: i32, template: Option<&str>, own_package: &str, rules: &AppRules) -> bool {
     let media = template.is_some_and(|t| t.ends_with("MediaStyle") || t.contains("MediaCustomViewStyle"));
-    package != own_package
-        && flags & (ONGOING_EVENT | FOREGROUND_SERVICE | LOCAL_ONLY) == 0
-        && !media
-        && rules.allows(package)
+    package != own_package && flags & (ONGOING_EVENT | FOREGROUND_SERVICE | LOCAL_ONLY) == 0 && !media && rules.allows(package)
 }
 
 /// A notification as the shell reports it. A removal has only the first four members.
@@ -103,11 +100,11 @@ struct RawText {
 impl RawText {
     fn text(&self) -> Option<Text> {
         let filled = |t: &&String| !t.is_empty();
-        self.html.as_ref().filter(filled).map(|t| Text::styled(t)).or(self
-            .plain
+        self.html
             .as_ref()
             .filter(filled)
-            .map(|t| Text::plain(t)))
+            .map(|t| Text::styled(t))
+            .or(self.plain.as_ref().filter(filled).map(|t| Text::plain(t)))
     }
 }
 
@@ -274,8 +271,14 @@ impl Notification {
     }
 
     fn targets(&self) -> Targets {
-        let target = |a: &RawAction| ActionTarget { intent: a.intent, inputs: !a.inputs.is_empty() };
-        Targets { content_intent: self.content_intent, actions: self.actions.iter().map(target).collect() }
+        let target = |a: &RawAction| ActionTarget {
+            intent: a.intent,
+            inputs: !a.inputs.is_empty(),
+        };
+        Targets {
+            content_intent: self.content_intent,
+            actions: self.actions.iter().map(target).collect(),
+        }
     }
 }
 
@@ -311,7 +314,8 @@ impl Source {
     /// keeps the actions of these only.
     pub fn listener_connected(&self, json: &str, images: &[Image]) -> Result<Vec<String>, serde_json::Error> {
         let all = parse_all(json)?;
-        self.rules.note_seen(all.iter().map(|n| n.package.as_str()).filter(|p| *p != self.own_package));
+        self.rules
+            .note_seen(all.iter().map(|n| n.package.as_str()).filter(|p| *p != self.own_package));
         if !(self.enabled)() {
             return Ok(vec![]);
         }
@@ -357,7 +361,12 @@ impl Source {
 impl RawMessage {
     fn message(&self) -> Option<Message> {
         let text = Some(self.text.text()?);
-        Some(Message { sender: self.sender.text(), sender_key: self.sender_key.clone(), text, time: self.time })
+        Some(Message {
+            sender: self.sender.text(),
+            sender_key: self.sender_key.clone(),
+            text,
+            time: self.time,
+        })
     }
 }
 
@@ -427,9 +436,12 @@ mod tests {
     fn some_notifications_stay_on_the_phone() {
         let rules = AppRules::new(Arc::new(MemoryStore::default()));
         rules.set_allowed("org.example.off", false);
-        let wanted =
-            |package: &str, flags, template: Option<&str>| wanted(package, flags, template, "org.openbridge", &rules);
-        assert!(wanted("org.example", 0x10 | GROUP_SUMMARY | ONLY_ALERT_ONCE, Some(&style("BigTextStyle"))));
+        let wanted = |package: &str, flags, template: Option<&str>| wanted(package, flags, template, "org.openbridge", &rules);
+        assert!(wanted(
+            "org.example",
+            0x10 | GROUP_SUMMARY | ONLY_ALERT_ONCE,
+            Some(&style("BigTextStyle"))
+        ));
         assert!(!wanted("org.openbridge", 0, None));
         assert!(!wanted("org.example.off", 0, None));
         for flag in [ONGOING_EVENT, FOREGROUND_SERVICE, LOCAL_ONLY] {
@@ -449,7 +461,11 @@ mod tests {
         assert_eq!((chat.style, chat.messages.len(), chat.big_text), (Style::Messaging, 1, None));
         assert_eq!(chat.messages[0].sender, Some(Text::plain("Ann")));
         let picture_only = json!([{"sender": {"plain": "Ann"}, "text": null, "time": 1}]);
-        assert_eq!(content(json!({"messages": picture_only})).style, Style::Standard, "a message without a text");
+        assert_eq!(
+            content(json!({"messages": picture_only})).style,
+            Style::Standard,
+            "a message without a text"
+        );
 
         let big = content(json!({"template": big_text, "bigText": {"html": "<b>long</b>"}}));
         assert_eq!((big.style, big.big_text), (Style::BigText, Some(Text::styled("<b>long</b>"))));
@@ -459,11 +475,17 @@ mod tests {
         assert_eq!(content(json!({"template": style("BigPictureStyle")})).style, Style::BigPicture);
 
         let progress = content(json!({"progress": 20, "progressMax": 100}));
-        assert_eq!((progress.style, progress.progress, progress.progress_max), (Style::Progress, Some(20), 100));
+        assert_eq!(
+            (progress.style, progress.progress, progress.progress_max),
+            (Style::Progress, Some(20), 100)
+        );
         let endless = content(json!({"progressIndeterminate": true}));
         assert_eq!((endless.style, endless.progress), (Style::Progress, None));
         let standard = content(json!({"bigText": {"plain": "long"}}));
-        assert_eq!((standard.style, standard.big_text, standard.big_title), (Style::Standard, None, None));
+        assert_eq!(
+            (standard.style, standard.big_text, standard.big_title),
+            (Style::Standard, None, None)
+        );
     }
 
     #[test]
@@ -513,13 +535,29 @@ mod tests {
         }));
         let images: Vec<Image> = [b"small", b"app  ", b"photo"].map(|i| Image::from(&i[..])).into();
         let item = item(&n, &images, "a1b2c3d4", "Example");
-        assert_eq!(item.path, "/bridger/stream_item:a1b2c3d4:org.example:7:t~3A1:0~7Corg.example~7C7~7Cnull~7C10123");
-        assert_eq!(item.assets, [images[1].clone(), images[0].clone()], "no picture without the picture style");
+        assert_eq!(
+            item.path,
+            "/bridger/stream_item:a1b2c3d4:org.example:7:t~3A1:0~7Corg.example~7C7~7Cnull~7C10123"
+        );
+        assert_eq!(
+            item.assets,
+            [images[1].clone(), images[0].clone()],
+            "no picture without the picture style"
+        );
         let b = DataBundle::decode(&item.payload[..]).unwrap();
-        assert_eq!((b.asset("app_icon"), b.asset("icon"), b.asset("large_icon")), (Some(0), Some(1), None));
+        assert_eq!(
+            (b.asset("app_icon"), b.asset("icon"), b.asset("large_icon")),
+            (Some(0), Some(1), None)
+        );
         assert_eq!(b.int("appIconDominantColor"), Some(0xff0033));
         assert_eq!((b.long("revision"), b.string("app_name")), (Some(10), Some("Example")));
-        let targets = Targets { content_intent: true, actions: vec![ActionTarget { intent: true, inputs: true }] };
+        let targets = Targets {
+            content_intent: true,
+            actions: vec![ActionTarget {
+                intent: true,
+                inputs: true,
+            }],
+        };
         assert_eq!(item.targets, targets);
     }
 
@@ -539,7 +577,11 @@ mod tests {
     #[test]
     fn the_dominant_color_is_the_most_frequent_opaque_one() {
         let (red, near_red, blue, clear) = (0xffff0000, 0xfff80408, 0xff0000ff, 0x000000ff);
-        assert_eq!(dominant_color([red, near_red, blue, clear, clear]), 0xff0000, "shades count together");
+        assert_eq!(
+            dominant_color([red, near_red, blue, clear, clear]),
+            0xff0000,
+            "shades count together"
+        );
         assert_eq!(dominant_color([blue, blue, red]), 0x0000ff);
         assert_eq!(dominant_color([0xffffffff]), 0xffffff);
         assert_eq!(dominant_color([clear, clear]), 0);

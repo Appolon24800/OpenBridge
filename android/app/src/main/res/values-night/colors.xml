@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="openbridge_window_background">#1C1B1F</color>
+    <color name="openbridge_accent">#D0BCFF</color>
+    <color name="openbridge_text">#E6E1E5</color>
+</resources>

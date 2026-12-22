@@ -47,7 +47,11 @@ impl AppLog {
         if state.lines.len() == LINES {
             state.lines.pop_front();
         }
-        state.lines.push_back(Line { time, text: text.into(), error });
+        state.lines.push_back(Line {
+            time,
+            text: text.into(),
+            error,
+        });
     }
 
     pub fn info(&self, text: &str) {
@@ -63,9 +67,9 @@ impl AppLog {
         state.lines.clear();
     }
 
-    /// The newest line first.
+    /// The oldest line first.
     pub fn lines(&self) -> Vec<Line> {
-        self.0.lock().unwrap().lines.iter().rev().cloned().collect()
+        self.0.lock().unwrap().lines.iter().cloned().collect()
     }
 
     pub fn function(&self) -> LogFn {

@@ -115,7 +115,8 @@ impl WatchInfo {
                 set(&mut self.wear_os, "wearos");
                 set(&mut self.play_services, "googlePlayServices");
                 // "26.45.31 (240300-1020418964)": the rest names the build.
-                self.play_services.truncate(self.play_services.find(' ').unwrap_or(self.play_services.len()));
+                self.play_services
+                    .truncate(self.play_services.find(' ').unwrap_or(self.play_services.len()));
             }
             // The data of this one is JSON in a string.
             (BATTERY_STF, Some("stf_battery_rsp")) => {
@@ -135,7 +136,13 @@ impl WatchInfo {
             } else if let Ok(app) = InstalledApp::decode(data) {
                 let known = self.apps.remove(package).unwrap_or_default().label;
                 let label = Some(app.label().to_string()).filter(|l| !l.is_empty()).unwrap_or(known);
-                self.apps.insert(package.into(), App { label, launcher: app.launcher() });
+                self.apps.insert(
+                    package.into(),
+                    App {
+                        label,
+                        launcher: app.launcher(),
+                    },
+                );
             }
         } else if let Some(package) = path.strip_prefix("/friendlyappnames/") {
             // Plain text, for the apps with notifications. The app list has a label for nearly all of them.
@@ -144,7 +151,11 @@ impl WatchInfo {
                 app.label = String::from_utf8_lossy(data).into_owned();
             }
         } else if let Some(key) = settings::short_path(path, &self.node) {
-            let value = if item.deleted() { None } else { settings::read(key.starts_with("wear/"), data) };
+            let value = if item.deleted() {
+                None
+            } else {
+                settings::read(key.starts_with("wear/"), data)
+            };
             match value {
                 Some(value) => self.settings.insert(key, value),
                 None => self.settings.remove(&key),
@@ -198,7 +209,11 @@ impl WatchObserver {
     /// `saved` is the last [`snapshot`](Self::snapshot). `on_change` runs on the connection's reader
     /// thread after each change, many times during a first sync: gather the calls before a slow step.
     pub fn new(saved: WatchInfo, clock: Clock, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { info: Mutex::new(saved), clock, on_change: Box::new(on_change) })
+        Arc::new(Self {
+            info: Mutex::new(saved),
+            clock,
+            on_change: Box::new(on_change),
+        })
     }
 
     /// Forgets what it knows: another watch was chosen.
@@ -239,7 +254,10 @@ impl Listener for WatchObserver {
     fn on_handshake(&self, _conn: &Conn, remote: &Connect) {
         self.update(|info| {
             if info.node != remote.id() {
-                *info = WatchInfo { node: remote.id().into(), ..Default::default() };
+                *info = WatchInfo {
+                    node: remote.id().into(),
+                    ..Default::default()
+                };
             }
             if !remote.name().is_empty() {
                 info.name = remote.name().into();
@@ -293,12 +311,14 @@ fn plain_value(typed: &TypedValue) -> Option<Value> {
         .or(v.value_boolean.map(Value::from))
         .or(v.value_int.map(Value::from))
         .or(v.value_long.map(Value::from))
-        .or_else(|| match (&v.value_array_list[..], &v.value_string_array[..], &v.value_long_array[..]) {
-            ([], [], []) => None,
-            ([], [], longs) => Some(longs.into()),
-            ([], strings, _) => Some(strings.into()),
-            (list, _, _) => Some(list.iter().filter_map(plain_value).collect()),
-        })
+        .or_else(
+            || match (&v.value_array_list[..], &v.value_string_array[..], &v.value_long_array[..]) {
+                ([], [], []) => None,
+                ([], [], longs) => Some(longs.into()),
+                ([], strings, _) => Some(strings.into()),
+                (list, _, _) => Some(list.iter().filter_map(plain_value).collect()),
+            },
+        )
 }
 
 #[cfg(test)]

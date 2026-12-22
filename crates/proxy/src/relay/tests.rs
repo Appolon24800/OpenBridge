@@ -10,7 +10,10 @@ use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::Instant;
 
-const WIFI: NetworkState = NetworkState { network_type: 1, metered: false };
+const WIFI: NetworkState = NetworkState {
+    network_type: 1,
+    metered: false,
+};
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The watch's end of a session.
@@ -30,7 +33,10 @@ impl Watch {
     }
 
     fn write(&mut self, stream: u32, payload: &[u8]) {
-        self.send(Message::TcpWrite { stream, payload: payload.into() });
+        self.send(Message::TcpWrite {
+            stream,
+            payload: payload.into(),
+        });
     }
 
     /// The next message, or `None` at the end of the stream.
@@ -115,7 +121,11 @@ fn setup_with(limits: Limits, network: impl Fn() -> NetworkState + Send + Sync +
     let relay = Relay::with_limits(limits, network, move |event| {
         let _ = sender.lock().unwrap().send(event);
     });
-    Setup { relay, events, threads: Arc::new(()) }
+    Setup {
+        relay,
+        events,
+        threads: Arc::new(()),
+    }
 }
 
 fn setup() -> Setup {
@@ -127,7 +137,10 @@ impl Setup {
         let (watch, phone) = UnixStream::pair().unwrap();
         watch.set_read_timeout(Some(PATIENCE)).unwrap();
         watch.set_write_timeout(Some(PATIENCE)).unwrap();
-        let half = || Half { stream: phone.try_clone().unwrap(), _alive: self.threads.clone() };
+        let half = || Half {
+            stream: phone.try_clone().unwrap(),
+            _alive: self.threads.clone(),
+        };
         let (reader, writer) = (Box::new(half()), Box::new(half()));
         let peer = Peer {
             reader,
@@ -136,7 +149,14 @@ impl Setup {
                 let _ = phone.shutdown(Shutdown::Both);
             }),
         };
-        (Watch { stream: watch, decoder: Decoder::new(), waiting: VecDeque::new() }, peer)
+        (
+            Watch {
+                stream: watch,
+                decoder: Decoder::new(),
+                waiting: VecDeque::new(),
+            },
+            peer,
+        )
     }
 
     fn attach(&self, legacy_flow: bool) -> Watch {
@@ -207,7 +227,9 @@ fn download_server(total: usize) -> SocketAddrV4 {
         let chunk = [1; 64 * 1024];
         let mut left = total;
         while left > 0 {
-            let Ok(count) = socket.write(&chunk[..left.min(chunk.len())]) else { return };
+            let Ok(count) = socket.write(&chunk[..left.min(chunk.len())]) else {
+                return;
+            };
             left -= count;
         }
     })
@@ -255,7 +277,10 @@ fn tcp_echo_round_trip_and_close() {
     watch.write(7, b"hello");
     let two = watch.next_n(2);
     assert!(two.contains(&Message::Ack { stream: 7 }));
-    assert!(two.contains(&Message::TcpWrite { stream: 7, payload: b"hello".into() }));
+    assert!(two.contains(&Message::TcpWrite {
+        stream: 7,
+        payload: b"hello".into()
+    }));
     watch.send(Message::TcpClose { stream: 7 });
     assert_eq!(watch.next(), Message::TcpClose { stream: 7 });
     watch.send(Message::TcpClose { stream: 7 });
@@ -269,14 +294,22 @@ fn tcp_echo_round_trip_and_close() {
 
 #[test]
 fn a_legacy_session_starts_with_the_network_state_and_sleeps_while_idle() {
-    let setup = setup_with(Limits::default(), || NetworkState { network_type: 0, metered: true });
+    let setup = setup_with(Limits::default(), || NetworkState {
+        network_type: 0,
+        metered: true,
+    });
     let mut watch = setup.attach(true);
     let mut first = [0; 6];
     watch.stream.read_exact(&mut first).unwrap();
     assert_eq!(first, [0x0b, 0, 0, 0, 0, 1]);
     // An open connection and a finished DNS query cost nothing either.
     watch.open(1, echo_server());
-    watch.send(Message::UdpV2 { src: source(1), dst: dns_server(), x: 0, payload: b"q".into() });
+    watch.send(Message::UdpV2 {
+        src: source(1),
+        dst: dns_server(),
+        x: 0,
+        payload: b"q".into(),
+    });
     assert!(matches!(watch.next(), Message::UdpV2 { .. }));
     setup.assert_sleeps();
     assert_eq!(watch.until_ping(7), []);
@@ -289,7 +322,10 @@ fn a_legacy_session_starts_with_the_network_state_and_sleeps_while_idle() {
 fn udp_round_trip() {
     let setup = setup();
     let mut watch = setup.watch();
-    let ping = Message::Udp { addr: dns_server(), payload: b"ping".into() };
+    let ping = Message::Udp {
+        addr: dns_server(),
+        payload: b"ping".into(),
+    };
     watch.send(ping.clone());
     assert_eq!(watch.next(), ping);
 }
@@ -301,21 +337,41 @@ fn a_datagram_that_cannot_leave_is_answered_with_a_failure() {
     // The system refuses a datagram of this size.
     let payload = vec![1; 65_520];
     let (addr, src) = (dns_server(), source(4));
-    watch.send(Message::Udp { addr, payload: payload.clone() });
-    assert_eq!(watch.next(), Message::UdpFailure { addr, payload: payload.clone() });
-    watch.send(Message::UdpV2 { src, dst: addr, x: 3, payload: payload.clone() });
+    watch.send(Message::Udp {
+        addr,
+        payload: payload.clone(),
+    });
+    assert_eq!(
+        watch.next(),
+        Message::UdpFailure {
+            addr,
+            payload: payload.clone()
+        }
+    );
+    watch.send(Message::UdpV2 {
+        src,
+        dst: addr,
+        x: 3,
+        payload: payload.clone(),
+    });
     assert_eq!(watch.next(), Message::UdpV2Failure { src, dst: addr, payload });
 }
 
 #[test]
 fn an_idle_udp_flow_expires() {
-    let limits = Limits { udp_idle: Duration::from_millis(500), ..Limits::default() };
+    let limits = Limits {
+        udp_idle: Duration::from_millis(500),
+        ..Limits::default()
+    };
     let setup = setup_with(limits, || WIFI);
     let mut watch = setup.watch();
     let server = UdpSocket::bind("127.0.0.1:0").unwrap();
     server.set_read_timeout(Some(PATIENCE)).unwrap();
     let mut ask = || {
-        watch.send(Message::Udp { addr: v4(server.local_addr().unwrap()), payload: vec![1] });
+        watch.send(Message::Udp {
+            addr: v4(server.local_addr().unwrap()),
+            payload: vec![1],
+        });
         server.recv_from(&mut [0; 8]).unwrap().1
     };
     let first = ask();
@@ -370,10 +426,18 @@ fn many_dns_queries_and_open_streams_do_not_stall_the_session() {
         watch.write(stream, &[stream as u8]);
         let two = watch.next_n(2);
         assert!(two.contains(&Message::Ack { stream }));
-        assert!(two.contains(&Message::TcpWrite { stream, payload: vec![stream as u8] }));
+        assert!(two.contains(&Message::TcpWrite {
+            stream,
+            payload: vec![stream as u8]
+        }));
     }
     for port in 40_000..40_020 {
-        let query = Message::UdpV2 { src: source(port), dst: dns, x: 5, payload: port.to_be_bytes().into() };
+        let query = Message::UdpV2 {
+            src: source(port),
+            dst: dns,
+            x: 5,
+            payload: port.to_be_bytes().into(),
+        };
         watch.send(query.clone());
         assert_eq!(watch.next(), query);
     }
@@ -389,11 +453,18 @@ fn a_hundred_parallel_dns_queries_are_answered() {
         let ports = || (0..100).map(|n| 40_000 + u16::from(round) * 100 + n);
         let start = Instant::now();
         for port in ports() {
-            watch.send(Message::UdpV2 { src: source(port), dst: dns, x: 0, payload: port.to_be_bytes().into() });
+            watch.send(Message::UdpV2 {
+                src: source(port),
+                dst: dns,
+                x: 0,
+                payload: port.to_be_bytes().into(),
+            });
         }
         let mut answered = BTreeSet::new();
         for message in watch.next_n(100) {
-            let Message::UdpV2 { src, payload, .. } = message else { panic!("{message:?}") };
+            let Message::UdpV2 { src, payload, .. } = message else {
+                panic!("{message:?}")
+            };
             assert_eq!(payload, src.port().to_be_bytes());
             answered.insert(src.port());
         }
@@ -404,7 +475,10 @@ fn a_hundred_parallel_dns_queries_are_answered() {
 
 #[test]
 fn a_server_that_never_accepts_does_not_hold_back_other_streams() {
-    let limits = Limits { connect: Duration::from_millis(700), ..Limits::default() };
+    let limits = Limits {
+        connect: Duration::from_millis(700),
+        ..Limits::default()
+    };
     let setup = setup_with(limits, || WIFI);
     let (silent, _keep) = silent_server();
     let mut watch = setup.watch();
@@ -415,7 +489,10 @@ fn a_server_that_never_accepts_does_not_hold_back_other_streams() {
     watch.write(2, b"hi");
     let two = watch.next_n(2);
     assert!(two.contains(&Message::Ack { stream: 2 }));
-    assert!(two.contains(&Message::TcpWrite { stream: 2, payload: b"hi".into() }));
+    assert!(two.contains(&Message::TcpWrite {
+        stream: 2,
+        payload: b"hi".into()
+    }));
     assert!(start.elapsed() < limits.connect, "the other stream did not wait for the timeout");
     assert_eq!(watch.next(), Message::TcpClose { stream: 1 });
     assert!(start.elapsed() >= limits.connect);
@@ -441,12 +518,24 @@ fn a_server_that_reads_nothing_costs_only_its_own_stream() {
     assert!(closed && acks > 0);
     watch.write(2, b"hi");
     let two = watch.next_n(2);
-    assert!(two.contains(&Message::TcpWrite { stream: 2, payload: b"hi".into() }), "{two:?}");
+    assert!(
+        two.contains(&Message::TcpWrite {
+            stream: 2,
+            payload: b"hi".into()
+        }),
+        "{two:?}"
+    );
 }
 
 #[test]
 fn a_refused_open_is_closed_on_the_watch() {
-    let setup = setup_with(Limits { flows: 1, ..Limits::default() }, || WIFI);
+    let setup = setup_with(
+        Limits {
+            flows: 1,
+            ..Limits::default()
+        },
+        || WIFI,
+    );
     let echo = echo_server();
     let mut watch = setup.watch();
     watch.open(1, echo);
@@ -467,11 +556,19 @@ fn unanswered_dns_queries_make_way_for_a_new_connection() {
     let mut watch = setup.watch();
     for port in 1..=200 {
         let dst = v4(deaf.local_addr().unwrap());
-        watch.send(Message::UdpV2 { src: source(port), dst, x: 0, payload: vec![1] });
+        watch.send(Message::UdpV2 {
+            src: source(port),
+            dst,
+            x: 0,
+            payload: vec![1],
+        });
     }
     watch.open(1, echo_server());
     watch.write(1, b"hi");
-    assert!(watch.next_n(2).contains(&Message::TcpWrite { stream: 1, payload: b"hi".into() }));
+    assert!(watch.next_n(2).contains(&Message::TcpWrite {
+        stream: 1,
+        payload: b"hi".into()
+    }));
 }
 
 #[test]
@@ -501,7 +598,10 @@ fn a_callback_that_panics_ends_its_session() {
 
 #[test]
 fn a_change_of_the_phone_network_reaches_the_watch() {
-    let network = Arc::new(Mutex::new(NetworkState { network_type: -1, metered: false }));
+    let network = Arc::new(Mutex::new(NetworkState {
+        network_type: -1,
+        metered: false,
+    }));
     let current = network.clone();
     let setup = setup_with(Limits::default(), move || *current.lock().unwrap());
     let mut watch = setup.watch();
@@ -509,7 +609,10 @@ fn a_change_of_the_phone_network_reaches_the_watch() {
     assert_eq!(watch.until_ping(1), [], "nothing before the handshake");
     watch.send(Message::HandshakeStart { a: 1, body: vec![] });
     watch.send(Message::HandshakeDone { a: 0, body: vec![] });
-    let offline = Message::ActiveNetwork(NetworkState { network_type: -1, metered: false });
+    let offline = Message::ActiveNetwork(NetworkState {
+        network_type: -1,
+        metered: false,
+    });
     assert_eq!(watch.next_n(2), [Message::handshake_ack(), offline]);
 
     setup.relay.network_changed();
@@ -530,7 +633,10 @@ fn a_slow_watch_gets_a_large_download_whole_and_dns_passes_it() {
     // Every buffer up to the server fills while the watch reads nothing, and then the loop sleeps.
     setup.assert_sleeps();
     let before = setup.relay.relayed_bytes();
-    watch.send(Message::Udp { addr: dns_server(), payload: b"q".into() });
+    watch.send(Message::Udp {
+        addr: dns_server(),
+        payload: b"q".into(),
+    });
     let deadline = Instant::now() + PATIENCE;
     while setup.relay.relayed_bytes() < before + 2 {
         assert!(Instant::now() < deadline, "the query was not relayed");
@@ -563,7 +669,10 @@ fn a_slow_watch_gets_a_large_download_whole_and_dns_passes_it() {
 fn a_pull_request_is_answered_up_to_the_limit_only() {
     let setup = setup();
     let mut watch = setup.watch();
-    watch.send(Message::PullRequest { id: 4, bytes: 100 * 1024 * 1024 });
+    watch.send(Message::PullRequest {
+        id: 4,
+        bytes: 100 * 1024 * 1024,
+    });
     // The probe does not hold back the session: the ping passes it.
     let mut pulled = 0;
     let mut add = |message| match message {
@@ -639,9 +748,12 @@ fn a_reused_stream_id_belongs_to_the_new_stream() {
     let mut watch = setup.watch();
     watch.open(1, tcp_server(|mut socket| while socket.write_all(&[1; 1024]).is_ok() {}));
     thread::sleep(Duration::from_millis(100));
-    watch.open(1, tcp_server(|mut socket| {
-        let _ = socket.write_all(b"\x02new");
-    }));
+    watch.open(
+        1,
+        tcp_server(|mut socket| {
+            let _ = socket.write_all(b"\x02new");
+        }),
+    );
     // Bluetooth already holds some of the old stream. After the new one starts, nothing of it follows.
     let data = watch.read_to_close(1);
     let new = data.iter().position(|byte| *byte == 2).expect("the new stream arrives");
@@ -659,7 +771,12 @@ fn close_ends_a_busy_session_and_refuses_new_ones() {
         watch.open(stream, download);
         watch.open(100 + stream, echo);
         watch.write(100 + stream, &[1; 10_000]);
-        watch.send(Message::UdpV2 { src: source(stream as u16 + 1), dst: dns, x: 0, payload: vec![1] });
+        watch.send(Message::UdpV2 {
+            src: source(stream as u16 + 1),
+            dst: dns,
+            x: 0,
+            payload: vec![1],
+        });
     }
     watch.open(200, silent);
     watch.send(Message::PullRequest { id: 1, bytes: u32::MAX });

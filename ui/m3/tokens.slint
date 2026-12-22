@@ -1,0 +1,153 @@
+// Material 3 design tokens.
+//
+// Colors are roles from https://m3.material.io/styles/color/roles. Rust assigns
+// every role at start and on theme changes, either from a Material You scheme
+// generated for the wallpaper or from a built-in scheme.
+//
+// Easing curves, for `animate` blocks:
+//   emphasized:       cubic-bezier(0.2, 0, 0, 1)   (most transitions)
+//   emphasized decel: cubic-bezier(0.05, 0.7, 0.1, 1) (incoming elements)
+//   emphasized accel: cubic-bezier(0.3, 0, 0.8, 0.15) (outgoing elements)
+//   standard:         cubic-bezier(0.2, 0, 0, 1)
+
+export global Scheme {
+    in-out property <bool> configured;
+    // True when the dark tonal scheme is active.
+    in-out property <bool> dark: false;
+    // Colour the active scheme was generated from.
+    in-out property <color> seed: #315a75;
+}
+
+export global Palette {
+    in-out property <color> primary: #005ac1;
+    in-out property <color> on-primary: #ffffff;
+    in-out property <color> primary-container: #d8e2ff;
+    in-out property <color> on-primary-container: #001a41;
+
+    in-out property <color> secondary: #565e71;
+    in-out property <color> on-secondary: #ffffff;
+    in-out property <color> secondary-container: #dae2f9;
+    in-out property <color> on-secondary-container: #131c2b;
+
+    in-out property <color> tertiary: #705575;
+    in-out property <color> on-tertiary: #ffffff;
+    in-out property <color> tertiary-container: #fad6fd;
+    in-out property <color> on-tertiary-container: #29132d;
+
+    in-out property <color> error: #ba1a1a;
+    in-out property <color> on-error: #ffffff;
+    in-out property <color> error-container: #ffdad6;
+    in-out property <color> on-error-container: #410002;
+
+    in-out property <color> surface: #fcfcff;
+    in-out property <color> on-surface: #1a1c1e;
+    in-out property <color> on-surface-variant: #44474e;
+    in-out property <color> surface-dim: #d8d9e0;
+    in-out property <color> surface-bright: #fcfcff;
+    in-out property <color> surface-container-lowest: #ffffff;
+    in-out property <color> surface-container-low: #f5f6fa;
+    in-out property <color> surface-container: #efeff4;
+    in-out property <color> surface-container-high: #e9e9ef;
+    in-out property <color> surface-container-highest: #e4e4e9;
+    in-out property <color> surface-variant: #e0e2ec;
+
+    in-out property <color> outline: #74777f;
+    in-out property <color> outline-variant: #c4c6d0;
+    in-out property <color> inverse-surface: #2f3033;
+    in-out property <color> inverse-on-surface: #f0f0f3;
+    in-out property <color> inverse-primary: #a8c8ff;
+    in-out property <color> scrim: #000000;
+
+    // State layer opacities over a role colour.
+    out property <float> hover-opacity: 0.08;
+    out property <float> focus-opacity: 0.10;
+    out property <float> pressed-opacity: 0.10;
+    out property <float> dragged-opacity: 0.16;
+}
+
+export global Type {
+    // Font family embedded in ui/fonts.
+    out property <string> family: "Roboto";
+    out property <string> mono: "Roboto Mono";
+    in-out property <float> scale: 1;
+    // Type scale, sp.
+    out property <length> display-large: 57px * scale;
+    out property <length> display-medium: 45px * scale;
+    out property <length> display-small: 36px * scale;
+    out property <length> headline-large: 32px * scale;
+    out property <length> headline-medium: 28px * scale;
+    out property <length> headline-small: 24px * scale;
+    out property <length> title-large: 22px * scale;
+    out property <length> title-medium: 16px * scale;
+    out property <length> title-small: 14px * scale;
+    out property <length> body-large: 16px * scale;
+    out property <length> body-medium: 14px * scale;
+    out property <length> body-small: 12px * scale;
+    out property <length> label-large: 14px * scale;
+    out property <length> label-medium: 12px * scale;
+    out property <length> label-small: 11px * scale;
+    // Line heights, sp.
+    out property <length> title-large-line: 28px;
+    out property <length> title-medium-line: 24px;
+    out property <length> title-small-line: 20px;
+    out property <length> body-large-line: 24px;
+    out property <length> body-medium-line: 20px;
+    out property <length> body-small-line: 16px;
+    out property <length> label-large-line: 20px;
+    out property <length> label-medium-line: 16px * scale;
+    out property <length> label-small-line: 16px;
+}
+
+export global Shape {
+    out property <length> none: 0px;
+    out property <length> extra-small: 4px;
+    out property <length> small: 8px;
+    out property <length> medium: 12px;
+    out property <length> large: 16px;
+    out property <length> extra-large: 28px;
+    out property <length> full: 9999px;
+}
+
+export global Motion {
+    in-out property <bool> reduced: false;
+    // Durations of the M3 motion scheme.
+    out property <duration> short-1: 50ms;
+    out property <duration> short-2: 100ms;
+    out property <duration> short-3: 150ms;
+    out property <duration> short-4: 200ms;
+    out property <duration> medium-1: 250ms;
+    out property <duration> medium-2: 300ms;
+    out property <duration> medium-3: 350ms;
+    out property <duration> medium-4: 400ms;
+    out property <duration> long-1: 450ms;
+    out property <duration> long-2: 500ms;
+    out property <duration> long-3: 550ms;
+    out property <duration> long-4: 600ms;
+    out property <duration> extra-long-1: 700ms;
+    out property <duration> extra-long-2: 800ms;
+    out property <duration> extra-long-3: 900ms;
+    out property <duration> extra-long-4: 1000ms;
+}
+
+export global Easing {
+    out property <easing> standard: cubic-bezier(0.2,0,0,1);
+    out property <easing> enter: cubic-bezier(0.05,0.7,0.1,1);
+    out property <easing> exit: cubic-bezier(0.3,0,0.8,0.15);
+}
+
+export global Spacing {
+    // 4 dp baseline grid.
+    out property <length> xs: 4px;
+    out property <length> s: 8px;
+    out property <length> m: 12px;
+    out property <length> l: 16px;
+    out property <length> xl: 24px;
+    out property <length> xxl: 32px;
+    out property <length> touch-target: 48px;
+    // Horizontal margin of a screen.
+    out property <length> screen-margin: 16px;
+    // Content is never wider than this.
+    out property <length> content-width: 600px;
+    // Height of the top app bar.
+    out property <length> app-bar-height: 64px;
+}

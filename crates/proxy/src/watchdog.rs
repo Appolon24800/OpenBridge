@@ -37,7 +37,13 @@ impl Default for ProxyWatchdog {
 
 impl ProxyWatchdog {
     pub fn new(clock: impl Fn() -> Instant + Send + Sync + 'static) -> Self {
-        Self { clock: Box::new(clock), session_up_at: None, listening_at: None, attached: false, bounces: 0 }
+        Self {
+            clock: Box::new(clock),
+            session_up_at: None,
+            listening_at: None,
+            attached: false,
+            bounces: 0,
+        }
     }
 
     /// The data-layer session is connected.
@@ -88,10 +94,7 @@ impl ProxyWatchdog {
 
     /// The watch is connected, the listener listens, and no bounce is left.
     pub fn gave_up(&self) -> bool {
-        self.session_up_at.is_some()
-            && self.listening_at.is_some()
-            && !self.attached
-            && self.bounces >= MAX_BOUNCES
+        self.session_up_at.is_some() && self.listening_at.is_some() && !self.attached && self.bounces >= MAX_BOUNCES
     }
 }
 

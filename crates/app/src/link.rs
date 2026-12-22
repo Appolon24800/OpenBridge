@@ -69,10 +69,19 @@ mod tests {
     use super::*;
 
     fn ready() -> Link {
-        Link { wanted: true, has_watch: true, nearby: true, ..Default::default() }
+        Link {
+            wanted: true,
+            has_watch: true,
+            nearby: true,
+            ..Default::default()
+        }
     }
     fn up() -> Link {
-        Link { service: Service::Up, session: Session::Running, ..ready() }
+        Link {
+            service: Service::Up,
+            session: Session::Running,
+            ..ready()
+        }
     }
 
     #[test]
@@ -99,7 +108,10 @@ mod tests {
 
     #[test]
     fn a_connect_during_a_disconnect_connects_again() {
-        let mut l = Link { session: Session::Ending, ..up() };
+        let mut l = Link {
+            session: Session::Ending,
+            ..up()
+        };
         assert_eq!(l.next(), None);
         l.session = Session::Idle;
         assert_eq!(l.next(), Some(Step::Connect));
@@ -107,7 +119,11 @@ mod tests {
 
     #[test]
     fn a_disconnect_while_the_service_starts_waits_for_it() {
-        let mut l = Link { wanted: false, service: Service::Starting, ..ready() };
+        let mut l = Link {
+            wanted: false,
+            service: Service::Starting,
+            ..ready()
+        };
         assert_eq!(l.next(), None);
         l.service = Service::Up;
         assert_eq!(l.next(), Some(Step::StopService));
@@ -124,13 +140,23 @@ mod tests {
 
     #[test]
     fn nothing_starts_without_a_watch_or_a_wish() {
-        assert_eq!(Link { has_watch: false, ..ready() }.next(), None);
+        assert_eq!(
+            Link {
+                has_watch: false,
+                ..ready()
+            }
+            .next(),
+            None
+        );
         assert_eq!(Link { wanted: false, ..ready() }.next(), None);
     }
 
     #[test]
     fn a_service_the_system_stopped_takes_the_session_along_and_comes_back() {
-        let mut l = Link { service: Service::Off, ..up() };
+        let mut l = Link {
+            service: Service::Off,
+            ..up()
+        };
         assert_eq!(l.next(), Some(Step::Disconnect));
         l.session = Session::Idle;
         assert_eq!(l.next(), Some(Step::StartService));
@@ -140,7 +166,11 @@ mod tests {
 
     #[test]
     fn a_transfer_request_has_the_service_to_itself() {
-        let mut l = Link { wanted: false, transfer: true, ..ready() };
+        let mut l = Link {
+            wanted: false,
+            transfer: true,
+            ..ready()
+        };
         assert_eq!(l.next(), Some(Step::StartService));
         l.service = Service::Up;
         assert_eq!(l.next(), None);

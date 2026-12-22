@@ -117,7 +117,9 @@ pub struct Entry {
 
 /// Everything of the chunk that OpenBridge writes, in its order. A row it cannot read is left out.
 pub fn entries(body: &Body) -> Vec<Entry> {
-    body.tables().flat_map(|(table, rows)| rows.filter_map(move |row| entry(table, row))).collect()
+    body.tables()
+        .flat_map(|(table, rows)| rows.filter_map(move |row| entry(table, row)))
+        .collect()
 }
 
 /// The ids of the rows the user deleted on the watch.
@@ -130,7 +132,10 @@ pub fn deletions(body: &Body) -> Vec<String> {
 
 /// The number of rows of the types OpenBridge writes.
 pub(crate) fn count(body: &Body) -> usize {
-    body.tables().filter(|(table, _)| WRITTEN.contains(table)).map(|(_, rows)| rows.count()).sum()
+    body.tables()
+        .filter(|(table, _)| WRITTEN.contains(table))
+        .map(|(_, rows)| rows.count())
+        .sum()
 }
 
 fn entry(table: &str, row: &Row) -> Option<Entry> {
@@ -157,23 +162,21 @@ fn reading(table: &str, row: &Row) -> Option<Reading> {
         HEART_RATE => {
             let binned = samples(row, "binning_data", "heart_rate", 0.0, f64::MAX);
             Reading::HeartRate(if binned.is_empty() {
-                vec![Sample { time: integer(row, "start_time")?, value: positive(row, "heart_rate")? }]
+                vec![Sample {
+                    time: integer(row, "start_time")?,
+                    value: positive(row, "heart_rate")?,
+                }]
             } else {
                 binned
             })
         }
-        HEART_RATE_VARIABILITY => {
-            Reading::HeartRateVariability(some(samples(row, "binning_data", "rmssd", 0.0, f64::MAX))?)
-        }
+        HEART_RATE_VARIABILITY => Reading::HeartRateVariability(some(samples(row, "binning_data", "rmssd", 0.0, f64::MAX))?),
         OXYGEN_SATURATION => Reading::OxygenSaturation(some(samples(row, "binning", "spo2", 0.0, 100.0))?),
-        RESPIRATORY_RATE => {
-            Reading::RespiratoryRate(some(samples(row, "binning_data", "respiratory_rate", 0.0, f64::MAX))?)
-        }
+        RESPIRATORY_RATE => Reading::RespiratoryRate(some(samples(row, "binning_data", "respiratory_rate", 0.0, f64::MAX))?),
         SKIN_TEMPERATURE => {
             let (start, end) = range(row)?;
             let samples = some(samples(row, "binning_data", "mean", 20.0, 45.0))?;
-            let mean = positive(row, "temperature")
-                .unwrap_or_else(|| samples.iter().map(|s| s.value).sum::<f64>() / samples.len() as f64);
+            let mean = positive(row, "temperature").unwrap_or_else(|| samples.iter().map(|s| s.value).sum::<f64>() / samples.len() as f64);
             Reading::SkinTemperature { start, end, mean, samples }
         }
         SLEEP => {
@@ -192,7 +195,11 @@ fn reading(table: &str, row: &Row) -> Option<Reading> {
         }
         FLOORS => {
             let (start, end) = range(row)?;
-            Reading::Floors { start, end, floors: positive(row, "floor")? }
+            Reading::Floors {
+                start,
+                end,
+                floors: positive(row, "floor")?,
+            }
         }
         WEIGHT => Reading::Weight {
             time: integer(row, "start_time")?,
@@ -200,7 +207,10 @@ fn reading(table: &str, row: &Row) -> Option<Reading> {
             body_fat: positive(row, "body_fat").filter(|percent| *percent < 100.0),
             basal_rate: positive(row, "basal_metabolic_rate"),
         },
-        HEIGHT => Reading::Height { time: integer(row, "start_time")?, centimeters: positive(row, "height")? },
+        HEIGHT => Reading::Height {
+            time: integer(row, "start_time")?,
+            centimeters: positive(row, "height")?,
+        },
         _ => return None,
     })
 }
@@ -219,7 +229,12 @@ fn samples(row: &Row, column: &str, measured: &str, above: f64, most: f64) -> Ve
     let mut samples: Vec<Sample> = bins
         .iter()
         .filter_map(Value::as_object)
-        .filter_map(|bin| Some(Sample { time: integer(bin, "start_time")?, value: number(bin, measured)? }))
+        .filter_map(|bin| {
+            Some(Sample {
+                time: integer(bin, "start_time")?,
+                value: number(bin, measured)?,
+            })
+        })
         .filter(|s| s.value > above && s.value <= most)
         .collect();
     samples.sort_by_key(|s| s.time);
@@ -264,8 +279,20 @@ mod tests {
         assert_eq!(
             readings,
             [
-                Reading::Steps { start: 60_000, end: 120_000, count: 22, meters: Some(15.25), kilocalories: Some(1.0) },
-                Reading::Steps { start: 120_000, end: 180_000, count: 0, meters: None, kilocalories: None },
+                Reading::Steps {
+                    start: 60_000,
+                    end: 120_000,
+                    count: 22,
+                    meters: Some(15.25),
+                    kilocalories: Some(1.0)
+                },
+                Reading::Steps {
+                    start: 120_000,
+                    end: 180_000,
+                    count: 0,
+                    meters: None,
+                    kilocalories: None
+                },
                 Reading::HeartRate(vec![at(120_000, 70.0), at(180_000, 66.0), at(240_000, 65.0)]),
                 Reading::HeartRate(vec![at(5_000, 88.0)]),
                 Reading::HeartRateVariability(vec![at(30_000, 40.125), at(60_000, 42.25)]),
@@ -285,9 +312,21 @@ mod tests {
                     kilocalories: Some(110.5),
                     heart_rate: vec![at(5_000, 97.0), at(7_000, 96.0)],
                 },
-                Reading::Floors { start: 0, end: 3_600_000, floors: 1.0 },
-                Reading::Weight { time: 1_000, kilograms: 70.5, body_fat: Some(20.25), basal_rate: Some(1500.0) },
-                Reading::Height { time: 1_000, centimeters: 175.5 },
+                Reading::Floors {
+                    start: 0,
+                    end: 3_600_000,
+                    floors: 1.0
+                },
+                Reading::Weight {
+                    time: 1_000,
+                    kilograms: 70.5,
+                    body_fat: Some(20.25),
+                    basal_rate: Some(1500.0)
+                },
+                Reading::Height {
+                    time: 1_000,
+                    centimeters: 175.5
+                },
             ]
         );
     }
@@ -321,7 +360,12 @@ mod tests {
         let read = entries(&chunk(1, true, &[(SKIN_TEMPERATURE, row)])).remove(0).reading;
         assert_eq!(
             read,
-            Reading::SkinTemperature { start: 1, end: 9, mean: 35.0, samples: vec![at(2, 34.0), at(3, 36.0)] }
+            Reading::SkinTemperature {
+                start: 1,
+                end: 9,
+                mean: 35.0,
+                samples: vec![at(2, 34.0), at(3, 36.0)]
+            }
         );
     }
 }

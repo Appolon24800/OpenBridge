@@ -164,7 +164,9 @@ impl Importer {
         });
         let (jobs, queue) = mpsc::channel();
         let worker = inner.clone();
-        std::thread::Builder::new().name("health-import".into()).spawn(move || worker.work(&queue))?;
+        std::thread::Builder::new()
+            .name("health-import".into())
+            .spawn(move || worker.work(&queue))?;
         let importer = Self { inner, jobs };
         importer.refresh();
         Ok(importer)
@@ -254,12 +256,10 @@ impl Inner {
                         self.fail(format!("Health Connect: {e}"));
                     }
                 }
-                Job::RemoveAll => {
-                    match self.config.provider.delete_all().and_then(|()| self.store.clear().map_err(text)) {
-                        Ok(()) => self.info("Health Connect: every record of OpenBridge removed".into()),
-                        Err(e) => self.fail(format!("Health Connect: the removal failed: {e}")),
-                    }
-                }
+                Job::RemoveAll => match self.config.provider.delete_all().and_then(|()| self.store.clear().map_err(text)) {
+                    Ok(()) => self.info("Health Connect: every record of OpenBridge removed".into()),
+                    Err(e) => self.fail(format!("Health Connect: the removal failed: {e}")),
+                },
             }
             self.publish();
         }
@@ -321,19 +321,21 @@ impl Inner {
                 outcome: Outcome::default(),
                 queue: Vec::new(),
             };
-            let result = writer.write(rows::entries(&body)).and_then(|()| writer.delete(&rows::deletions(&body)));
+            let result = writer
+                .write(rows::entries(&body))
+                .and_then(|()| writer.delete(&rows::deletions(&body)));
             self.count(&writer.outcome);
             result?;
             if inbox::ends_run(file) {
-                self.store.advance_last_sync(body.last_sync_time().unwrap_or(0)).map_err(self::text)?;
+                self.store
+                    .advance_last_sync(body.last_sync_time().unwrap_or(0))
+                    .map_err(self::text)?;
             }
         } else {
             self.info(format!("Health Connect: {} is not a chunk and is dropped", inbox::name(file)));
         }
         match fs::remove_file(file) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                Err(format!("{} cannot be removed from the inbox: {e}", inbox::name(file)))
-            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("{} cannot be removed from the inbox: {e}", inbox::name(file))),
             _ => {
                 self.update(|status| status.last_error = None);
                 Ok(())
@@ -433,7 +435,10 @@ impl Writer<'_> {
             self.outcome.refused += built.refused;
             if built.records.is_empty() {
                 // It is remembered too, so it is not built again at every sync.
-                let row = Written { update_time: entry.update_time, records: Vec::new() };
+                let row = Written {
+                    update_time: entry.update_time,
+                    records: Vec::new(),
+                };
                 self.store.put(&[(&entry.uuid, row)]).map_err(text)?;
                 continue;
             }
@@ -509,16 +514,29 @@ impl Writer<'_> {
             }
         }
 
-        let (whole, partial): (Vec<Row>, Vec<Row>) =
-            mem::take(&mut self.queue).into_iter().partition(|row| row.waiting.is_empty() && !row.unanswered);
+        let (whole, partial): (Vec<Row>, Vec<Row>) = mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|row| row.waiting.is_empty() && !row.unanswered);
         let mut rows = Vec::new();
-        rows.extend(
-            whole.iter().map(|r| (r.uuid.as_str(), Written { update_time: r.update_time, records: r.written.clone() })),
-        );
+        rows.extend(whole.iter().map(|r| {
+            (
+                r.uuid.as_str(),
+                Written {
+                    update_time: r.update_time,
+                    records: r.written.clone(),
+                },
+            )
+        }));
         let begun = partial.iter().filter(|row| !row.written.is_empty());
-        rows.extend(
-            begun.map(|r| (r.uuid.as_str(), Written { update_time: Store::PARTIAL, records: r.written.clone() })),
-        );
+        rows.extend(begun.map(|r| {
+            (
+                r.uuid.as_str(),
+                Written {
+                    update_time: Store::PARTIAL,
+                    records: r.written.clone(),
+                },
+            )
+        }));
         if let Err(e) = self.store.put(&rows) {
             // Nothing would know these records again: take them back.
             let _ = self.delete_records(&fresh);
@@ -585,8 +603,12 @@ mod tests {
     impl FakeProvider {
         fn ready() -> Self {
             let fake = Self::default();
-            fake.get().status =
-                ProviderStatus { provider: Availability::Available, granted: 15, needed: 15, skin_temperature: true };
+            fake.get().status = ProviderStatus {
+                provider: Availability::Available,
+                granted: 15,
+                needed: 15,
+                skin_temperature: true,
+            };
             fake
         }
         fn get(&self) -> MutexGuard<'_, Fake> {
@@ -663,9 +685,13 @@ mod tests {
 
     /// A row with `n` records.
     fn breaths(uuid: &str, n: i64) -> String {
-        let samples: Vec<String> =
-            (1..=n).map(|i| format!(r#"{{\"start_time\":{i},\"respiratory_rate\":14}}"#)).collect();
-        format!(r#"{{"datauuid":"{uuid}","update_time":1,"binning_data":"[{}]"}}"#, samples.join(","))
+        let samples: Vec<String> = (1..=n)
+            .map(|i| format!(r#"{{\"start_time\":{i},\"respiratory_rate\":14}}"#))
+            .collect();
+        format!(
+            r#"{{"datauuid":"{uuid}","update_time":1,"binning_data":"[{}]"}}"#,
+            samples.join(",")
+        )
     }
 
     fn entries(table: &str, rows: &[String]) -> Vec<Entry> {
@@ -682,13 +708,22 @@ mod tests {
     impl Rig {
         fn new() -> Self {
             let dir = TempDir::new();
-            Self { store: Store::open(&dir.join(Store::FILE)).unwrap(), dir, provider: FakeProvider::ready() }
+            Self {
+                store: Store::open(&dir.join(Store::FILE)).unwrap(),
+                dir,
+                provider: FakeProvider::ready(),
+            }
         }
         fn writer(&self) -> Writer<'_> {
             Writer {
                 store: &self.store,
                 provider: &self.provider,
-                context: Context { now: crate::now(), skin_temperature: true, device: "SM-R960".into(), offset: 0 },
+                context: Context {
+                    now: crate::now(),
+                    skin_temperature: true,
+                    device: "SM-R960".into(),
+                    offset: 0,
+                },
                 outcome: Outcome::default(),
                 queue: Vec::new(),
             }
@@ -703,10 +738,16 @@ mod tests {
             let db = rusqlite::Connection::open(self.dir.join(Store::FILE)).unwrap();
             let mut query = db.prepare("SELECT records FROM written").unwrap();
             let lines = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
-            let mut known: Vec<String> =
-                lines.flat_map(|l| l.unwrap().lines().map(str::to_owned).collect::<Vec<_>>()).collect();
-            let mut there: Vec<String> =
-                self.provider.get().records.iter().map(|(id, r)| format!("{}:{id}", r.kind)).collect();
+            let mut known: Vec<String> = lines
+                .flat_map(|l| l.unwrap().lines().map(str::to_owned).collect::<Vec<_>>())
+                .collect();
+            let mut there: Vec<String> = self
+                .provider
+                .get()
+                .records
+                .iter()
+                .map(|(id, r)| format!("{}:{id}", r.kind))
+                .collect();
             known.sort();
             there.sort();
             assert_eq!(known, there);
@@ -716,8 +757,7 @@ mod tests {
     #[test]
     fn several_rows_share_a_call_and_a_row_may_span_calls() {
         let rig = Rig::new();
-        let (outcome, result) =
-            rig.write(rows::RESPIRATORY_RATE, &[breaths("a", 30), breaths("b", 150), breaths("c", 40)]);
+        let (outcome, result) = rig.write(rows::RESPIRATORY_RATE, &[breaths("a", 30), breaths("b", 150), breaths("c", 40)]);
         assert_eq!(result, Ok(()));
         assert_eq!((outcome.rows, outcome.records), (3, 220));
         assert_eq!(rig.provider.get().calls, [100, 100, 20]);
@@ -731,13 +771,31 @@ mod tests {
         let rig = Rig::new();
         rig.write(STEPS, &[steps("a", 1, 10), steps("b", 1, 20)]).1.unwrap();
         let (outcome, _) = rig.write(STEPS, &[steps("a", 1, 10), steps("b", 2, 25)]);
-        assert_eq!(outcome, Outcome { rows: 1, records: 1, duplicates: 1, replaced: 1, ..Default::default() });
+        assert_eq!(
+            outcome,
+            Outcome {
+                rows: 1,
+                records: 1,
+                duplicates: 1,
+                replaced: 1,
+                ..Default::default()
+            }
+        );
         assert_eq!(rig.provider.counts(), [10, 25]);
         assert_eq!(rig.store.counts().unwrap()["StepsRecord"], 2);
 
         // Twice in one chunk.
         let (outcome, _) = rig.write(STEPS, &[steps("c", 1, 30), steps("c", 1, 30), steps("c", 2, 31)]);
-        assert_eq!(outcome, Outcome { rows: 2, records: 2, duplicates: 1, replaced: 1, ..Default::default() });
+        assert_eq!(
+            outcome,
+            Outcome {
+                rows: 2,
+                records: 2,
+                duplicates: 1,
+                replaced: 1,
+                ..Default::default()
+            }
+        );
         assert_eq!(rig.provider.counts(), [10, 25, 31]);
         rig.assert_consistent();
     }
@@ -788,7 +846,15 @@ mod tests {
         rig.provider.get().fails_from = None;
         let (outcome, result) = rig.write(rows::RESPIRATORY_RATE, &rows);
         assert_eq!(result, Ok(()));
-        assert_eq!(outcome, Outcome { rows: 2, records: 90, duplicates: 1, ..Default::default() });
+        assert_eq!(
+            outcome,
+            Outcome {
+                rows: 2,
+                records: 90,
+                duplicates: 1,
+                ..Default::default()
+            }
+        );
         assert_eq!(rig.provider.get().records.len(), 150);
         assert_eq!(rig.store.counts().unwrap()["RespiratoryRateRecord"], 150);
         rig.assert_consistent();
@@ -809,7 +875,11 @@ mod tests {
 
         // A failure between two single records.
         let rig = Rig::new();
-        *rig.provider.get() = Fake { refused_start: Some(20 * 60_000), fails_from: Some(3), ..Default::default() };
+        *rig.provider.get() = Fake {
+            refused_start: Some(20 * 60_000),
+            fails_from: Some(3),
+            ..Default::default()
+        };
         assert!(rig.write(STEPS, &rows).1.is_err());
         assert!(rig.store.written("a").unwrap().is_some());
         assert!(rig.store.written("b").unwrap().is_some());
@@ -852,14 +922,27 @@ mod tests {
             changed: Arc::new(move || changed.store(true, Ordering::SeqCst)),
             log: Arc::new(|_, _| {}),
         };
-        App { importer: Importer::with_limit(config, limit).unwrap(), dir, provider, write, changes }
+        App {
+            importer: Importer::with_limit(config, limit).unwrap(),
+            dir,
+            provider,
+            write,
+            changes,
+        }
     }
 
     impl App {
         fn receive(&self, last_sync_time: i64, last: bool, rows: &[String]) -> bool {
             let body = chunk_text(last_sync_time, last, &[(STEPS, &format!("[{}]", rows.join(",")))]);
             let parsed = Body::parse(&body).unwrap();
-            self.importer.save_chunk(&Envelope { sequence: 10001, body, ..Default::default() }, &parsed)
+            self.importer.save_chunk(
+                &Envelope {
+                    sequence: 10001,
+                    body,
+                    ..Default::default()
+                },
+                &parsed,
+            )
         }
         fn inbox(&self) -> Vec<String> {
             files(&self.dir.join("files").join(Inbox::DIR))
@@ -891,7 +974,12 @@ mod tests {
         assert_eq!(app.importer.last_sync_time(), 600);
         assert!(app.inbox().is_empty());
         assert!(app.changes.load(Ordering::SeqCst));
-        assert!(app.provider.get().records.values().all(|r| r.device == "SM-R960" && r.offset == 3600));
+        assert!(app
+            .provider
+            .get()
+            .records
+            .values()
+            .all(|r| r.device == "SM-R960" && r.offset == 3600));
     }
 
     #[test]
@@ -909,7 +997,12 @@ mod tests {
     fn chunks_wait_for_health_connect_and_its_permissions() {
         for status in [
             ProviderStatus::default(),
-            ProviderStatus { provider: Availability::Available, granted: 14, needed: 15, skin_temperature: false },
+            ProviderStatus {
+                provider: Availability::Available,
+                granted: 14,
+                needed: 15,
+                skin_temperature: false,
+            },
         ] {
             let provider = FakeProvider::default();
             provider.get().status = status;
@@ -986,7 +1079,12 @@ mod tests {
             serde_json::from_str(r#"{"provider":"update","granted":1,"needed":15,"skinTemperature":true}"#).unwrap();
         assert_eq!(
             status,
-            ProviderStatus { provider: Availability::Update, granted: 1, needed: 15, skin_temperature: true }
+            ProviderStatus {
+                provider: Availability::Update,
+                granted: 1,
+                needed: 15,
+                skin_temperature: true
+            }
         );
         assert_eq!(serde_json::from_str::<ProviderStatus>("{}").unwrap(), ProviderStatus::default());
     }
@@ -997,8 +1095,7 @@ mod tests {
     #[test]
     fn the_real_chunk_of_the_watch() {
         let Some(home) = std::env::var_os("HOME") else { return };
-        let capture =
-            Path::new(&home).join("Projects/OpenBridge/captures/2026-11-29_health-sync/health-20261129-175634.jsonl");
+        let capture = Path::new(&home).join("Projects/OpenBridge/captures/2026-11-29_health-sync/health-20261129-175634.jsonl");
         let Ok(lines) = fs::read_to_string(capture) else { return };
         let chunk = lines
             .lines()
@@ -1009,9 +1106,7 @@ mod tests {
                 let bytes = base64::engine::general_purpose::STANDARD.decode(exchange["bytes"].as_str()?).ok()?;
                 Envelope::decode(&bytes)
             })
-            .find(|message| {
-                Body::parse(&message.body).is_some_and(|body| body.action() == Some(crate::messages::SYNC_DATA))
-            })
+            .find(|message| Body::parse(&message.body).is_some_and(|body| body.action() == Some(crate::messages::SYNC_DATA)))
             .expect("the capture holds a chunk");
         let body = Body::parse(&chunk.body).unwrap();
         assert!(body.is_last_chunk());

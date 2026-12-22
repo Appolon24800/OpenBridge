@@ -107,8 +107,16 @@ pub struct Media {
 impl Media {
     /// While `enabled` says no, the watch gets an empty session list and nothing runs.
     pub fn new(phone: Arc<dyn Phone>, enabled: impl Fn() -> bool + Send + Sync + 'static, log: LogFn) -> Self {
-        let host = Arc::new(Host { phone, enabled: Box::new(enabled), log });
-        Self { adaptive: adaptive::Adaptive::new(host.clone()), legacy: legacy::Legacy::new(host.clone()), host }
+        let host = Arc::new(Host {
+            phone,
+            enabled: Box::new(enabled),
+            log,
+        });
+        Self {
+            adaptive: adaptive::Adaptive::new(host.clone()),
+            legacy: legacy::Legacy::new(host.clone()),
+            host,
+        }
     }
 
     /// A session, its state, its metadata or its queue changed. The caller waits for the end of a burst.
@@ -136,7 +144,10 @@ impl Media {
     pub fn command(&self, token: Option<i64>, action: Action) -> bool {
         let mut sessions = self.host.sessions();
         let index = sessions.iter().position(|session| Some(session.token) == token).unwrap_or(0);
-        let volume = matches!(action, Action::SetVolume(_) | Action::VolumeUp | Action::VolumeDown | Action::Mute(_));
+        let volume = matches!(
+            action,
+            Action::SetVolume(_) | Action::VolumeUp | Action::VolumeDown | Action::Mute(_)
+        );
         if sessions.is_empty() && volume {
             sessions.push(Session::default());
         }
@@ -168,7 +179,12 @@ mod tests {
         assert!(!rig.media.command(None, Action::Play));
         assert!(rig.media.command(None, Action::VolumeUp), "the volume needs no session");
 
-        let paused = Session { token: 8, package: "org.youtube".into(), state: 2, ..Default::default() };
+        let paused = Session {
+            token: 8,
+            package: "org.youtube".into(),
+            state: 2,
+            ..Default::default()
+        };
         rig.phone.set_sessions(vec![paused, player_session()]);
         assert_eq!(rig.media.now().unwrap().token, 1);
         assert!(rig.media.command(None, Action::Pause));

@@ -10,7 +10,10 @@ use prost::Message;
 pub struct Writer(DataBundle);
 
 fn typed(kind: ValueType, value: Value) -> TypedValue {
-    TypedValue { r#type: Some(kind as i32), value: Some(value) }
+    TypedValue {
+        r#type: Some(kind as i32),
+        value: Some(value),
+    }
 }
 
 impl Writer {
@@ -20,63 +23,114 @@ impl Writer {
 
     fn add(mut self, key: &str, kind: ValueType, value: Option<Value>) -> Self {
         if let Some(value) = value {
-            self.0.field.push(Field { name: Some(key.into()), typed_value: Some(Box::new(typed(kind, value))) });
+            self.0.field.push(Field {
+                name: Some(key.into()),
+                typed_value: Some(Box::new(typed(kind, value))),
+            });
         }
         self
     }
 
     pub fn string<'a>(self, key: &str, value: impl Into<Option<&'a str>>) -> Self {
-        let value = value.into().map(|v| Value { value_string: Some(v.into()), ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_string: Some(v.into()),
+            ..Default::default()
+        });
         self.add(key, ValueType::String, value)
     }
     pub fn long(self, key: &str, value: impl Into<Option<i64>>) -> Self {
-        let value = value.into().map(|v| Value { value_long: Some(v), ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_long: Some(v),
+            ..Default::default()
+        });
         self.add(key, ValueType::Long, value)
     }
     pub fn int(self, key: &str, value: impl Into<Option<i32>>) -> Self {
-        let value = value.into().map(|v| Value { value_int: Some(v), ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_int: Some(v),
+            ..Default::default()
+        });
         self.add(key, ValueType::Int, value)
     }
     pub fn float(self, key: &str, value: impl Into<Option<f32>>) -> Self {
-        let value = value.into().map(|v| Value { value_float: Some(v), ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_float: Some(v),
+            ..Default::default()
+        });
         self.add(key, ValueType::Float, value)
     }
     pub fn double(self, key: &str, value: impl Into<Option<f64>>) -> Self {
-        let value = value.into().map(|v| Value { value_double: Some(v), ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_double: Some(v),
+            ..Default::default()
+        });
         self.add(key, ValueType::Double, value)
     }
     pub fn boolean(self, key: &str, value: impl Into<Option<bool>>) -> Self {
-        let value = value.into().map(|v| Value { value_boolean: Some(v), ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_boolean: Some(v),
+            ..Default::default()
+        });
         self.add(key, ValueType::Boolean, value)
     }
     pub fn bytes(self, key: &str, value: impl Into<Option<Vec<u8>>>) -> Self {
-        let value = value.into().map(|v| Value { value_byte_array: Some(v), ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_byte_array: Some(v),
+            ..Default::default()
+        });
         self.add(key, ValueType::ByteArray, value)
     }
     pub fn strings(self, key: &str, value: impl Into<Option<Vec<String>>>) -> Self {
-        let value = value.into().map(|v| Value { value_string_array: v, ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_string_array: v,
+            ..Default::default()
+        });
         self.add(key, ValueType::StringArray, value)
     }
     pub fn longs(self, key: &str, value: impl Into<Option<Vec<i64>>>) -> Self {
-        let value = value.into().map(|v| Value { value_long_array: v, ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_long_array: v,
+            ..Default::default()
+        });
         self.add(key, ValueType::LongArray, value)
     }
     /// A reference to the asset at this index of the item's asset list.
     pub fn asset(self, key: &str, index: impl Into<Option<usize>>) -> Self {
-        let value = index.into().map(|v| Value { value_asset_index: Some(v as i64), ..Default::default() });
+        let value = index.into().map(|v| Value {
+            value_asset_index: Some(v as i64),
+            ..Default::default()
+        });
         self.add(key, ValueType::AssetIndex, value)
     }
     pub fn bundle(self, key: &str, value: impl Into<Option<DataBundle>>) -> Self {
-        let value = value.into().map(|v| Value { value_data_bundle: v.field, ..Default::default() });
+        let value = value.into().map(|v| Value {
+            value_data_bundle: v.field,
+            ..Default::default()
+        });
         self.add(key, ValueType::DataBundle, value)
     }
     /// An `ArrayList<DataMap>`. An empty list is a field without elements, which the stock phone sends.
     pub fn bundles(self, key: &str, value: Vec<DataBundle>) -> Self {
         let list = value
             .into_iter()
-            .map(|b| typed(ValueType::DataBundle, Value { value_data_bundle: b.field, ..Default::default() }))
+            .map(|b| {
+                typed(
+                    ValueType::DataBundle,
+                    Value {
+                        value_data_bundle: b.field,
+                        ..Default::default()
+                    },
+                )
+            })
             .collect();
-        self.add(key, ValueType::ArrayList, Some(Value { value_array_list: list, ..Default::default() }))
+        self.add(
+            key,
+            ValueType::ArrayList,
+            Some(Value {
+                value_array_list: list,
+                ..Default::default()
+            }),
+        )
     }
 
     pub fn build(self) -> DataBundle {
@@ -117,7 +171,9 @@ pub trait Read {
         typed.value.as_ref()?.value_asset_index.map(|i| i as usize)
     }
     fn bundle(&self, key: &str) -> Option<DataBundle> {
-        Some(DataBundle { field: self.value(key)?.value.as_ref()?.value_data_bundle.clone() })
+        Some(DataBundle {
+            field: self.value(key)?.value.as_ref()?.value_data_bundle.clone(),
+        })
     }
     fn bundles(&self, key: &str) -> Option<Vec<DataBundle>> {
         let list = &self.value(key)?.value.as_ref()?.value_array_list;
@@ -141,7 +197,10 @@ mod tests {
     /// `bridge_mode`, `NotificationTimeTracker/android` and `c_alarm/noti_map`.
     #[test]
     fn the_bytes_are_those_of_the_stock_bodies() {
-        assert_eq!(hex(&Writer::new().boolean("enabled", false).encode()), "0a110a07656e61626c65641206080812024000");
+        assert_eq!(
+            hex(&Writer::new().boolean("enabled", false).encode()),
+            "0a110a07656e61626c65641206080812024000"
+        );
         assert_eq!(
             hex(&Writer::new().int("bridge_mode", 1).encode()),
             "0a150a0b6272696467655f6d6f64651206080612023001"
@@ -180,7 +239,10 @@ mod tests {
         assert_eq!(b.float("progress"), Some(0.5));
         assert_eq!(b.strings("inbox_lines").unwrap(), ["a", "b"]);
         assert_eq!(b.longs("vibrate").unwrap(), [0, 250]);
-        assert_eq!(b.value("blob").unwrap().value.as_ref().unwrap().value_byte_array, Some(vec![1, 2, 3]));
+        assert_eq!(
+            b.value("blob").unwrap().value.as_ref().unwrap().value_byte_array,
+            Some(vec![1, 2, 3])
+        );
         assert_eq!(b.asset("icon"), Some(2));
         assert_eq!(b.asset("color"), None, "a number is no asset reference");
         assert_eq!(b.bundle("inner").unwrap().string("k"), Some("v"));
@@ -192,6 +254,12 @@ mod tests {
 
     #[test]
     fn an_absent_value_adds_no_field() {
-        assert!(Writer::new().string("a", None).int("b", None).boolean("c", None).build().field.is_empty());
+        assert!(Writer::new()
+            .string("a", None)
+            .int("b", None)
+            .boolean("c", None)
+            .build()
+            .field
+            .is_empty());
     }
 }

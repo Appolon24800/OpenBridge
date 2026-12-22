@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The colors Android draws from the wallpaper. -->
+    <color name="openbridge_window_background">@android:color/system_neutral1_900</color>
+    <color name="openbridge_accent">@android:color/system_accent1_200</color>
+    <color name="openbridge_text">@android:color/system_neutral1_100</color>
+</resources>

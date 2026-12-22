@@ -250,9 +250,7 @@ struct Watch {
 
 impl Watch {
     fn wants(&self, id: &str, now: u64) -> bool {
-        self.screen != Screen::Off
-            && now < self.until
-            && self.requested.iter().any(|wanted| id.contains(wanted.as_str()))
+        self.screen != Screen::Off && now < self.until && self.requested.iter().any(|wanted| id.contains(wanted.as_str()))
     }
 }
 
@@ -307,11 +305,18 @@ impl Legacy {
             return true;
         }
         if !(self.host.enabled)() {
-            self.host.info(&format!("Media control is off: {} from the watch is not answered", message.id));
+            self.host
+                .info(&format!("Media control is off: {} from the watch is not answered", message.id));
             return true;
         }
         let source = request.source_node_id.as_deref().filter(|node| !node.is_empty());
-        self.answer(&Peer { conn, node: Some(source.unwrap_or(&message.device)) }, &message);
+        self.answer(
+            &Peer {
+                conn,
+                node: Some(source.unwrap_or(&message.device)),
+            },
+            &message,
+        );
         true
     }
 
@@ -363,14 +368,18 @@ impl Legacy {
                 if message.kind == SET {
                     // Android lets only the system route another app's player, and the stock plugin does
                     // nothing here on a phone without One UI. The watch gets the unchanged list again.
-                    let (kind, address) =
-                        (int(data, "audioDeviceType").unwrap_or(-1), text(data, "audioDeviceAddress"));
-                    self.host.info(&format!("Audio output {kind} {address} from the watch: not changed"));
+                    let (kind, address) = (int(data, "audioDeviceType").unwrap_or(-1), text(data, "audioDeviceAddress"));
+                    self.host
+                        .info(&format!("Audio output {kind} {address} from the watch: not changed"));
                 }
                 peer.send("audio_output", NOTIFY, &outputs(&self.host.phone.audio()));
             }
             "oneui_version" => {
-                peer.send("oneui_version", RESPONSE, &json!({"oneUIVersion": self.host.phone.one_ui_version()}));
+                peer.send(
+                    "oneui_version",
+                    RESPONSE,
+                    &json!({"oneUIVersion": self.host.phone.one_ui_version()}),
+                );
             }
             "playbackstate" => self.info(peer, "playbackstate", app, playback),
             "mediametadata" => self.info(peer, "mediametadata", app, track),
@@ -411,14 +420,18 @@ impl Legacy {
             .flatten()
             .filter_map(|id| Some(id.as_str()?.to_lowercase()))
             .collect();
-        self.host.info(&format!("The watch is {state} for {time} ms and asks for {}", requested.join(", ")));
+        self.host
+            .info(&format!("The watch is {state} for {time} ms and asks for {}", requested.join(", ")));
         let woke = {
             let mut watches = lock(&self.watches);
             let watch = watches.entry(peer.conn.id()).or_default();
             let before = std::mem::replace(&mut watch.screen, screen);
             watch.requested = requested;
             watch.until = (self.clock)().saturating_add(time.max(0) as u64);
-            matches!((before, screen), (Screen::Off, Screen::AlwaysOn | Screen::On) | (Screen::AlwaysOn, Screen::On))
+            matches!(
+                (before, screen),
+                (Screen::Off, Screen::AlwaysOn | Screen::On) | (Screen::AlwaysOn, Screen::On)
+            )
         };
         if woke {
             peer.send("volume", RESPONSE, &self.volume());
@@ -433,7 +446,8 @@ impl Legacy {
         let value = int(data, "value").unwrap_or(0);
         let applied = self.run_volume(command, value);
         let result = if applied { "applied" } else { "refused" };
-        self.host.info(&format!("Volume command {command} {value} from the watch: {result}"));
+        self.host
+            .info(&format!("Volume command {command} {value} from the watch: {result}"));
         if applied {
             // The stock plugin sends the new volume from its listener on the phone's volume.
             let _notifying = lock(&self.notifying);
@@ -482,7 +496,11 @@ impl Legacy {
     fn resume(&self, peer: &Peer, app: &str, key: Option<i32>) {
         let sessions = self.host.sessions();
         self.send_key(&sessions, app, key.filter(|&key| key != 0));
-        let app = if app.is_empty() { sessions.first().map_or("", |session| &session.package) } else { app };
+        let app = if app.is_empty() {
+            sessions.first().map_or("", |session| &session.package)
+        } else {
+            app
+        };
         peer.send("app_response", RESPONSE, &json!({"appId": app, "response": "0"}));
         self.push_volume(peer.conn);
     }
@@ -492,7 +510,11 @@ impl Legacy {
             .zip(find(sessions, app))
             .is_some_and(|(key, session)| self.host.phone.command(session.token, Command::Key(key)));
         let result = if sent { "sent" } else { "no session took it" };
-        self.host.info(&format!("Media key {} for {} from the watch: {result}", key.unwrap_or(0), named(app)));
+        self.host.info(&format!(
+            "Media key {} for {} from the watch: {result}",
+            key.unwrap_or(0),
+            named(app)
+        ));
     }
 
     /// Runs a custom action, found by its id or else by its index.
@@ -504,7 +526,8 @@ impl Legacy {
             custom.is_some_and(|custom| self.host.phone.command(session.token, Command::Custom(custom.action.clone())))
         });
         let result = if run { "applied" } else { "not run" };
-        self.host.info(&format!("Custom action {action} for {} from the watch: {result}", named(app)));
+        self.host
+            .info(&format!("Custom action {action} for {} from the watch: {result}", named(app)));
     }
 
     fn volume(&self) -> Value {
@@ -550,11 +573,21 @@ mod tests {
     }
 
     fn output(id: i32, kind: i32, address: &str, name: &str) -> Output {
-        Output { id, kind, address: address.into(), name: name.into() }
+        Output {
+            id,
+            kind,
+            address: address.into(),
+            name: name.into(),
+        }
     }
 
     fn audio(volume: i32, max: i32, outputs: Vec<Output>) -> Audio {
-        Audio { volume, max, outputs, ..Default::default() }
+        Audio {
+            volume,
+            max,
+            outputs,
+            ..Default::default()
+        }
     }
 
     // What the stock plugin's builders write (`SMediaMessageHead`, `SMedia*Data.toJSON`).
@@ -620,7 +653,10 @@ mod tests {
 
     #[test]
     fn a_track_and_a_queue_name_their_app_and_items() {
-        let mut session = Session { art: "/9g=".into(), ..resonus() };
+        let mut session = Session {
+            art: "/9g=".into(),
+            ..resonus()
+        };
         assert_eq!(
             track(Some(&session), "1.9.4").to_string(),
             concat!(
@@ -686,8 +722,14 @@ mod tests {
         assert_eq!(text(&message.data, "command"), "0");
         // A number where a string was expected, and the reverse.
         assert_eq!((int(&message.data, "value"), int(&message.data, "n")), (Some(12), Some(8)));
-        assert_eq!([int(&message.data, "f"), int(&message.data, "big"), int(&message.data, "missing")], [None; 3]);
-        assert!(decode(br#"{"msgId":"volume","msgType":"0","deviceId":"73be8fe4"}"#).unwrap().data.is_empty());
+        assert_eq!(
+            [int(&message.data, "f"), int(&message.data, "big"), int(&message.data, "missing")],
+            [None; 3]
+        );
+        assert!(decode(br#"{"msgId":"volume","msgType":"0","deviceId":"73be8fe4"}"#)
+            .unwrap()
+            .data
+            .is_empty());
     }
 
     #[test]
@@ -717,8 +759,18 @@ mod tests {
         /// Resonus paused on a phone with 15 volume steps at 7.
         fn new() -> Self {
             let mut rig = Rig::new();
-            let mut session = Session { state: STATE_PAUSED, position: 33277, actions: 950, queue_id: 12, ..resonus() };
-            session.queue = vec![QueueItem { id: 12, title: "Waited All Night".into(), ..Default::default() }];
+            let mut session = Session {
+                state: STATE_PAUSED,
+                position: 33277,
+                actions: 950,
+                queue_id: 12,
+                ..resonus()
+            };
+            session.queue = vec![QueueItem {
+                id: 12,
+                title: "Waited All Night".into(),
+                ..Default::default()
+            }];
             rig.phone.set_sessions(vec![session]);
             let now = Arc::new(AtomicU64::new(1_000_000));
             let clock = now.clone();
@@ -730,7 +782,10 @@ mod tests {
             self.say_raw(id, &json);
         }
         fn say_raw(&self, id: &str, json: &str) {
-            assert!(self.rig.media.on_rpc(&self.rig.conn(), &rpc(&format!("{ROOT}{id}"), json.as_bytes())));
+            assert!(self
+                .rig
+                .media
+                .on_rpc(&self.rig.conn(), &rpc(&format!("{ROOT}{id}"), json.as_bytes())));
         }
         fn wake(&self, state: &str, request: &str) {
             self.say(
@@ -778,7 +833,10 @@ mod tests {
         talk.wake_on();
         let volume = talk.hear("volume", RESPONSE);
         assert_eq!((&volume["volume"], &volume["maxVolume"]), (&json!("7"), &json!("15")));
-        assert_eq!((&volume["appId"], &volume["appVersion"]), (&json!("com.juananzzz.resonus"), &json!("1.9.4")));
+        assert_eq!(
+            (&volume["appId"], &volume["appVersion"]),
+            (&json!("com.juananzzz.resonus"), &json!("1.9.4"))
+        );
         assert_eq!(
             talk.rig.last_line(),
             "The watch is on for 60000 ms and asks for volume, audio_output, oneui_version"
@@ -868,7 +926,10 @@ mod tests {
         }
         talk.rig.phone.set_volume_now(0);
         talk.say("control_volume", "1", r#"{"command":"4"}"#);
-        assert_eq!(talk.rig.phone.calls(), ["adjust -1", "adjust 1", "mute true", "mute false", "volume 7"]);
+        assert_eq!(
+            talk.rig.phone.calls(),
+            ["adjust -1", "adjust 1", "mute true", "mute false", "volume 7"]
+        );
         // Only once.
         talk.say("control_volume", "1", r#"{"command":"4"}"#);
         assert_eq!(talk.rig.phone.calls(), ["mute false"]);
@@ -883,7 +944,11 @@ mod tests {
         let talk = Talk::new();
         talk.say("audio_output", "4", r#"{"appId":""}"#);
         assert_eq!(talk.hear("audio_output", NOTIFY)["audioOutputs"][0]["type"], 2);
-        talk.say("audio_output", "1", r#"{"appId":"","audioDeviceType":8,"audioDeviceAddress":"AA:BB:CC:DD:EE:FF"}"#);
+        talk.say(
+            "audio_output",
+            "1",
+            r#"{"appId":"","audioDeviceType":8,"audioDeviceAddress":"AA:BB:CC:DD:EE:FF"}"#,
+        );
         talk.hear("audio_output", NOTIFY);
         assert_eq!(talk.rig.last_line(), "Audio output 8 AA:BB:CC:DD:EE:FF from the watch: not changed");
     }
@@ -911,7 +976,10 @@ mod tests {
         talk.say("media_app", "0", r#"{"appId":"org.example.other"}"#);
         talk.say("mediametadata", "0", r#"{"appId":"org.example.other"}"#);
         talk.silent();
-        assert_eq!(talk.rig.last_line(), "No session of org.example.other: mediametadata is not answered");
+        assert_eq!(
+            talk.rig.last_line(),
+            "No session of org.example.other: mediametadata is not answered"
+        );
     }
 
     #[test]
@@ -935,7 +1003,10 @@ mod tests {
         assert_eq!(talk.hear("queue", RESPONSE)["queueCount"], "0");
         talk.say("remote_control", "1", r#"{"appId":"","keyCode":"126"}"#);
         assert_eq!(talk.hear("app_response", RESPONSE).to_string(), r#"{"appId":"","response":"0"}"#);
-        assert_eq!(talk.rig.last_line(), "Media key 126 for the active app from the watch: no session took it");
+        assert_eq!(
+            talk.rig.last_line(),
+            "Media key 126 for the active app from the watch: no session took it"
+        );
     }
 
     #[test]
@@ -943,7 +1014,11 @@ mod tests {
         let talk = Talk::new();
         talk.wake_on();
         talk.hear("volume", RESPONSE);
-        talk.say("remote_control", "1", r#"{"appId":"com.juananzzz.resonus","keyCode":"126","extra":""}"#);
+        talk.say(
+            "remote_control",
+            "1",
+            r#"{"appId":"com.juananzzz.resonus","keyCode":"126","extra":""}"#,
+        );
         let heard = talk.heard();
         assert_eq!((heard[0].0.as_str(), heard[0].1.as_str()), ("app_response", RESPONSE));
         assert_eq!(heard[0].2.to_string(), r#"{"appId":"com.juananzzz.resonus","response":"0"}"#);
@@ -959,13 +1034,23 @@ mod tests {
     #[test]
     fn a_custom_action_runs_by_its_id_or_its_index() {
         let talk = Talk::new();
-        let custom = |id: &str| CustomAction { action: id.into(), ..Default::default() };
+        let custom = |id: &str| CustomAction {
+            action: id.into(),
+            ..Default::default()
+        };
         talk.rig.phone.sessions.lock().unwrap()[0].custom = vec![custom("back"), custom("like")];
-        talk.say("custom_action", "1", r#"{"appId":"com.juananzzz.resonus","index":"0","action":"like"}"#);
+        talk.say(
+            "custom_action",
+            "1",
+            r#"{"appId":"com.juananzzz.resonus","index":"0","action":"like"}"#,
+        );
         talk.say("custom_action", "1", r#"{"appId":"","index":"0","action":"gone"}"#);
         talk.say("custom_action", "1", r#"{"appId":"","index":"7","action":"gone"}"#);
         assert_eq!(talk.rig.phone.calls(), ["1 custom like", "1 custom back"]);
-        assert_eq!(talk.rig.last_line(), "Custom action gone for the active app from the watch: not run");
+        assert_eq!(
+            talk.rig.last_line(),
+            "Custom action gone for the active app from the watch: not run"
+        );
         talk.silent();
     }
 

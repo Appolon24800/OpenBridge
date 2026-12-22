@@ -39,11 +39,22 @@ pub struct Peer {
 /// for the callback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    SessionAccepted { session: u32, active: usize },
-    SessionRejected { reason: String },
-    SessionClosed { session: u32, active: usize },
+    SessionAccepted {
+        session: u32,
+        active: usize,
+    },
+    SessionRejected {
+        reason: String,
+    },
+    SessionClosed {
+        session: u32,
+        active: usize,
+    },
     /// Payload bytes in both directions, and the total since the relay started.
-    BytesRelayed { bytes: u64, total: u64 },
+    BytesRelayed {
+        bytes: u64,
+        total: u64,
+    },
 }
 
 /// What differs between the phone and the tests.
@@ -59,7 +70,11 @@ struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { flows: 128, udp_idle: Duration::from_secs(60), connect: Duration::from_secs(30) }
+        Self {
+            flows: 128,
+            udp_idle: Duration::from_secs(60),
+            connect: Duration::from_secs(30),
+        }
     }
 }
 
@@ -82,10 +97,7 @@ struct Sessions {
 
 impl Relay {
     /// `network_state` is asked on a session's thread each time the watch must be told.
-    pub fn new(
-        network_state: impl Fn() -> NetworkState + Send + Sync + 'static,
-        events: impl Fn(Event) + Send + Sync + 'static,
-    ) -> Self {
+    pub fn new(network_state: impl Fn() -> NetworkState + Send + Sync + 'static, events: impl Fn(Event) + Send + Sync + 'static) -> Self {
         Self::with_limits(Limits::default(), network_state, events)
     }
 

@@ -48,9 +48,18 @@ pub enum Message {
     /// 0x0D, W to P.
     PushData { id: u32, data: Vec<u8> },
     /// 0x0E, both ways. `src` is the watch's side and `dst` the server in both directions.
-    UdpV2 { src: SocketAddrV4, dst: SocketAddrV4, x: u16, payload: Vec<u8> },
+    UdpV2 {
+        src: SocketAddrV4,
+        dst: SocketAddrV4,
+        x: u16,
+        payload: Vec<u8>,
+    },
     /// 0x0F, P to W.
-    UdpV2Failure { src: SocketAddrV4, dst: SocketAddrV4, payload: Vec<u8> },
+    UdpV2Failure {
+        src: SocketAddrV4,
+        dst: SocketAddrV4,
+        payload: Vec<u8>,
+    },
     /// 0x10, W to P. The meaning of its fields is unknown.
     HandshakeStart { a: u32, body: Vec<u8> },
     /// 0x11, P to W.
@@ -62,7 +71,10 @@ pub enum Message {
 impl Message {
     /// The stock phone's answer to HANDSHAKE_START.
     pub fn handshake_ack() -> Self {
-        Self::HandshakeAck { version: VERSION, body: Vec::new() }
+        Self::HandshakeAck {
+            version: VERSION,
+            body: Vec::new(),
+        }
     }
 
     /// The bytes on the wire.
@@ -81,14 +93,10 @@ impl Message {
             Self::PullRequest { id, bytes } => Frame::new(0x08).u32(*id).u32(*bytes),
             Self::PullData { id, data } => Frame::new(0x09).u32(*id).bytes(data),
             Self::PackageName { prefix, package } => Frame::new(0x0a).u16(*prefix).bytes(package),
-            Self::ActiveNetwork(state) => {
-                Frame::new(0x0b).u32(state.network_type as u32).u8(state.metered.into())
-            }
+            Self::ActiveNetwork(state) => Frame::new(0x0b).u32(state.network_type as u32).u8(state.metered.into()),
             Self::PushRequest { id, bytes } => Frame::new(0x0c).u32(*id).u32(*bytes),
             Self::PushData { id, data } => Frame::new(0x0d).u32(*id).bytes(data),
-            Self::UdpV2 { src, dst, x, payload } => {
-                Frame::new(0x0e).addr(src).addr(dst).u16(*x).bytes(payload)
-            }
+            Self::UdpV2 { src, dst, x, payload } => Frame::new(0x0e).addr(src).addr(dst).u16(*x).bytes(payload),
             Self::UdpV2Failure { src, dst, payload } => Frame::new(0x0f).addr(src).addr(dst).bytes(payload),
             Self::HandshakeStart { a, body } => Frame::new(0x10).u32(*a).bytes(body),
             Self::HandshakeAck { version, body } => Frame::new(0x11).u32(*version).bytes(body),
@@ -101,26 +109,73 @@ impl Message {
     fn decode(frame: &[u8]) -> Self {
         let mut f = Fields(&frame[1..]);
         match frame[0] {
-            0x01 => Self::TcpOpen { stream: f.u32(), dst: f.addr(), x: f.u16() },
+            0x01 => Self::TcpOpen {
+                stream: f.u32(),
+                dst: f.addr(),
+                x: f.u16(),
+            },
             0x02 => Self::TcpClose { stream: f.u32() },
-            0x03 => Self::TcpWrite { stream: f.u32(), payload: f.bytes() },
-            0x04 => Self::Udp { addr: f.addr(), payload: f.bytes() },
+            0x03 => Self::TcpWrite {
+                stream: f.u32(),
+                payload: f.bytes(),
+            },
+            0x04 => Self::Udp {
+                addr: f.addr(),
+                payload: f.bytes(),
+            },
             0x05 => Self::Ping { nonce: f.u32() },
             0x06 => Self::Ack { stream: f.u32() },
-            0x07 => Self::UdpFailure { addr: f.addr(), payload: f.bytes() },
-            0x08 => Self::PullRequest { id: f.u32(), bytes: f.u32() },
-            0x09 => Self::PullData { id: f.u32(), data: f.bytes() },
-            0x0a => Self::PackageName { prefix: f.u16(), package: f.bytes() },
-            0x0b => {
-                Self::ActiveNetwork(NetworkState { network_type: f.u32() as i32, metered: f.u8() != 0 })
-            }
-            0x0c => Self::PushRequest { id: f.u32(), bytes: f.u32() },
-            0x0d => Self::PushData { id: f.u32(), data: f.bytes() },
-            0x0e => Self::UdpV2 { src: f.addr(), dst: f.addr(), x: f.u16(), payload: f.bytes() },
-            0x0f => Self::UdpV2Failure { src: f.addr(), dst: f.addr(), payload: f.bytes() },
-            0x10 => Self::HandshakeStart { a: f.u32(), body: f.bytes() },
-            0x11 => Self::HandshakeAck { version: f.u32(), body: f.bytes() },
-            0x12 => Self::HandshakeDone { a: f.u32(), body: f.bytes() },
+            0x07 => Self::UdpFailure {
+                addr: f.addr(),
+                payload: f.bytes(),
+            },
+            0x08 => Self::PullRequest {
+                id: f.u32(),
+                bytes: f.u32(),
+            },
+            0x09 => Self::PullData {
+                id: f.u32(),
+                data: f.bytes(),
+            },
+            0x0a => Self::PackageName {
+                prefix: f.u16(),
+                package: f.bytes(),
+            },
+            0x0b => Self::ActiveNetwork(NetworkState {
+                network_type: f.u32() as i32,
+                metered: f.u8() != 0,
+            }),
+            0x0c => Self::PushRequest {
+                id: f.u32(),
+                bytes: f.u32(),
+            },
+            0x0d => Self::PushData {
+                id: f.u32(),
+                data: f.bytes(),
+            },
+            0x0e => Self::UdpV2 {
+                src: f.addr(),
+                dst: f.addr(),
+                x: f.u16(),
+                payload: f.bytes(),
+            },
+            0x0f => Self::UdpV2Failure {
+                src: f.addr(),
+                dst: f.addr(),
+                payload: f.bytes(),
+            },
+            0x10 => Self::HandshakeStart {
+                a: f.u32(),
+                body: f.bytes(),
+            },
+            0x11 => Self::HandshakeAck {
+                version: f.u32(),
+                body: f.bytes(),
+            },
+            0x12 => Self::HandshakeDone {
+                a: f.u32(),
+                body: f.bytes(),
+            },
             opcode => unreachable!("frame_length refuses opcode {opcode:#04x}"),
         }
     }
@@ -145,7 +200,9 @@ fn frame_length(data: &[u8]) -> Result<Option<usize>, ProtocolError> {
     if !has_payload {
         return Ok(Some(header));
     }
-    Ok(data.get(header - 2..header).map(|len| header + usize::from(u16::from_be_bytes([len[0], len[1]]))))
+    Ok(data
+        .get(header - 2..header)
+        .map(|len| header + usize::from(u16::from_be_bytes([len[0], len[1]]))))
 }
 
 /// Why a link must be closed. The stock phone drops it too.
@@ -185,7 +242,11 @@ impl Decoder {
     }
 
     fn with_max_frame(max_frame: usize) -> Self {
-        Self { buffer: Vec::new(), max_frame, failed: None }
+        Self {
+            buffer: Vec::new(),
+            max_frame,
+            failed: None,
+        }
     }
 
     /// Takes the next bytes and appends the messages they complete to `out`. After an error every
@@ -286,31 +347,71 @@ mod tests {
         let (dns, watch, one) = (addr("8.8.8.8:53"), addr("192.168.1.2:50001"), addr("1.1.1.1:53"));
         vec![
             (
-                Message::TcpOpen { stream: 7, dst: addr("93.184.216.34:443"), x: 0x42 },
+                Message::TcpOpen {
+                    stream: 7,
+                    dst: addr("93.184.216.34:443"),
+                    x: 0x42,
+                },
                 "01000000075db8d82201bb0042",
             ),
             (Message::TcpClose { stream: 7 }, "0200000007"),
-            (Message::TcpWrite { stream: 7, payload: b"hello".into() }, "0300000007000568656c6c6f"),
-            (Message::Udp { addr: dns, payload: vec![0xab, 0xcd, 0xef] }, "040808080800350003abcdef"),
+            (
+                Message::TcpWrite {
+                    stream: 7,
+                    payload: b"hello".into(),
+                },
+                "0300000007000568656c6c6f",
+            ),
+            (
+                Message::Udp {
+                    addr: dns,
+                    payload: vec![0xab, 0xcd, 0xef],
+                },
+                "040808080800350003abcdef",
+            ),
             (Message::Ping { nonce: 0xdead_beef }, "05deadbeef"),
             (Message::Ack { stream: 7 }, "0600000007"),
-            (Message::UdpFailure { addr: dns, payload: vec![0] }, "07080808080035000100"),
+            (
+                Message::UdpFailure {
+                    addr: dns,
+                    payload: vec![0],
+                },
+                "07080808080035000100",
+            ),
             (Message::PullRequest { id: 1, bytes: 0x10_0000 }, "080000000100100000"),
             (Message::PullData { id: 1, data: vec![0; 4] }, "0900000001000400000000"),
             (
-                Message::PackageName { prefix: 0x1234, package: b"com.example".into() },
+                Message::PackageName {
+                    prefix: 0x1234,
+                    package: b"com.example".into(),
+                },
                 "0a1234000b636f6d2e6578616d706c65",
             ),
             (network(1, false), "0b0000000100"),
             (network(-1, true), "0bffffffff01"),
             (Message::PushRequest { id: 2, bytes: 0x2000 }, "0c0000000200002000"),
-            (Message::PushData { id: 2, data: vec![0xaa, 0xaa] }, "0d000000020002aaaa"),
             (
-                Message::UdpV2 { src: watch, dst: one, x: 9, payload: vec![0xbe, 0xef] },
+                Message::PushData {
+                    id: 2,
+                    data: vec![0xaa, 0xaa],
+                },
+                "0d000000020002aaaa",
+            ),
+            (
+                Message::UdpV2 {
+                    src: watch,
+                    dst: one,
+                    x: 9,
+                    payload: vec![0xbe, 0xef],
+                },
                 "0ec0a80102c35101010101003500090002beef",
             ),
             (
-                Message::UdpV2Failure { src: watch, dst: one, payload: vec![0xbe, 0xef] },
+                Message::UdpV2Failure {
+                    src: watch,
+                    dst: one,
+                    payload: vec![0xbe, 0xef],
+                },
                 "0fc0a80102c3510101010100350002beef",
             ),
             (Message::HandshakeStart { a: 1, body: vec![1, 2, 3] }, "10000000010003010203"),
@@ -388,9 +489,16 @@ mod tests {
 
     #[test]
     fn an_oversized_frame_ends_the_link_before_it_is_complete() {
-        let frame = Message::TcpWrite { stream: 1, payload: vec![0; 94] }.encode();
+        let frame = Message::TcpWrite {
+            stream: 1,
+            payload: vec![0; 94],
+        }
+        .encode();
         let mut out = Vec::new();
-        assert_eq!(Decoder::with_max_frame(100).feed(&frame[..7], &mut out), Err(ProtocolError::Oversized(101)));
+        assert_eq!(
+            Decoder::with_max_frame(100).feed(&frame[..7], &mut out),
+            Err(ProtocolError::Oversized(101))
+        );
         Decoder::with_max_frame(101).feed(&frame, &mut out).unwrap();
         assert_eq!(out.len(), 1);
     }
@@ -398,7 +506,12 @@ mod tests {
     #[test]
     fn the_largest_payload_round_trips() {
         let addr = SocketAddrV4::new(Ipv4Addr::BROADCAST, u16::MAX);
-        let message = Message::UdpV2 { src: addr, dst: addr, x: u16::MAX, payload: vec![7; 65_535] };
+        let message = Message::UdpV2 {
+            src: addr,
+            dst: addr,
+            x: u16::MAX,
+            payload: vec![7; 65_535],
+        };
         let mut out = Vec::new();
         Decoder::new().feed(&message.encode(), &mut out).unwrap();
         assert_eq!(out, [message]);

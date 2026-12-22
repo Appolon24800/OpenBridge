@@ -285,7 +285,10 @@ mod wire {
 
     impl Duration {
         pub fn of_millis(millis: i64) -> Self {
-            Self { seconds: Some(millis.div_euclid(1000)), nanos: Some(millis.rem_euclid(1000) as i32 * 1_000_000) }
+            Self {
+                seconds: Some(millis.div_euclid(1000)),
+                nanos: Some(millis.rem_euclid(1000) as i32 * 1_000_000),
+            }
         }
         pub fn to_millis(&self) -> i64 {
             let millis = i64::from(self.nanos.unwrap_or(0) / 1_000_000);
@@ -328,7 +331,12 @@ struct Limits {
 /// shorter queues, the shown session's last, then without the art.
 const LIMITS: [Limits; 9] = {
     const fn limits(other_icons: bool, other_queues: usize, queue: usize, art: bool) -> Limits {
-        Limits { other_icons, other_queues, queue, art }
+        Limits {
+            other_icons,
+            other_queues,
+            queue,
+            art,
+        }
     }
     [
         limits(true, QUEUE_ITEMS, QUEUE_ITEMS, true),
@@ -365,7 +373,12 @@ pub(crate) struct Adaptive {
 
 impl Adaptive {
     pub fn new(host: Arc<Host>) -> Self {
-        Self { host, links: Mutex::default(), sending: Mutex::default(), icons: Mutex::default() }
+        Self {
+            host,
+            links: Mutex::default(),
+            sending: Mutex::default(),
+            icons: Mutex::default(),
+        }
     }
 
     pub fn on_rpc(&self, conn: &Conn, request: &Request) -> bool {
@@ -404,7 +417,8 @@ impl Adaptive {
             }
             drop(links);
             let names: Vec<_> = subscription.parts.into_iter().filter_map(|part| part.value).collect();
-            self.host.info(&format!("The watch subscribed to the phone's media state ({})", names.join(", ")));
+            self.host
+                .info(&format!("The watch subscribed to the phone's media state ({})", names.join(", ")));
         }
         let mut command_token = None;
         if let Some(commands) = watch.commands {
@@ -444,7 +458,8 @@ impl Adaptive {
                 }
             }
         }
-        self.host.info(&format!("Media commands from the watch: {applied} applied, {failed} failed"));
+        self.host
+            .info(&format!("Media commands from the watch: {applied} applied, {failed} failed"));
     }
 
     fn action(&self, conn: &Conn, session: &Session, command: Kind) -> Option<Action> {
@@ -491,7 +506,11 @@ impl Adaptive {
 
         let mut links = lock(&self.links);
         let link = links.entry(conn.id()).or_default();
-        let mut update = wire::Update { subscription_token: link.token.clone(), command_token, ..Default::default() };
+        let mut update = wire::Update {
+            subscription_token: link.token.clone(),
+            command_token,
+            ..Default::default()
+        };
         for limits in LIMITS {
             (update.sessions, update.assets) = fill(&sessions, &audio, &icons, art.as_ref(), &link.images, limits);
             if update.encoded_len() <= UPDATE_BYTES {
@@ -499,7 +518,10 @@ impl Adaptive {
             }
         }
         let named = update.sessions.iter().flat_map(|list| &list.sessions).flat_map(|info| {
-            [info.application_icon.clone(), info.metadata.as_ref().and_then(|metadata| metadata.artwork.clone())]
+            [
+                info.application_icon.clone(),
+                info.metadata.as_ref().and_then(|metadata| metadata.artwork.clone()),
+            ]
         });
         link.images = named.flatten().collect();
         link.queues = sessions
@@ -530,7 +552,11 @@ impl Adaptive {
         if let Some(icon) = lock(&self.icons).get(package) {
             return Some(icon.clone());
         }
-        let bytes = self.host.phone.icon(package, ICON_PIXELS, IconFormat::Webp).filter(|bytes| !bytes.is_empty())?;
+        let bytes = self
+            .host
+            .phone
+            .icon(package, ICON_PIXELS, IconFormat::Webp)
+            .filter(|bytes| !bytes.is_empty())?;
         let icon = Arc::new(Image::new(bytes));
         lock(&self.icons).insert(package.to_string(), icon.clone());
         Some(icon)
@@ -595,8 +621,9 @@ fn session_info(session: &Session, audio: &Audio, queue_items: usize) -> wire::S
         }),
         play_when_ready: Some(session.is_playing()),
         playback_state: Some(playback_state(session.state)),
-        position: (session.position >= 0)
-            .then(|| wire::Position { position: Some(wire::Duration::of_millis(session.position)) }),
+        position: (session.position >= 0).then(|| wire::Position {
+            position: Some(wire::Duration::of_millis(session.position)),
+        }),
         current_item: queue.map(|(current, _)| current as i32),
         metadata: Some(wire::Metadata {
             title: text(&session.title),
@@ -604,7 +631,9 @@ fn session_info(session: &Session, audio: &Audio, queue_items: usize) -> wire::S
             duration: (session.duration > 0).then(|| wire::Duration::of_millis(session.duration)),
             ..Default::default()
         }),
-        queue: queue.map(|(_, items)| wire::Queue { items: items.iter().map(queue_item).collect() }),
+        queue: queue.map(|(_, items)| wire::Queue {
+            items: items.iter().map(queue_item).collect(),
+        }),
         commands: Some(player_commands(session)),
         is_playing: Some(session.is_playing()),
     }
@@ -691,7 +720,10 @@ mod tests {
     const TOKEN: &str = "60b1fddf-4c97-4933-898d-83e9fd412249";
 
     fn unhex(text: &str) -> Vec<u8> {
-        (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
     }
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -735,18 +767,45 @@ mod tests {
     }
     fn commands(session_id: Option<&str>, token: Option<&str>, kinds: Vec<Kind>) -> Vec<u8> {
         let commands = kinds.into_iter().map(|kind| Command { kind: Some(kind) }).collect();
-        let session = SessionCommands { session_id: session_id.map(Into::into), commands };
-        let request = CommandRequest { sessions: vec![session], token: token.map(Into::into) };
-        WatchRequest { commands: Some(request), subscription: None }.encode_to_vec()
+        let session = SessionCommands {
+            session_id: session_id.map(Into::into),
+            commands,
+        };
+        let request = CommandRequest {
+            sessions: vec![session],
+            token: token.map(Into::into),
+        };
+        WatchRequest {
+            commands: Some(request),
+            subscription: None,
+        }
+        .encode_to_vec()
     }
     fn info(session: &Session) -> SessionInfo {
-        session_info(session, &Audio { volume: 7, max: 15, ..Default::default() }, QUEUE_ITEMS)
+        session_info(
+            session,
+            &Audio {
+                volume: 7,
+                max: 15,
+                ..Default::default()
+            },
+            QUEUE_ITEMS,
+        )
     }
     fn with_art(session: Session, art: &[u8]) -> Session {
-        Session { art: STANDARD.encode(art), ..session }
+        Session {
+            art: STANDARD.encode(art),
+            ..session
+        }
     }
     fn queue(count: i64) -> Vec<Item> {
-        (0..count).map(|i| Item { id: 10_000 + i, title: format!("Track {i}"), ..Default::default() }).collect()
+        (0..count)
+            .map(|i| Item {
+                id: 10_000 + i,
+                title: format!("Track {i}"),
+                ..Default::default()
+            })
+            .collect()
     }
 
     #[test]
@@ -763,9 +822,17 @@ mod tests {
     fn the_two_updates_of_the_capture_encode_byte_for_byte() {
         let sessions = Some(SessionList::default());
         let options = Some(Options { state_lost: Some(true) });
-        let lost = Update { sessions: sessions.clone(), options, ..Default::default() };
+        let lost = Update {
+            sessions: sessions.clone(),
+            options,
+            ..Default::default()
+        };
         assert_eq!(hex(&lost.encode_to_vec()), UPDATE_STATE_LOST);
-        let answer = Update { subscription_token: Some(TOKEN.into()), sessions, ..Default::default() };
+        let answer = Update {
+            subscription_token: Some(TOKEN.into()),
+            sessions,
+            ..Default::default()
+        };
         assert_eq!(hex(&answer.encode_to_vec()), UPDATE_ANSWER);
     }
 
@@ -785,8 +852,22 @@ mod tests {
         for millis in [0, 1, 999, 61_500, 3_600_000, -1] {
             assert_eq!(Duration::of_millis(millis).to_millis(), millis);
         }
-        assert_eq!(Duration { seconds: Some(i64::MAX), nanos: None }.to_millis(), i64::MAX);
-        assert_eq!(Duration { seconds: Some(i64::MIN), nanos: None }.to_millis(), i64::MIN);
+        assert_eq!(
+            Duration {
+                seconds: Some(i64::MAX),
+                nanos: None
+            }
+            .to_millis(),
+            i64::MAX
+        );
+        assert_eq!(
+            Duration {
+                seconds: Some(i64::MIN),
+                nanos: None
+            }
+            .to_millis(),
+            i64::MIN
+        );
     }
 
     #[test]
@@ -797,11 +878,25 @@ mod tests {
         assert_eq!(info.session_id.as_deref(), Some("phone:org.example.player"));
         assert_eq!(info.package_name.as_deref(), Some(APP));
         assert_eq!(info.application_label.as_deref(), Some("Player"));
-        assert_eq!(info.volume, Some(Volume { min: Some(0), max: Some(15), volume: Some(7), muted: Some(false) }));
-        assert_eq!((info.play_when_ready, info.is_playing, info.playback_state), (Some(true), Some(true), Some(3)));
+        assert_eq!(
+            info.volume,
+            Some(Volume {
+                min: Some(0),
+                max: Some(15),
+                volume: Some(7),
+                muted: Some(false)
+            })
+        );
+        assert_eq!(
+            (info.play_when_ready, info.is_playing, info.playback_state),
+            (Some(true), Some(true), Some(3))
+        );
         assert_eq!(info.position.as_ref().unwrap().position.as_ref().unwrap().to_millis(), 30_000);
         let metadata = info.metadata.as_ref().unwrap();
-        assert_eq!((metadata.title.as_deref(), metadata.artist.as_deref()), (Some("Song"), Some("Artist")));
+        assert_eq!(
+            (metadata.title.as_deref(), metadata.artist.as_deref()),
+            (Some("Song"), Some("Artist"))
+        );
         assert_eq!(metadata.duration.as_ref().unwrap().to_millis(), 240_000);
         let on = Some(true);
         let off = Some(false);
@@ -830,7 +925,12 @@ mod tests {
             position: 1500,
             title: "T".into(),
             queue_id: 5,
-            queue: vec![Item { id: 5, title: "Q".into(), uri: "u".into(), ..Default::default() }],
+            queue: vec![Item {
+                id: 5,
+                title: "Q".into(),
+                uri: "u".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         let mut info = info(&session);
@@ -856,7 +956,14 @@ mod tests {
 
     #[test]
     fn a_session_without_media_and_without_volume_stays_minimal() {
-        let info = session_info(&Session { package: APP.into(), ..Default::default() }, &Audio::default(), QUEUE_ITEMS);
+        let info = session_info(
+            &Session {
+                package: APP.into(),
+                ..Default::default()
+            },
+            &Audio::default(),
+            QUEUE_ITEMS,
+        );
         assert_eq!((info.play_when_ready, info.playback_state), (Some(false), Some(1)));
         assert_eq!((info.position, info.volume, info.application_label), (None, None, None));
         assert_eq!(info.metadata, Some(Metadata::default()));
@@ -865,8 +972,15 @@ mod tests {
 
     #[test]
     fn the_framework_states_map_to_those_of_the_protocol() {
-        let states =
-            [STATE_NONE, STATE_ERROR, STATE_STOPPED, STATE_PAUSED, STATE_PLAYING, STATE_BUFFERING, STATE_CONNECTING];
+        let states = [
+            STATE_NONE,
+            STATE_ERROR,
+            STATE_STOPPED,
+            STATE_PAUSED,
+            STATE_PLAYING,
+            STATE_BUFFERING,
+            STATE_CONNECTING,
+        ];
         assert_eq!(states.map(playback_state), [1, 1, 4, 3, 3, 2, 2]);
     }
 
@@ -881,10 +995,16 @@ mod tests {
         let favorite = custom("Add to favorites", "FAVORITE");
         let mut session = player_session();
         session.actions = 7_339_981;
-        session.custom =
-            vec![custom("Skip Previous", "SKIP_PREVIOUS"), custom("Skip Next", "SKIP_NEXT"), favorite.clone()];
+        session.custom = vec![
+            custom("Skip Previous", "SKIP_PREVIOUS"),
+            custom("Skip Next", "SKIP_NEXT"),
+            favorite.clone(),
+        ];
         let commands = player_commands(&session);
-        assert_eq!([commands.next, commands.next_item, commands.previous, commands.previous_item], [Some(true); 4]);
+        assert_eq!(
+            [commands.next, commands.next_item, commands.previous, commands.previous_item],
+            [Some(true); 4]
+        );
         assert_eq!([commands.seek_forward, commands.seek_back], [Some(false); 2]);
 
         session.custom = vec![favorite];
@@ -894,7 +1014,11 @@ mod tests {
 
     #[test]
     fn the_queue_goes_with_the_index_of_its_current_item() {
-        let mut session = Session { queue: queue(30), queue_id: 10_004, ..player_session() };
+        let mut session = Session {
+            queue: queue(30),
+            queue_id: 10_004,
+            ..player_session()
+        };
         let shown = info(&session);
         assert_eq!(shown.current_item, Some(4));
         let items = shown.queue.unwrap().items;
@@ -948,20 +1072,29 @@ mod tests {
     #[test]
     fn every_command_reaches_the_player() {
         let rig = Rig::playing();
-        let session = Session { queue: queue(4), queue_id: 10_000, actions: ACTION_SKIP_TO_NEXT, ..player_session() };
+        let session = Session {
+            queue: queue(4),
+            queue_id: 10_000,
+            actions: ACTION_SKIP_TO_NEXT,
+            ..player_session()
+        };
         rig.phone.set_sessions(vec![session]);
         let kinds = vec![
             Kind::Play(Flag { value: None }),
             Kind::Next(Empty {}),
             Kind::Previous(Empty {}),
-            Kind::SeekTo(SeekTo { position: Some(Duration::of_millis(90_000)) }),
+            Kind::SeekTo(SeekTo {
+                position: Some(Duration::of_millis(90_000)),
+            }),
             Kind::SeekForward(Empty {}),
             Kind::SeekBack(Empty {}),
             Kind::SetVolume(Number { value: Some(25) }),
             Kind::VolumeUp(Empty {}),
             Kind::VolumeDown(Empty {}),
             Kind::Mute(Flag { value: Some(true) }),
-            Kind::Custom(Text { value: Some("thumbs_up".into()) }),
+            Kind::Custom(Text {
+                value: Some("thumbs_up".into()),
+            }),
             Kind::QueueItem(Number { value: Some(3) }),
         ];
         ask(&rig, &commands(Some("phone:org.example.player"), None, kinds));
@@ -995,10 +1128,18 @@ mod tests {
     #[test]
     fn a_command_goes_to_its_session_and_a_failure_does_not_stop_the_rest() {
         let rig = Rig::playing();
-        let youtube = Session { token: 2, package: "org.youtube".into(), state: STATE_PAUSED, ..player_session() };
+        let youtube = Session {
+            token: 2,
+            package: "org.youtube".into(),
+            state: STATE_PAUSED,
+            ..player_session()
+        };
         rig.phone.set_sessions(vec![youtube, player_session()]);
         let play = || Kind::Play(Flag { value: Some(true) });
-        ask(&rig, &commands(Some("phone:org.youtube"), None, vec![Kind::Custom(Text { value: None }), play()]));
+        ask(
+            &rig,
+            &commands(Some("phone:org.youtube"), None, vec![Kind::Custom(Text { value: None }), play()]),
+        );
         assert_eq!(rig.phone.calls(), ["2 play"]);
         assert_eq!(rig.last_line(), "Media commands from the watch: 1 applied, 1 failed");
 
@@ -1011,7 +1152,11 @@ mod tests {
     #[test]
     fn a_queue_pick_is_an_index_into_the_list_the_watch_shows() {
         let rig = Rig::playing();
-        let session = |queue_id| Session { queue: queue(1000), queue_id, ..player_session() };
+        let session = |queue_id| Session {
+            queue: queue(1000),
+            queue_id,
+            ..player_session()
+        };
         let pick = |index| commands(None, None, vec![Kind::QueueItem(Number { value: Some(index) })]);
         rig.phone.set_sessions(vec![session(10_900)]);
         subscribe(&rig);
@@ -1056,8 +1201,14 @@ mod tests {
     fn every_session_goes_and_only_the_first_carries_its_art() {
         let rig = Rig::new();
         *rig.phone.icon.lock().unwrap() = Some(vec![9]);
-        let youtube = Session { token: 2, package: "org.youtube".into(), state: STATE_PAUSED, ..player_session() };
-        rig.phone.set_sessions(vec![with_art(youtube, &[8, 8]), with_art(player_session(), &[1, 2, 3])]);
+        let youtube = Session {
+            token: 2,
+            package: "org.youtube".into(),
+            state: STATE_PAUSED,
+            ..player_session()
+        };
+        rig.phone
+            .set_sessions(vec![with_art(youtube, &[8, 8]), with_art(player_session(), &[1, 2, 3])]);
 
         let update = subscribe(&rig);
         let infos = infos(&update);
@@ -1072,7 +1223,10 @@ mod tests {
         assert_eq!(infos[1].application_icon.as_ref(), Some(&icon));
         assert_eq!(update.assets[&icon], [9]);
         assert_eq!(update.assets.len(), 2);
-        assert_eq!(*rig.phone.icons_drawn.lock().unwrap(), ["org.example.player 100 webp", "org.youtube 100 webp"]);
+        assert_eq!(
+            *rig.phone.icons_drawn.lock().unwrap(),
+            ["org.example.player 100 webp", "org.youtube 100 webp"]
+        );
     }
 
     #[test]
@@ -1094,8 +1248,19 @@ mod tests {
 
         // The watch lost its state: everything goes again.
         let options = Some(Options { state_lost: Some(true) });
-        let subscription = Some(Subscription { token: Some("lost-1".into()), parts: Vec::new(), options });
-        ask(&rig, &WatchRequest { commands: None, subscription }.encode_to_vec());
+        let subscription = Some(Subscription {
+            token: Some("lost-1".into()),
+            parts: Vec::new(),
+            options,
+        });
+        ask(
+            &rig,
+            &WatchRequest {
+                commands: None,
+                subscription,
+            }
+            .encode_to_vec(),
+        );
         let lost = update(&rig);
         assert_eq!((lost.subscription_token.as_deref(), lost.assets.len()), (Some("lost-1"), 2));
 
@@ -1120,7 +1285,13 @@ mod tests {
         let session = |package: &str, updated, title: usize| Session {
             package: package.into(),
             updated,
-            queue: (0..100).map(|id| Item { id, title: "x".repeat(title), ..Default::default() }).collect(),
+            queue: (0..100)
+                .map(|id| Item {
+                    id,
+                    title: "x".repeat(title),
+                    ..Default::default()
+                })
+                .collect(),
             queue_id: 50,
             ..with_art(player_session(), &vec![7; 32 * 1024])
         };
@@ -1136,14 +1307,27 @@ mod tests {
             let update = subscribe(&rig);
             assert!(update.encoded_len() <= UPDATE_BYTES);
             let infos = infos(&update);
-            let items =
-                |i: usize| infos.get(i).and_then(|info| info.queue.as_ref()).map_or(0, |queue| queue.items.len());
+            let items = |i: usize| {
+                infos
+                    .get(i)
+                    .and_then(|info| info.queue.as_ref())
+                    .map_or(0, |queue| queue.items.len())
+            };
             let icon = |i: usize| infos.get(i).is_some_and(|info| info.application_icon.is_some());
             (icon(0), icon(1), items(0), items(1), artwork(&infos[0]).is_some())
         };
-        assert_eq!(sent(5_000, vec![session("a", 2, 20), session("b", 1, 20)]), (true, true, 100, 100, true));
-        assert_eq!(sent(25_000, vec![session("a", 2, 200), session("b", 1, 200)]), (true, false, 100, 20, true));
-        assert_eq!(sent(5_000, vec![session("a", 2, 700), session("b", 1, 700)]), (true, false, 50, 0, true));
+        assert_eq!(
+            sent(5_000, vec![session("a", 2, 20), session("b", 1, 20)]),
+            (true, true, 100, 100, true)
+        );
+        assert_eq!(
+            sent(25_000, vec![session("a", 2, 200), session("b", 1, 200)]),
+            (true, false, 100, 20, true)
+        );
+        assert_eq!(
+            sent(5_000, vec![session("a", 2, 700), session("b", 1, 700)]),
+            (true, false, 50, 0, true)
+        );
         let mut large = session("a", 2, 20);
         large.art = STANDARD.encode(vec![7; 95 * 1024]);
         assert_eq!(sent(5_000, vec![large]), (true, false, 0, 0, false));

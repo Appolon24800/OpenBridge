@@ -37,7 +37,11 @@ pub struct CaptureLog {
 
 impl CaptureLog {
     pub fn new(dir: PathBuf, on: Switch) -> Self {
-        Self { dir, on, file: Mutex::new(None) }
+        Self {
+            dir,
+            on,
+            file: Mutex::new(None),
+        }
     }
 
     /// Writes one line at once, so a session that ends badly keeps what arrived. A line that cannot be
@@ -73,7 +77,10 @@ impl CaptureLog {
         for path in old.iter().take((old.len() + 1).saturating_sub(KEEP)) {
             let _ = fs::remove_file(path);
         }
-        OpenOptions::new().create(true).append(true).open(self.dir.join(format!("{PREFIX}{}{SUFFIX}", timestamp(now))))
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.dir.join(format!("{PREFIX}{}{SUFFIX}", timestamp(now))))
     }
 }
 
@@ -101,7 +108,12 @@ fn timestamp(ms: i64) -> String {
     let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
     let year = year + era * 400 + i64::from(month <= 2);
     let day = day - (153 * shifted + 2) / 5 + 1;
-    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", second / 3_600, second / 60 % 60, second % 60)
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+        second / 3_600,
+        second / 60 % 60,
+        second % 60
+    )
 }
 
 #[cfg(test)]
@@ -126,7 +138,12 @@ mod tests {
             line(&IN, 1_795_000_000_000),
             "{\"time\": \"1795000000000\", \"direction\": \"in\", \"carrier\": \"message\", \"node\": \"73be8fe4\", \"path\": \"/samsung_health/capability\", \"bytes\": \"eyJhIjoxfQ==\"}\n"
         );
-        let odd = Exchange { outgoing: true, path: "a\"\n", bytes: b"", ..IN };
+        let odd = Exchange {
+            outgoing: true,
+            path: "a\"\n",
+            bytes: b"",
+            ..IN
+        };
         let parsed: serde_json::Value = serde_json::from_str(&line(&odd, 1)).unwrap();
         assert_eq!((&parsed["direction"], &parsed["path"]), (&"out".into(), &"a\"\n".into()));
     }

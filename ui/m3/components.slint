@@ -1,0 +1,600 @@
+import { Easing, Palette, Type, Shape, Motion, Spacing } from "tokens.slint";
+import { SafeArea } from "../state.slint";
+
+export enum DialogKind { none, transfer, remove-health }
+
+// The dialog over the pages. While one is open, nothing under it reacts.
+export global Overlay {
+    in-out property <DialogKind> dialog: DialogKind.none;
+    out property <bool> modal: dialog != DialogKind.none;
+}
+
+export component Label inherits Text {
+    font-family: Type.family;
+    font-size: Type.body-medium;
+    color: Palette.on-surface;
+    vertical-alignment: center;
+    overflow: elide;
+    min-width: 0px;
+}
+
+// A text that wraps instead of being cut.
+export component Paragraph inherits Label {
+    wrap: word-wrap;
+    overflow: clip;
+}
+
+export component Symbol inherits Image {
+    in property <image> glyph;
+    in property <color> ink: Palette.on-surface-variant;
+    source: glyph;
+    colorize: ink;
+    width: 24px;
+    height: 24px;
+    image-fit: contain;
+}
+
+// The base of everything that can be pressed: a state layer, the keyboard and the screen reader.
+export component ActionArea inherits Rectangle {
+    in property <string> description;
+    in property <color> ink: Palette.on-surface;
+    in property <bool> interactive: true;
+    in property <bool> in-modal;
+    in property <bool> show-state-layer: true;
+    out property <bool> available: interactive && (in-modal || !Overlay.modal);
+    out property <bool> pressed: input.pressed;
+    out property <bool> hovered: input.has-hover;
+    out property <bool> focused: focus.has-focus;
+    callback activated();
+    forward-focus: focus;
+    accessible-role: button;
+    accessible-label: description;
+    accessible-enabled: available;
+    accessible-action-default => { if (available) { root.activated(); } }
+    @children
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.ink;
+        opacity: !root.available || !root.show-state-layer ? 0 : input.pressed ? Palette.pressed-opacity :
+            focus.has-focus ? Palette.focus-opacity : input.has-hover ? Palette.hover-opacity : 0;
+        animate opacity { duration: Motion.reduced || input.pressed ? 0ms : Motion.short-3; easing: Easing.standard; }
+    }
+    focus := FocusScope {
+        enabled: root.available;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") { root.activated(); return accept; }
+            reject
+        }
+    }
+    input := TouchArea {
+        enabled: root.available;
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+}
+
+export component IconButton inherits ActionArea {
+    in property <image> glyph;
+    in property <bool> filled;
+    in property <length> diameter: Spacing.touch-target;
+    in property <length> glyph-size: 24px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    width: root.diameter;
+    height: root.diameter;
+    border-radius: Shape.full;
+    background: !root.filled ? transparent : root.interactive ? Palette.primary : Palette.surface-container-highest;
+    ink: root.filled && root.interactive ? Palette.on-primary : Palette.on-surface-variant;
+    Symbol {
+        width: root.glyph-size;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        ink: root.ink;
+        opacity: root.interactive ? 1 : 0.38;
+    }
+}
+
+export enum ButtonStyle { filled, tonal, outlined, text }
+
+export component Button inherits ActionArea {
+    in property <string> label;
+    in property <ButtonStyle> style: ButtonStyle.filled;
+    in property <bool> destructive;
+    property <length> side: root.style == ButtonStyle.text ? 12px : 24px;
+    description: label;
+    show-state-layer: false;
+    // The touch target is 48, the pill 40.
+    min-height: Spacing.touch-target;
+    preferred-height: self.min-height;
+    max-height: self.min-height;
+    min-width: Spacing.touch-target;
+    preferred-width: caption.preferred-width + 2 * root.side;
+    horizontal-stretch: 0;
+    ink: !root.interactive ? Palette.on-surface.with-alpha(0.38) :
+        root.style == ButtonStyle.filled ? Palette.on-primary :
+        root.style == ButtonStyle.tonal ? Palette.on-secondary-container :
+        root.destructive ? Palette.error : Palette.primary;
+    pill := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: max(40px, caption.preferred-height + 16px);
+        border-radius: Shape.full;
+        border-width: root.style == ButtonStyle.outlined ? 1px : 0px;
+        border-color: root.interactive ? Palette.outline : Palette.on-surface.with-alpha(0.12);
+        background: root.style == ButtonStyle.text || root.style == ButtonStyle.outlined ? transparent :
+            !root.interactive ? Palette.on-surface.with-alpha(0.12) :
+            root.style == ButtonStyle.filled ? Palette.primary : Palette.secondary-container;
+        Rectangle {
+            border-radius: Shape.full;
+            background: root.ink;
+            opacity: !root.available ? 0 : root.pressed ? Palette.pressed-opacity :
+                root.focused ? Palette.focus-opacity : root.hovered ? Palette.hover-opacity : 0;
+            animate opacity { duration: Motion.reduced || root.pressed ? 0ms : Motion.short-3; }
+        }
+        caption := Label {
+            x: root.side;
+            width: parent.width - 2 * root.side;
+            height: parent.height;
+            text: root.label;
+            color: root.ink;
+            font-size: Type.label-large;
+            font-weight: 500;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component SwitchIndicator inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> pressed;
+    in property <bool> hovered;
+    in property <bool> focused;
+    in property <bool> interactive: true;
+    property <length> center: root.checked ? 36px : 16px;
+    animate center { duration: Motion.reduced ? 0ms : Motion.short-4; easing: Easing.standard; }
+    width: 52px;
+    height: 32px;
+    opacity: root.interactive ? 1 : 0.38;
+    border-width: 2px;
+    border-radius: Shape.full;
+    border-color: root.checked ? Palette.primary : Palette.outline;
+    background: root.checked ? Palette.primary : Palette.surface-container-highest;
+    animate background, border-color { duration: Motion.reduced ? 0ms : Motion.short-4; }
+    Rectangle {
+        x: root.center - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 40px;
+        height: 40px;
+        border-radius: Shape.full;
+        background: root.checked ? Palette.primary : Palette.on-surface;
+        opacity: root.pressed ? Palette.pressed-opacity : root.focused ? Palette.focus-opacity : root.hovered ? Palette.hover-opacity : 0;
+        animate opacity { duration: Motion.reduced ? 0ms : Motion.short-3; }
+    }
+    thumb := Rectangle {
+        width: root.pressed ? 28px : root.checked ? 24px : 16px;
+        height: self.width;
+        x: root.center - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Shape.full;
+        background: root.checked ? Palette.on-primary : Palette.outline;
+        animate width { duration: Motion.reduced ? 0ms : Motion.short-4; easing: Easing.standard; }
+        Symbol {
+            width: 16px;
+            height: 16px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: @image-url("../icons/check.svg");
+            ink: Palette.primary;
+            opacity: root.checked ? 1 : 0;
+            animate opacity { duration: Motion.reduced ? 0ms : Motion.short-3; }
+        }
+    }
+}
+
+// A switch on its own. The value stays with the model: `toggled` asks for the new one.
+export component Switch inherits ActionArea {
+    in property <bool> checked;
+    callback toggled(bool);
+    show-state-layer: false;
+    width: 52px;
+    height: Spacing.touch-target;
+    horizontal-stretch: 0;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    activated => { root.toggled(!root.checked); }
+    SwitchIndicator {
+        y: (parent.height - self.height) / 2;
+        checked: root.checked;
+        pressed: root.pressed;
+        hovered: root.hovered;
+        focused: root.focused;
+        interactive: root.interactive;
+    }
+}
+
+// A title with a line under it.
+export component RowText inherits VerticalLayout {
+    in property <string> title;
+    in property <string> line;
+    in property <color> title-ink: Palette.on-surface;
+    in property <color> line-ink: Palette.on-surface-variant;
+    in property <bool> wrap-title;
+    in property <bool> wrap-line;
+    alignment: center;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    spacing: 2px;
+    if !root.wrap-title: Label { text: root.title; color: root.title-ink; font-size: Type.body-large; }
+    if root.wrap-title: Paragraph { text: root.title; color: root.title-ink; font-size: Type.body-large; }
+    if root.line != "" && !root.wrap-line: Label { text: root.line; color: root.line-ink; }
+    if root.line != "" && root.wrap-line: Paragraph { text: root.line; color: root.line-ink; }
+}
+
+// A list item that does one thing. `@children` go to its end.
+export component ListRow inherits ActionArea {
+    in property <image> glyph;
+    in property <string> title;
+    in property <string> line;
+    in property <color> title-ink: Palette.on-surface;
+    in property <color> line-ink: Palette.on-surface-variant;
+    in property <bool> wrap-line;
+    description: root.line == "" ? root.title : root.title + ", " + root.line;
+    min-height: max(root.line == "" ? 56px : 72px, contents.min-height);
+    preferred-height: max(self.min-height, contents.preferred-height);
+    vertical-stretch: 0;
+    border-radius: Shape.large;
+    contents := HorizontalLayout {
+        padding: Spacing.s;
+        padding-right: Spacing.s;
+        spacing: Spacing.l;
+        if root.glyph.width > 0: VerticalLayout {
+            alignment: center;
+            Symbol { glyph: root.glyph; ink: root.title-ink == Palette.on-surface ? Palette.on-surface-variant : root.title-ink; }
+        }
+        RowText {
+            title: root.title;
+            line: root.line;
+            title-ink: root.title-ink;
+            line-ink: root.line-ink;
+            wrap-title: true;
+            wrap-line: root.wrap-line;
+        }
+        @children
+    }
+}
+
+// A list item that is a switch as a whole.
+export component SwitchRow inherits ListRow {
+    in property <bool> checked;
+    callback toggled(bool);
+    description: root.title;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    title-ink: root.interactive ? Palette.on-surface : Palette.on-surface.with-alpha(0.38);
+    activated => { root.toggled(!root.checked); }
+    VerticalLayout {
+        alignment: center;
+        SwitchIndicator {
+            checked: root.checked;
+            pressed: root.pressed;
+            hovered: root.hovered;
+            focused: root.focused;
+            interactive: root.interactive;
+        }
+    }
+}
+
+// The name of a group of rows.
+export component GroupTitle inherits VerticalLayout {
+    in property <string> text;
+    padding-left: Spacing.s;
+    padding-right: Spacing.s;
+    padding-top: Spacing.xl;
+    padding-bottom: Spacing.s;
+    Label { text: root.text; color: Palette.primary; font-size: Type.title-small; font-weight: 500; }
+}
+
+// A label and its value, only to read.
+export component ValueRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    padding: Spacing.s;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    spacing: Spacing.l;
+    accessible-role: text;
+    accessible-label: root.label + ", " + root.value;
+    Paragraph {
+        text: root.label;
+        font-size: Type.body-large;
+        vertical-alignment: top;
+        horizontal-stretch: 1;
+        min-width: min(self.preferred-width, root.width * 0.45);
+        accessible-role: none;
+    }
+    Paragraph {
+        text: root.value;
+        color: Palette.on-surface-variant;
+        font-size: Type.body-large;
+        vertical-alignment: top;
+        horizontal-alignment: right;
+        horizontal-stretch: 1;
+        accessible-role: none;
+    }
+}
+
+// Something the user has to do before the page works.
+export component Notice inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    callback activated();
+    border-radius: Shape.extra-large;
+    background: Palette.secondary-container;
+    HorizontalLayout {
+        padding: Spacing.m;
+        padding-left: Spacing.xl;
+        padding-right: root.action == "" ? Spacing.xl : Spacing.m;
+        spacing: Spacing.m;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-height: Spacing.touch-target;
+            Paragraph { text: root.text; color: Palette.on-secondary-container; }
+        }
+        if root.action != "": VerticalLayout {
+            alignment: center;
+            Button { label: root.action; activated => { root.activated(); } }
+        }
+    }
+}
+
+// One quiet sentence where a list would be.
+export component Quiet inherits VerticalLayout {
+    in property <string> text;
+    padding: Spacing.xl;
+    padding-top: 96px;
+    Paragraph {
+        text: root.text;
+        color: Palette.on-surface-variant;
+        font-size: Type.body-large;
+        horizontal-alignment: center;
+    }
+}
+
+export component LinearProgress inherits Rectangle {
+    in property <float> value;
+    in property <bool> indeterminate;
+    in property <string> description;
+    property <float> done: clamp(root.value, 0, 1);
+    property <float> phase: root.indeterminate && root.visible && !Motion.reduced ? mod(animation-tick(), 1600ms) / 1600ms : 0.35;
+    property <length> start: root.indeterminate ? max(0px, (root.phase * 1.4 - 0.4) * root.width) : 0px;
+    property <length> end: root.indeterminate ? min(root.width, root.phase * 1.4 * root.width) : root.done * root.width;
+    height: 4px;
+    vertical-stretch: 0;
+    accessible-role: progress-indicator;
+    accessible-label: root.description;
+    accessible-value: root.indeterminate ? "" : round(root.done * 100) + "%";
+    // The track leaves a gap of 4 next to the bar.
+    if root.start > 4px: Rectangle {
+        x: 0px;
+        width: root.start - 4px;
+        border-radius: 2px;
+        background: Palette.secondary-container;
+    }
+    if root.end > root.start: Rectangle {
+        x: root.start;
+        width: max(4px, root.end - root.start);
+        border-radius: 2px;
+        background: Palette.primary;
+    }
+    if root.end < root.width - 4px: Rectangle {
+        x: root.end > 0px ? root.end + 4px : 0px;
+        width: root.width - self.x;
+        border-radius: 2px;
+        background: Palette.secondary-container;
+    }
+}
+
+export component TextField inherits Rectangle {
+    in property <string> label;
+    in property <bool> multiline;
+    in property <length> lines-height: 128px;
+    in property <bool> monospace;
+    in property <InputType> input-type: InputType.text;
+    in property <bool> in-modal;
+    // The color behind the field: the label cuts the outline with it.
+    in property <color> backdrop: Palette.surface;
+    in-out property <string> text <=> editor.text;
+    callback accepted();
+    public function cursor-to-end() { editor.set-selection-offsets(1000000, 1000000); }
+    property <bool> floating: editor.has-focus || root.text != "";
+    forward-focus: editor;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    min-height: (root.multiline ? root.lines-height : 56px) + 8px;
+    max-height: self.min-height;
+    preferred-height: self.min-height;
+    outline := Rectangle {
+        y: 8px;
+        height: parent.height - 8px;
+        border-radius: Shape.extra-small;
+        border-width: editor.has-focus ? 2px : 1px;
+        border-color: editor.has-focus ? Palette.primary : Palette.outline;
+    }
+    Rectangle {
+        x: 12px;
+        y: root.floating ? 0px : 8px;
+        width: min(parent.width - 24px, caption.preferred-width + 8px);
+        height: root.floating ? 16px : 56px;
+        background: root.floating ? root.backdrop : transparent;
+        animate y, height { duration: Motion.reduced ? 0ms : Motion.short-3; easing: Easing.standard; }
+        caption := Label {
+            x: 4px;
+            width: parent.width - 8px;
+            height: parent.height;
+            text: root.label;
+            color: editor.has-focus ? Palette.primary : Palette.on-surface-variant;
+            font-size: root.floating ? Type.body-small : Type.body-large;
+        }
+    }
+    editor := TextInput {
+        x: 16px;
+        y: outline.y + (root.multiline ? 16px : 0px);
+        width: parent.width - 32px;
+        height: outline.height - (root.multiline ? 24px : 0px);
+        enabled: root.in-modal || !Overlay.modal;
+        color: Palette.on-surface;
+        selection-background-color: Palette.primary;
+        selection-foreground-color: Palette.on-primary;
+        font-family: root.monospace ? Type.mono : Type.family;
+        font-size: Type.body-large;
+        single-line: !root.multiline;
+        wrap: root.multiline ? word-wrap : no-wrap;
+        vertical-alignment: root.multiline ? top : center;
+        input-type: root.input-type;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        accessible-value: self.text;
+        accepted => { root.accepted(); }
+    }
+}
+
+export component SearchField inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> editor.text;
+    callback edited(string);
+    forward-focus: editor;
+    height: 56px;
+    vertical-stretch: 0;
+    border-radius: Shape.full;
+    background: Palette.surface-container-high;
+    HorizontalLayout {
+        padding-left: Spacing.l;
+        padding-right: Spacing.xs;
+        spacing: Spacing.l;
+        VerticalLayout {
+            alignment: center;
+            Symbol { glyph: @image-url("../icons/search.svg"); }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            Label {
+                width: 100%;
+                height: 100%;
+                visible: editor.text == "";
+                text: root.placeholder;
+                color: Palette.on-surface-variant;
+                font-size: Type.body-large;
+                accessible-role: none;
+            }
+            editor := TextInput {
+                width: 100%;
+                height: 100%;
+                enabled: !Overlay.modal;
+                color: Palette.on-surface;
+                selection-background-color: Palette.primary;
+                selection-foreground-color: Palette.on-primary;
+                font-family: Type.family;
+                font-size: Type.body-large;
+                vertical-alignment: center;
+                accessible-role: text-input;
+                accessible-label: root.placeholder;
+                accessible-value: self.text;
+                edited => { root.edited(self.text); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            width: Spacing.touch-target;
+            if editor.text != "": IconButton {
+                glyph: @image-url("../icons/close.svg");
+                description: "Clear";
+                activated => { editor.text = ""; root.edited(""); }
+            }
+        }
+    }
+}
+
+// A page with its bar: the back arrow, the name, and the switch of the feature.
+export component Page inherits Rectangle {
+    in property <string> title;
+    in property <bool> has-switch;
+    in property <bool> checked;
+    in property <bool> scrolled;
+    callback back();
+    callback toggled(bool);
+    background: Palette.surface;
+    bar := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: Spacing.app-bar-height + SafeArea.top;
+        background: root.scrolled ? Palette.surface-container : Palette.surface;
+        animate background { duration: Motion.reduced ? 0ms : Motion.short-4; }
+        HorizontalLayout {
+            y: SafeArea.top;
+            height: Spacing.app-bar-height;
+            width: min(parent.width, Spacing.content-width);
+            x: (parent.width - self.width) / 2;
+            padding-left: Spacing.xs;
+            padding-right: Spacing.l;
+            spacing: Spacing.xs;
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: @image-url("../icons/back.svg");
+                    description: "Back";
+                    ink: Palette.on-surface;
+                    activated => { root.back(); }
+                }
+            }
+            Label {
+                text: root.title;
+                font-size: Type.title-large;
+                horizontal-stretch: 1;
+            }
+            if root.has-switch: VerticalLayout {
+                alignment: center;
+                Switch {
+                    description: root.title;
+                    checked: root.checked;
+                    toggled(on) => { root.toggled(on); }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: 0px;
+        y: bar.height;
+        width: 100%;
+        height: parent.height - bar.height;
+        clip: true;
+        @children
+    }
+}
+
+// A page whose content scrolls as one column.
+export component ScrollPage inherits Page {
+    out property <length> scroll-y: -flick.content-y;
+    out property <length> view-height: flick.height;
+    scrolled: flick.content-y < -1px;
+    flick := Flickable {
+        content-width: self.width;
+        content-height: max(self.height, column.preferred-height);
+        column := VerticalLayout {
+            width: min(flick.width, Spacing.content-width);
+            x: (flick.width - self.width) / 2;
+            y: 0px;
+            height: self.preferred-height;
+            padding-left: Spacing.s;
+            padding-right: Spacing.s;
+            padding-top: Spacing.s;
+            padding-bottom: Spacing.xl + SafeArea.bottom;
+            @children
+        }
+    }
+}

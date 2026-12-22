@@ -95,8 +95,12 @@ mod tests {
     #[test]
     fn refusals() {
         let ends = |body: &str| Reply::default().feed(&frame(2, body)).unwrap();
-        assert!(ends(r#"{"msgId":"msg_popup_response","data":{"result":false,"category":2}}"#).unwrap_err().contains("declined"));
-        assert!(ends(r#"{"msgId":"msg_popup_response","data":{"result":true,"category":0}}"#).unwrap_err().contains("current state"));
+        assert!(ends(r#"{"msgId":"msg_popup_response","data":{"result":false,"category":2}}"#)
+            .unwrap_err()
+            .contains("declined"));
+        assert!(ends(r#"{"msgId":"msg_popup_response","data":{"result":true,"category":0}}"#)
+            .unwrap_err()
+            .contains("current state"));
         assert!(ends(r#"{"msgId":"msg_popup_response"}"#).unwrap_err().contains("invalid"));
         assert!(Reply::default().feed(&[2, 0xFF, 0xFF, 0xFF, 0xFF]).unwrap().is_err());
     }

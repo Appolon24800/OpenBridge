@@ -1,0 +1,228 @@
+import { Palette, Shape, Spacing, Type, Motion } from "../m3/tokens.slint";
+import { ActionArea, Button, ButtonStyle, Label, ListRow, Paragraph, RowText, Switch, Symbol } from "../m3/components.slint";
+import { App, LinkState, SafeArea, Screen, Service } from "../state.slint";
+
+// A drawn round watch. The ring is the battery, or the state of the link when the battery is unknown.
+component WatchGlyph inherits Rectangle {
+    in property <LinkState> link;
+    in property <int> battery: -1;
+    property <bool> on: root.link == LinkState.connected;
+    property <bool> searching: root.link == LinkState.connecting;
+    property <bool> has-level: root.on && root.battery >= 0;
+    property <float> sweep: root.has-level ? clamp(root.battery / 100, 0.01, 1) : root.searching ? 0.25 : 1;
+    property <angle> start: root.searching && !Motion.reduced ? mod(animation-tick(), 1400ms) / 1400ms * 360deg - 90deg : -90deg;
+    property <angle> end: root.start + min(root.sweep, 0.9999) * 360deg;
+    property <color> accent: root.link == LinkState.failed ? Palette.error : Palette.primary;
+    property <color> body: root.on || root.searching ? Palette.primary-container : Palette.surface-container-high;
+    width: 176px;
+    height: 216px;
+    // The strap.
+    Rectangle {
+        width: 92px;
+        height: 100%;
+        border-radius: 28px;
+        background: root.body;
+        animate background { duration: Motion.reduced ? 0ms : Motion.medium-2; }
+    }
+    // The case, cut from the strap by the color of the page.
+    Rectangle { width: 168px; height: 168px; border-radius: 84px; background: Palette.surface; }
+    // The two buttons, half behind the case.
+    Rectangle { x: 148px; y: 58px; width: 14px; height: 24px; border-radius: 5px; background: Palette.outline-variant; }
+    Rectangle { x: 148px; y: 134px; width: 14px; height: 24px; border-radius: 5px; background: Palette.outline-variant; }
+    Rectangle { width: 156px; height: 156px; border-radius: 78px; background: Palette.surface-container-highest; }
+    Rectangle { width: 124px; height: 124px; border-radius: 62px; background: Palette.surface; }
+    if root.on || root.searching || root.link == LinkState.failed: Path {
+        width: 156px;
+        height: 156px;
+        // Slint fits the view box inside the stroke: 150 for 156 keeps one unit equal to one pixel.
+        viewbox-width: 150;
+        viewbox-height: 150;
+        stroke: root.accent;
+        stroke-width: 6px;
+        stroke-line-cap: round;
+        fill: transparent;
+        MoveTo { x: 75 + 70 * cos(root.start); y: 75 + 70 * sin(root.start); }
+        ArcTo {
+            x: 75 + 70 * cos(root.end);
+            y: 75 + 70 * sin(root.end);
+            radius-x: 70;
+            radius-y: 70;
+            sweep: true;
+            large-arc: root.sweep > 0.5;
+        }
+    }
+    if root.has-level: Label {
+        text: root.battery + "%";
+        font-size: Type.headline-medium;
+        font-weight: 500;
+        horizontal-alignment: center;
+        accessible-label: "Battery " + root.battery + "%";
+    }
+    if !root.has-level: Symbol {
+        width: 40px;
+        height: 40px;
+        glyph: root.on ? @image-url("../icons/check.svg") :
+            root.link == LinkState.connecting ? @image-url("../icons/bluetooth-searching.svg") :
+            root.link == LinkState.failed ? @image-url("../icons/warning.svg") :
+            root.link == LinkState.off ? @image-url("../icons/bluetooth-off.svg") : @image-url("../icons/add.svg");
+        ink: root.on || root.searching ? Palette.primary : root.link == LinkState.failed ? Palette.error : Palette.on-surface-variant;
+    }
+}
+
+// The row opens the page, only the switch toggles.
+component FeatureRow inherits HorizontalLayout {
+    in property <image> glyph;
+    in property <string> title;
+    in property <Service> service;
+    callback opened();
+    callback toggled(bool);
+    padding-right: Spacing.s;
+    spacing: Spacing.m;
+    ListRow {
+        glyph: root.glyph;
+        title: root.title;
+        line: root.service.line;
+        line-ink: root.service.attention ? Palette.error : Palette.on-surface-variant;
+        wrap-line: root.service.attention;
+        horizontal-stretch: 1;
+        activated => { root.opened(); }
+    }
+    VerticalLayout {
+        alignment: center;
+        Rectangle { width: 1px; height: 32px; background: Palette.outline-variant; }
+    }
+    VerticalLayout {
+        alignment: center;
+        Switch {
+            description: root.title;
+            checked: root.service.enabled;
+            toggled(on) => { root.toggled(on); }
+        }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    property <bool> linked: App.watch.link == LinkState.connected || App.watch.link == LinkState.connecting;
+    background: Palette.surface;
+    flick := Flickable {
+        content-width: self.width;
+        content-height: max(self.height, column.preferred-height);
+        column := VerticalLayout {
+            width: min(flick.width, Spacing.content-width);
+            x: (flick.width - self.width) / 2;
+            y: 0px;
+            height: max(flick.height, self.preferred-height);
+            padding-left: Spacing.s;
+            padding-right: Spacing.s;
+            padding-top: SafeArea.top + 40px;
+            padding-bottom: SafeArea.bottom + Spacing.s;
+
+            hero := VerticalLayout {
+                vertical-stretch: App.watch.chosen ? 0 : 1;
+                alignment: center;
+                padding-left: Spacing.s;
+                padding-right: Spacing.s;
+                HorizontalLayout {
+                    alignment: center;
+                    WatchGlyph { link: App.watch.chosen ? App.watch.link : LinkState.none; battery: App.watch.battery; }
+                }
+                if App.watch.chosen: VerticalLayout {
+                    padding-top: Spacing.xl;
+                    spacing: Spacing.xs;
+                    Paragraph { text: App.watch.name; font-size: Type.headline-small; horizontal-alignment: center; }
+                    Paragraph {
+                        text: App.watch.status;
+                        color: App.watch.link == LinkState.connected ? Palette.primary : Palette.on-surface-variant;
+                        font-size: Type.body-large;
+                        horizontal-alignment: center;
+                        accessible-live-region: polite;
+                    }
+                    if App.watch.detail != "": Paragraph {
+                        text: App.watch.detail;
+                        color: App.watch.detail-is-error ? Palette.error : Palette.on-surface-variant;
+                        horizontal-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    padding-top: App.watch.chosen ? Spacing.l : Spacing.xxl;
+                    spacing: Spacing.s;
+                    if !App.watch.chosen: Button { label: "Set up a watch"; activated => { App.open(Screen.setup); } }
+                    if App.watch.chosen && !root.linked: Button { label: "Connect"; activated => { App.connect(); } }
+                    if App.watch.chosen && !root.linked: Button { label: "Change watch"; style: ButtonStyle.text; activated => { App.open(Screen.setup); } }
+                    if App.watch.chosen && root.linked: Button { label: "Disconnect"; style: ButtonStyle.tonal; activated => { App.disconnect(); } }
+                }
+            }
+
+            if App.watch.chosen: VerticalLayout {
+                padding-top: Spacing.xxl;
+                FeatureRow {
+                    glyph: @image-url("../icons/bell.svg");
+                    title: "Notifications";
+                    service: App.notifications;
+                    opened => { App.open(Screen.notifications); }
+                    toggled(on) => { App.set-notifications(on); }
+                }
+                FeatureRow {
+                    glyph: @image-url("../icons/music.svg");
+                    title: "Media";
+                    service: App.media;
+                    opened => { App.open(Screen.media); }
+                    toggled(on) => { App.set-media(on); }
+                }
+                FeatureRow {
+                    glyph: @image-url("../icons/globe.svg");
+                    title: "Internet";
+                    service: App.internet;
+                    opened => { App.open(Screen.internet); }
+                    toggled(on) => { App.set-internet(on); }
+                }
+                FeatureRow {
+                    glyph: @image-url("../icons/heart.svg");
+                    title: "Health";
+                    service: App.health;
+                    opened => { App.open(Screen.health); }
+                    toggled(on) => { App.set-health(on); }
+                }
+                Rectangle { height: Spacing.l; }
+                ListRow {
+                    glyph: @image-url("../icons/tune.svg");
+                    title: "Watch settings";
+                    activated => { App.open(Screen.watch-settings); }
+                }
+                ListRow {
+                    glyph: @image-url("../icons/info.svg");
+                    title: "About the watch";
+                    activated => { App.open(Screen.about); }
+                }
+            }
+            if App.developer-unlocked: ListRow {
+                glyph: @image-url("../icons/code.svg");
+                title: "Developer";
+                activated => { App.open(Screen.developer); }
+            }
+            if App.watch.chosen: Rectangle { height: Spacing.s; vertical-stretch: 1; }
+            ActionArea {
+                description: "OpenBridge " + App.version;
+                height: Spacing.touch-target;
+                show-state-layer: false;
+                activated => { App.tap-version(); }
+                Label {
+                    width: 100%;
+                    height: 100%;
+                    text: parent.description;
+                    color: Palette.on-surface-variant;
+                    font-size: Type.body-small;
+                    horizontal-alignment: center;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+    // Keeps the status bar readable over the scrolled content.
+    Rectangle {
+        y: 0px;
+        height: SafeArea.top;
+        background: Palette.surface;
+    }
+}

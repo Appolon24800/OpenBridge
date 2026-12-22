@@ -21,7 +21,11 @@ pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 /// The clock of the system.
 pub fn system_clock() -> Clock {
-    Arc::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
+    Arc::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64)
+    })
 }
 
 /// A lock that a panic in another thread does not poison: the state here is valid between statements.

@@ -141,7 +141,10 @@ pub fn inflate(text: &str) -> Blob {
     if text.len() > MAX_BYTES * 2 {
         return Blob::Broken;
     }
-    let symbols: Vec<u8> = text.bytes().filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')).collect();
+    let symbols: Vec<u8> = text
+        .bytes()
+        .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        .collect();
     let Ok(gzip) = LENIENT.decode(symbols) else { return Blob::NotGzip };
     if !gzip.starts_with(&GZIP_MAGIC) {
         return Blob::NotGzip;
@@ -150,7 +153,10 @@ pub fn inflate(text: &str) -> Blob {
         return Blob::Broken;
     }
     let mut inflated = Vec::new();
-    match flate2::read::MultiGzDecoder::new(&gzip[..]).take(MAX_BYTES as u64 + 1).read_to_end(&mut inflated) {
+    match flate2::read::MultiGzDecoder::new(&gzip[..])
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut inflated)
+    {
         Ok(size) if size <= MAX_BYTES => Blob::Text(match String::from_utf8(inflated) {
             Ok(text) => text,
             Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
@@ -162,7 +168,10 @@ pub fn inflate(text: &str) -> Blob {
 /// Gzip, then Base64 without line breaks, as the watch does (`nwf.java:1100-1133`).
 pub fn deflate(text: &str) -> String {
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    let bytes = gzip.write_all(text.as_bytes()).and_then(|()| gzip.finish()).expect("a write to memory does not fail");
+    let bytes = gzip
+        .write_all(text.as_bytes())
+        .and_then(|()| gzip.finish())
+        .expect("a write to memory does not fail");
     STANDARD.encode(bytes)
 }
 
@@ -202,7 +211,10 @@ impl Body {
 
     /// The chunk ends its run.
     pub fn is_last_chunk(&self) -> bool {
-        self.first("device_info").and_then(|d| d.get("is_last_chunk")).and_then(Value::as_bool).unwrap_or(false)
+        self.first("device_info")
+            .and_then(|d| d.get("is_last_chunk"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// The data types of the chunk and their rows, empty ones included, in the order of the body.
@@ -322,7 +334,9 @@ pub(crate) fn number(object: &Map<String, Value>, name: &str) -> Option<f64> {
 /// A number without its fraction.
 pub(crate) fn integer(object: &Map<String, Value>, name: &str) -> Option<i64> {
     let value = object.get(name)?;
-    value.as_i64().or_else(|| value.as_f64().filter(|n| n.is_finite()).map(|n| n as i64))
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().filter(|n| n.is_finite()).map(|n| n as i64))
 }
 
 #[cfg(test)]
@@ -379,7 +393,10 @@ mod tests {
         let plain = STANDARD.encode("hello");
         assert_eq!(inflate(&plain), Blob::NotGzip);
         assert_eq!(inflate(""), Blob::NotGzip);
-        assert_eq!(Envelope::decode(json!({ "body": plain }).to_string().as_bytes()).unwrap().body, plain);
+        assert_eq!(
+            Envelope::decode(json!({ "body": plain }).to_string().as_bytes()).unwrap().body,
+            plain
+        );
     }
 
     #[test]

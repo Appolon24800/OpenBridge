@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Slint draws the interface; keep the first window frame in the system light or dark mode. -->
+    <style name="Theme.OpenBridge" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/openbridge_window_background</item>
+        <!-- Slint reads this as the accent of its palette. -->
+        <item name="android:colorAccent">@color/openbridge_accent</item>
+    </style>
+</resources>

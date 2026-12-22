@@ -1,0 +1,240 @@
+import { Palette, Shape, Spacing, Type } from "../m3/tokens.slint";
+import { ActionArea, Button, ButtonStyle, DialogKind, GroupTitle, Label, LinearProgress, Overlay, Paragraph, ScrollPage, SwitchRow, TextField } from "../m3/components.slint";
+import { App, DeviceRow, Handshake, Identity, LinkState } from "../state.slint";
+
+component Mono inherits Paragraph {
+    font-family: Type.mono;
+    font-size: Type.body-small;
+    color: Palette.on-surface-variant;
+    wrap: char-wrap;
+}
+
+component ListView inherits Flickable {
+    out property <length> visible-width: self.width;
+    out property <length> visible-height: self.height;
+    accessible-role: list;
+    accessible-orientation: vertical;
+}
+
+component Device inherits ActionArea {
+    in property <DeviceRow> device;
+    description: root.device.name + ", " + root.device.detail;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.device.selected;
+    border-radius: Shape.medium;
+    background: root.device.selected ? Palette.secondary-container : transparent;
+    ink: root.device.selected ? Palette.on-secondary-container : Palette.on-surface;
+    min-height: max(56px, texts.min-height);
+    preferred-height: max(self.min-height, texts.preferred-height);
+    activated => { App.choose-watch(root.device.address); }
+    texts := VerticalLayout {
+        padding: Spacing.s;
+        alignment: center;
+        spacing: 2px;
+        Label {
+            text: root.device.name;
+            color: root.ink;
+            opacity: root.device.usable ? 1 : 0.6;
+            font-size: Type.body-large;
+        }
+        if root.device.detail != "": Mono { text: root.device.detail; color: root.device.selected ? Palette.on-secondary-container : Palette.on-surface-variant; }
+    }
+}
+
+// Two fields side by side.
+component Pair inherits HorizontalLayout {
+    spacing: Spacing.s;
+}
+
+// Buttons in a row, which continue on the next line when they do not fit.
+component Buttons inherits FlexboxLayout {
+    flex-wrap: wrap;
+    alignment: start;
+    spacing: Spacing.s;
+}
+
+component Inset inherits VerticalLayout {
+    padding-left: Spacing.s;
+    padding-right: Spacing.s;
+    spacing: Spacing.s;
+}
+
+export component DeveloperPage inherits ScrollPage {
+    property <bool> linked: App.watch.link == LinkState.connected || App.watch.link == LinkState.connecting;
+    property <bool> free: App.watch.chosen && !root.linked && !App.developer.transfer-running;
+    // The fields edit a copy, which follows the saved values.
+    property <Identity> saved-identity: App.developer.identity;
+    property <Handshake> saved-handshake: App.developer.handshake;
+    property <string> saved-name: App.developer.phone-name;
+    property <Identity> identity;
+    property <Handshake> handshake;
+    property <string> phone-name;
+    init => {
+        root.identity = root.saved-identity;
+        root.handshake = root.saved-handshake;
+        root.phone-name = root.saved-name;
+    }
+    changed saved-identity => { root.identity = root.saved-identity; }
+    changed saved-handshake => { root.handshake = root.saved-handshake; }
+    changed saved-name => { root.phone-name = root.saved-name; }
+    title: "Developer";
+
+    Inset {
+        Mono { text: App.developer.session; }
+        if App.developer.transfer-running: LinearProgress { indeterminate: true; description: "Phone switching"; }
+        if App.developer.error != "": Paragraph { text: App.developer.error; color: Palette.error; accessible-live-region: polite; }
+        Buttons {
+            if !root.linked: Button { label: "Connect"; interactive: root.free; activated => { App.connect(); } }
+            if root.linked: Button { label: "Disconnect"; style: ButtonStyle.tonal; activated => { App.disconnect(); } }
+            Button {
+                label: "Phone switching";
+                style: ButtonStyle.outlined;
+                interactive: root.free;
+                activated => { Overlay.dialog = DialogKind.transfer; }
+            }
+        }
+    }
+
+    GroupTitle { text: "Devices"; }
+    for device in App.scanned: Device { device: device; }
+    if App.scanned.length == 0: Inset { Label { text: App.developer.scanning ? "Scanning" : "No devices"; color: Palette.on-surface-variant; } }
+    Inset {
+        padding-top: Spacing.s;
+        if App.developer.scanning: LinearProgress { indeterminate: true; description: "Scanning"; }
+        if App.developer.scan-error != "": Paragraph { text: App.developer.scan-error; color: Palette.error; }
+        Buttons {
+            Button {
+                label: App.developer.scanning ? "Stop" : "Scan";
+                style: ButtonStyle.tonal;
+                activated => { App.scan(!App.developer.scanning); }
+            }
+            Button { label: "Forget watch"; style: ButtonStyle.text; interactive: App.watch.chosen; activated => { App.forget-watch(); } }
+        }
+    }
+    SwitchRow { title: "Show every device"; checked: App.scan-all; toggled(on) => { App.set-scan-all(on); } }
+
+    GroupTitle { text: "Transfer"; }
+    Inset {
+        Label {
+            text: App.developer.transfer == "pair" ? "The watch waits for pairing" :
+                App.developer.transfer == "ask" ? "The watch accepts a request" : "The watch does not offer a transfer";
+            color: Palette.on-surface-variant;
+        }
+        Buttons {
+            Button { label: "Pair watch"; style: ButtonStyle.outlined; interactive: root.free; activated => { App.pair-watch(); } }
+            Button {
+                label: "Ask for transfer";
+                style: ButtonStyle.outlined;
+                interactive: App.developer.transfer != "" && !App.developer.transfer-running;
+                activated => { App.ask-transfer(); }
+            }
+        }
+    }
+
+    GroupTitle { text: "Association"; }
+    Inset {
+        Mono { text: App.developer.associations == "" ? "None" : App.developer.associations; }
+        HorizontalLayout {
+            alignment: start;
+            Button { label: "Associate watch"; style: ButtonStyle.outlined; activated => { App.associate(); } }
+        }
+    }
+
+    GroupTitle { text: "Identity"; }
+    Inset {
+        TextField { label: "Node ID"; monospace: true; text <=> root.identity.node-id; }
+        TextField { label: "Node name"; text <=> root.identity.name; }
+        TextField { label: "Android ID"; input-type: number; text <=> root.identity.android-id; }
+        TextField { label: "Network ID"; monospace: true; text <=> root.identity.network-id; }
+        TextField { label: "First sequence ID"; input-type: number; text <=> root.identity.seq-start; }
+        Buttons {
+            Button { label: "Save identity"; interactive: root.identity != root.saved-identity; activated => { App.save-identity(root.identity); } }
+            Button { label: "New node ID"; style: ButtonStyle.text; activated => { App.regenerate-node-id(); } }
+        }
+    }
+    SwitchRow {
+        title: "Watch6 plugin identity";
+        checked: App.developer.companion-identity;
+        toggled(on) => { App.set-companion-identity(on); }
+    }
+    SwitchRow {
+        title: "Plugin handshake";
+        checked: App.developer.plugin-handshake;
+        toggled(on) => { App.set-plugin-handshake(on); }
+    }
+    Inset {
+        TextField { label: "Phone name on the watch"; text <=> root.phone-name; }
+        HorizontalLayout {
+            alignment: start;
+            Button { label: "Save name"; interactive: root.phone-name != root.saved-name; activated => { App.save-phone-name(root.phone-name); } }
+        }
+    }
+
+    GroupTitle { text: "Handshake"; }
+    Inset {
+        Pair {
+            TextField { label: "Sync version"; input-type: number; text <=> root.handshake.sync-version; }
+            TextField { label: "Unknown 4"; input-type: number; text <=> root.handshake.unknown4; }
+        }
+        Pair {
+            TextField { label: "Peer version"; input-type: number; text <=> root.handshake.peer-version; }
+            TextField { label: "Peer minimum"; input-type: number; text <=> root.handshake.peer-min-version; }
+        }
+        Pair {
+            TextField { label: "Cloud seq ID"; input-type: number; text <=> root.handshake.cloud-seq-id; }
+            TextField { label: "Largest piece"; input-type: number; text <=> root.handshake.max-piece; }
+        }
+        Pair {
+            TextField { label: "Heartbeat, ms"; input-type: number; text <=> root.handshake.heartbeat-ms; }
+            TextField { label: "Peer timeout, ms"; input-type: number; text <=> root.handshake.peer-timeout-ms; }
+        }
+        TextField { label: "Handshake timeout, ms"; input-type: number; text <=> root.handshake.handshake-timeout-ms; }
+    }
+    SwitchRow { title: "Send Connect first"; checked: root.handshake.connect-first; toggled(on) => { root.handshake.connect-first = on; } }
+    SwitchRow { title: "Migrating"; checked: root.handshake.migrating; toggled(on) => { root.handshake.migrating = on; } }
+    SwitchRow { title: "Send SyncStart"; checked: root.handshake.send-sync-start; toggled(on) => { root.handshake.send-sync-start = on; } }
+    SwitchRow { title: "Heartbeat after each RPC"; checked: root.handshake.heartbeat-after-rpc; toggled(on) => { root.handshake.heartbeat-after-rpc = on; } }
+    SwitchRow { title: "Single attempt"; checked: root.handshake.single-attempt; toggled(on) => { root.handshake.single-attempt = on; } }
+    Inset {
+        Buttons {
+            Button { label: "Save handshake"; interactive: root.handshake != root.saved-handshake; activated => { App.save-handshake(root.handshake); } }
+            Button { label: "Reset"; style: ButtonStyle.text; activated => { App.reset-handshake(); } }
+        }
+    }
+
+    GroupTitle { text: "Log"; }
+    SwitchRow { title: "Log every frame"; checked: App.developer.frame-log; toggled(on) => { App.set-frame-log(on); } }
+    Inset {
+        if App.developer.dump-file != "": Mono { text: App.developer.dump-file; }
+        Rectangle {
+            height: 360px;
+            border-radius: Shape.medium;
+            background: Palette.surface-container-low;
+            clip: true;
+            log := ListView {
+                // Follows the newest line until the user scrolls up.
+                property <bool> at-end: true;
+                property <length> limit: min(0px, self.height - self.content-height);
+                changed limit => { if (self.at-end) { self.content-y = self.limit; } }
+                flicked => { self.at-end = self.content-y <= self.limit + 8px; }
+                x: Spacing.m;
+                y: Spacing.s;
+                width: parent.width - 2 * Spacing.m;
+                height: parent.height - 2 * Spacing.s;
+                content-width: self.width;
+                for entry in App.log: VerticalLayout {
+                    padding-bottom: Spacing.xs;
+                    Mono {
+                        text: entry.time + " " + entry.text;
+                        color: entry.error ? Palette.error : Palette.on-surface-variant;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button { label: "Clear log"; style: ButtonStyle.text; interactive: App.log.length > 0; activated => { App.clear-log(); } }
+        }
+    }
+}

@@ -17,7 +17,10 @@ pub struct PlatformError {
 
 impl PlatformError {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { denied: false, message: message.into() }
+        Self {
+            denied: false,
+            message: message.into(),
+        }
     }
 }
 
@@ -29,7 +32,14 @@ impl std::fmt::Display for PlatformError {
 
 impl From<PlatformError> for io::Error {
     fn from(e: PlatformError) -> Self {
-        io::Error::new(if e.denied { io::ErrorKind::PermissionDenied } else { io::ErrorKind::Other }, e.message)
+        io::Error::new(
+            if e.denied {
+                io::ErrorKind::PermissionDenied
+            } else {
+                io::ErrorKind::Other
+            },
+            e.message,
+        )
     }
 }
 
@@ -165,7 +175,10 @@ impl Phone {
         self.read_or_default("healthStatus")
     }
     pub fn icon(&self, package: &str, pixels: i32, format: &str) -> Option<Vec<u8>> {
-        self.0.bytes("appIcon", &[Arg::Text(package), Arg::Int(pixels), Arg::Text(format)]).ok().flatten()
+        self.0
+            .bytes("appIcon", &[Arg::Text(package), Arg::Int(pixels), Arg::Text(format)])
+            .ok()
+            .flatten()
     }
     pub fn close(&self, handle: i32) {
         self.act("close", &[Arg::Int(handle)]);

@@ -46,7 +46,10 @@ impl Device {
     }
 
     fn is(&self, address: &str) -> bool {
-        [Some(&self.address), self.derived.as_ref(), self.bonded.as_ref()].into_iter().flatten().any(|a| a.eq_ignore_ascii_case(address))
+        [Some(&self.address), self.derived.as_ref(), self.bonded.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|a| a.eq_ignore_ascii_case(address))
     }
 }
 
@@ -126,7 +129,8 @@ impl Devices {
             address,
             seen: now,
         });
-        self.list.sort_by_key(|d| (!d.looks_like_a_watch(), -d.rssi.unwrap_or(i32::MIN + 1)));
+        self.list
+            .sort_by_key(|d| (!d.looks_like_a_watch(), -d.rssi.unwrap_or(i32::MIN + 1)));
     }
 
     /// Drops the adverts that are too old. Returns when the next one is, if any is left.
@@ -152,8 +156,30 @@ mod tests {
     /// A watch advert whose key gives [`BOND`] when heard from [`LE`]. Without the flag it has no key.
     fn record(key: bool) -> Vec<u8> {
         let payload = [
-            0x42, 0x09, 0, 0x02, 0x16, 1, 0xC5, 33, 5, 1, 0xAA, 0, 0xCC, 0x0A, 1, 0xA3, 3, if key { 8 } else { 0 }, 0x11, 0x22, 0x33,
-            0x44, 0x55, 0x66,
+            0x42,
+            0x09,
+            0,
+            0x02,
+            0x16,
+            1,
+            0xC5,
+            33,
+            5,
+            1,
+            0xAA,
+            0,
+            0xCC,
+            0x0A,
+            1,
+            0xA3,
+            3,
+            if key { 8 } else { 0 },
+            0x11,
+            0x22,
+            0x33,
+            0x44,
+            0x55,
+            0x66,
         ];
         let mut out = vec![payload.len() as u8 + 3, 0xFF, 0x75, 0];
         out.extend(payload);
@@ -218,7 +244,11 @@ mod tests {
     #[test]
     fn watches_come_first() {
         let mut devices = Devices::default();
-        let list = [("11:11:11:11:11:11", "Buds"), ("22:22:22:22:22:22", "Galaxy Watch6"), ("33:33:33:33:33:33", "Car")];
+        let list = [
+            ("11:11:11:11:11:11", "Buds"),
+            ("22:22:22:22:22:22", "Galaxy Watch6"),
+            ("33:33:33:33:33:33", "Car"),
+        ];
         devices.set_bonded(list.map(|(a, n)| (a.into(), Some(n.into()))).to_vec(), Instant::now());
         let names: Vec<_> = devices.paired().iter().map(|d| d.label()).collect();
         assert_eq!(names, ["Galaxy Watch6", "Buds", "Car"]);

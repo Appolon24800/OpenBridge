@@ -42,15 +42,30 @@ impl FakePhone {
     fn new() -> Arc<Self> {
         let phone = Arc::new(Self::default());
         for (name, answer) in [
-            ("permissions", json!({"nearby": true, "scan": true, "postNotifications": true, "notificationAccess": true, "bluetoothOn": true})),
-            ("phone", json!({"model": "Pixel", "ownPackage": "dev.appolon.openbridge", "language": "en", "country": "US", "sdk": 36})),
-            ("timeZone", json!({"id": "Europe/Paris", "rawOffset": 3_600_000, "offsetNow": 3_600_000, "offsetInTenDays": 3_600_000})),
-            ("bonded", json!([{"address": WATCH, "name": "Galaxy Watch6"}, {"address": "11:22:33:44:55:66", "name": "Buds"}])),
+            (
+                "permissions",
+                json!({"nearby": true, "scan": true, "postNotifications": true, "notificationAccess": true, "bluetoothOn": true}),
+            ),
+            (
+                "phone",
+                json!({"model": "Pixel", "ownPackage": "dev.appolon.openbridge", "language": "en", "country": "US", "sdk": 36}),
+            ),
+            (
+                "timeZone",
+                json!({"id": "Europe/Paris", "rawOffset": 3_600_000, "offsetNow": 3_600_000, "offsetInTenDays": 3_600_000}),
+            ),
+            (
+                "bonded",
+                json!([{"address": WATCH, "name": "Galaxy Watch6"}, {"address": "11:22:33:44:55:66", "name": "Buds"}]),
+            ),
             ("associations", json!([])),
             ("mediaSessions", json!([])),
             ("audio", json!({"volume": 5, "max": 25})),
             ("appInfo", json!({"label": "Chat", "version": "1"})),
-            ("installedApps", json!([{"package": "chat", "label": "Chat", "launcher": true}, {"package": "sys", "label": "System", "launcher": false}])),
+            (
+                "installedApps",
+                json!([{"package": "chat", "label": "Chat", "launcher": true}, {"package": "sys", "label": "System", "launcher": false}]),
+            ),
             ("healthStatus", json!({"provider": "missing"})),
         ] {
             phone.answer(name, answer);
@@ -79,7 +94,9 @@ impl FakePhone {
         FakeWatch::new(self.wait("a link", |s| (!s.watches.is_empty()).then(|| s.watches.remove(0))))
     }
     fn called(&self, call: &str) {
-        self.wait(call, |s| s.calls.iter().position(|c| c.starts_with(call)).map(|i| s.calls.remove(i)));
+        self.wait(call, |s| {
+            s.calls.iter().position(|c| c.starts_with(call)).map(|i| s.calls.remove(i))
+        });
     }
     fn count(&self, call: &str) -> usize {
         self.state.lock().unwrap().calls.iter().filter(|c| c.starts_with(call)).count()
@@ -123,7 +140,11 @@ impl Platform for FakePhone {
             return Ok(WATCH.to_lowercase());
         }
         let state = self.state.lock().unwrap();
-        state.answers.get(name).map(Value::to_string).ok_or_else(|| PlatformError::new(format!("no answer for {name}")))
+        state
+            .answers
+            .get(name)
+            .map(Value::to_string)
+            .ok_or_else(|| PlatformError::new(format!("no answer for {name}")))
     }
     fn number(&self, name: &str, args: &[Arg]) -> Result<i32> {
         match (name, args) {
@@ -145,7 +166,9 @@ impl Platform for FakePhone {
             ("accept", [Arg::Int(handle)]) => {
                 let mut state = self.state.lock().unwrap();
                 loop {
-                    let Some(uuid) = state.listening.get(handle).cloned() else { return Err(PlatformError::new("closed")) };
+                    let Some(uuid) = state.listening.get(handle).cloned() else {
+                        return Err(PlatformError::new("closed"));
+                    };
                     if let Some(i) = state.peers.iter().position(|(u, _)| *u == uuid) {
                         return Ok(state.peers.remove(i).1);
                     }
@@ -213,7 +236,10 @@ impl Drop for Rig {
 fn a_new_user_chooses_a_watch_and_connects() {
     let r = rig("{}");
     let view = r.see("the paired devices", |v| v.bonded.len() == 2);
-    assert_eq!((view.watch.chosen, view.bonded[0].name.as_str(), view.can_connect), (false, "Galaxy Watch6", false));
+    assert_eq!(
+        (view.watch.chosen, view.bonded[0].name.as_str(), view.can_connect),
+        (false, "Galaxy Watch6", false)
+    );
     r.engine.send(Event::Connect);
     r.engine.send(Event::ChooseWatch(WATCH.into()));
     r.see("the choice", |v| v.watch.chosen && v.can_connect && v.bonded[0].selected);
@@ -257,7 +283,11 @@ fn the_watch_hears_of_the_phone_its_features_and_its_notifications() {
     assert!(uris[5].contains("/bridger/stream_item:0b1d9e00:chat:7"), "{uris:?}");
     // Dismissed on the watch, it goes on the phone.
     let uri = uris[5].clone();
-    watch.data_item(openbridge_transport::proto::SetDataItem { uri: Some(uri), deleted: Some(true), ..Default::default() });
+    watch.data_item(openbridge_transport::proto::SetDataItem {
+        uri: Some(uri),
+        deleted: Some(true),
+        ..Default::default()
+    });
     r.phone.called("cancelNotification [Text(\"0|chat|7\")]");
 }
 
@@ -366,7 +396,8 @@ fn the_watch_gets_the_internet_through_its_own_socket() {
 
     let (ours, mut theirs) = link();
     let handle = r.phone.handle();
-    r.phone.wait("the listener", |s| s.listening.values().any(|u| u == FLOW).then_some(()));
+    r.phone
+        .wait("the listener", |s| s.listening.values().any(|u| u == FLOW).then_some(()));
     {
         let mut state = r.phone.state.lock().unwrap();
         state.streams.insert(handle, ours);
@@ -416,12 +447,29 @@ fn a_phone_switch_checks_the_accounts() {
     let mut watch = r.phone.watch();
     let hello = watch.read_until(|m| m.connect.clone());
     assert_eq!(hello.is_migrating, Some(true));
-    let answer = openbridge_transport::proto::Connect { is_migrating: Some(true), ..FakeWatch::hello() };
-    watch.send(RootMessage { connect: Some(answer), ..Default::default() });
+    let answer = openbridge_transport::proto::Connect {
+        is_migrating: Some(true),
+        ..FakeWatch::hello()
+    };
+    watch.send(RootMessage {
+        connect: Some(answer),
+        ..Default::default()
+    });
     watch.read_until(|m| m.control_message.clone());
-    let accounts = vec![WatchAccount { name: Some("someone@example.com".into()) }];
-    let account_match = Some(AccountMatch { operation: Some(Operation::AccountsResponse as i32), accounts });
-    watch.send(RootMessage { control_message: Some(ControlMessage { r#type: Some(5), account_match }), ..Default::default() });
+    let accounts = vec![WatchAccount {
+        name: Some("someone@example.com".into()),
+    }];
+    let account_match = Some(AccountMatch {
+        operation: Some(Operation::AccountsResponse as i32),
+        accounts,
+    });
+    watch.send(RootMessage {
+        control_message: Some(ControlMessage {
+            r#type: Some(5),
+            account_match,
+        }),
+        ..Default::default()
+    });
     let view = r.see_link(LinkView::Failed);
     assert!(view.watch.detail.to_lowercase().contains("account"), "{}", view.watch.detail);
     assert_eq!(view.transfer_accounts, "ann@example.com");
@@ -433,11 +481,21 @@ fn the_watch_says_what_it_is_and_it_is_kept_for_later() {
     let mut watch = r.phone.watch();
     watch.handshake();
     let feature = json!({"msgId": "feature_exchange", "msgType": 4, "data": {"modelNumber": "SM-R960", "battery": "81"}});
-    watch.rpc("/wcs_extension/internal/feature", feature.to_string().as_bytes(), &apps::watch_extension());
-    r.see("the model", |v| v.about.iter().any(|(_, rows)| rows.iter().any(|(_, value)| value.contains("SM-R960"))));
+    watch.rpc(
+        "/wcs_extension/internal/feature",
+        feature.to_string().as_bytes(),
+        &apps::watch_extension(),
+    );
+    r.see("the model", |v| {
+        v.about
+            .iter()
+            .any(|(_, rows)| rows.iter().any(|(_, value)| value.contains("SM-R960")))
+    });
     // Another watch does not inherit it.
     r.engine.send(Event::ChooseWatch("11:22:33:44:55:66".into()));
-    r.see("the other watch", |v| v.watch.name == "Buds" && v.about.iter().all(|(_, rows)| rows.iter().all(|(_, x)| !x.contains("SM-R960"))));
+    r.see("the other watch", |v| {
+        v.watch.name == "Buds" && v.about.iter().all(|(_, rows)| rows.iter().all(|(_, x)| !x.contains("SM-R960")))
+    });
 }
 
 #[test]
@@ -450,11 +508,17 @@ fn seven_taps_open_the_developer_page_and_wrong_input_is_refused() {
     r.engine.send(Event::TapVersion);
     r.see("the page", |v| v.developer_unlocked);
     r.engine.send(Event::Page(Page::Developer));
-    let mut identity = r.see("the fields", |v| !v.developer.identity.node_id.is_empty()).developer.identity.clone();
+    let mut identity = r
+        .see("the fields", |v| !v.developer.identity.node_id.is_empty())
+        .developer
+        .identity
+        .clone();
     identity.node_id = "not hex".into();
     r.engine.send(Event::SaveIdentity(identity.clone()));
     r.see("the refusal", |v| v.developer.error.contains("hexadecimal"));
     identity.node_id = "abcd".into();
     r.engine.send(Event::SaveIdentity(identity));
-    r.see("the new id", |v| v.developer.identity.node_id == "abcd" && v.developer.error.is_empty());
+    r.see("the new id", |v| {
+        v.developer.identity.node_id == "abcd" && v.developer.error.is_empty()
+    });
 }

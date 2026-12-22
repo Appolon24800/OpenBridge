@@ -48,10 +48,18 @@ impl Profile {
     /// the S21, and the plugin's trust in the watch's extension. The stock plugin advertises 50
     /// capabilities. The others promise features OpenBridge does not have.
     pub fn plugin() -> Self {
-        let capability = |name: &str| Capability { app: apps::plugin(), name: name.into() };
+        let capability = |name: &str| Capability {
+            app: apps::plugin(),
+            name: name.into(),
+        };
         Self {
-            capabilities: [WCS_EXTENSION_FOR_WEARABLE, LEGACY_MEDIA_CONTROL, MEDIA_BRIDGING].map(capability).into(),
-            trust: vec![TrustRule { app: apps::plugin(), peers: vec![apps::watch_extension()] }],
+            capabilities: [WCS_EXTENSION_FOR_WEARABLE, LEGACY_MEDIA_CONTROL, MEDIA_BRIDGING]
+                .map(capability)
+                .into(),
+            trust: vec![TrustRule {
+                app: apps::plugin(),
+                peers: vec![apps::watch_extension()],
+            }],
         }
     }
 
@@ -59,8 +67,14 @@ impl Profile {
     /// what the watch then sends. Record: docs/health/samsung-health-sync.md.
     pub fn health() -> Self {
         Self {
-            capabilities: vec![Capability { app: apps::health_phone(), name: SAMSUNG_HEALTH_SYNC.into() }],
-            trust: vec![TrustRule { app: apps::health_phone(), peers: vec![apps::health_watch()] }],
+            capabilities: vec![Capability {
+                app: apps::health_phone(),
+                name: SAMSUNG_HEALTH_SYNC.into(),
+            }],
+            trust: vec![TrustRule {
+                app: apps::health_phone(),
+                peers: vec![apps::health_watch()],
+            }],
         }
     }
 }
@@ -78,7 +92,10 @@ pub(crate) fn digest_bytes(app: &AppKey) -> Option<Vec<u8>> {
 /// it becomes `%252F` and never splits the path.
 pub fn capability_uri(node: &str, app: &AppKey, name: &str) -> String {
     let (package, digest) = (app.package_name(), app.signature_digest());
-    format!("wear://{node}/capabilities/{package}/{digest}/{}", percent_encode(&percent_encode(name)))
+    format!(
+        "wear://{node}/capabilities/{package}/{digest}/{}",
+        percent_encode(&percent_encode(name))
+    )
 }
 
 /// Encodes everything but `A-Z a-z 0-9 - _ . ~`.
@@ -113,12 +130,24 @@ fn record(node: &str, uri: String, data: Vec<u8>, seq_id: i64, last_modified: i6
 /// The record of a capability that is present. The S21 writes `s` or `d` for one: both mean present, and a
 /// capability is removed by deleting its record.
 pub fn capability_record(node: &str, capability: &Capability, seq_id: i64, last_modified: i64) -> SetDataItem {
-    record(node, capability_uri(node, &capability.app, &capability.name), b"s".into(), seq_id, last_modified)
+    record(
+        node,
+        capability_uri(node, &capability.app, &capability.name),
+        b"s".into(),
+        seq_id,
+        last_modified,
+    )
 }
 
 /// The one record with every trust rule of the node.
 pub fn trust_record(node: &str, rules: &[TrustRule], seq_id: i64, last_modified: i64) -> SetDataItem {
-    record(node, format!("wear://{node}/trusted_packages"), trusted_packages(rules), seq_id, last_modified)
+    record(
+        node,
+        format!("wear://{node}/trusted_packages"),
+        trusted_packages(rules),
+        seq_id,
+        last_modified,
+    )
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -145,9 +174,18 @@ struct TrustedApp {
 }
 
 fn trusted_packages(rules: &[TrustRule]) -> Vec<u8> {
-    let app = |key: &AppKey| TrustedApp { package: key.package_name.clone(), digest: digest_bytes(key) };
-    let entry = |r: &TrustRule| TrustEntry { app: Some(app(&r.app)), peers: r.peers.iter().map(app).collect() };
-    TrustedPackages { entries: rules.iter().map(entry).collect() }.encode_to_vec()
+    let app = |key: &AppKey| TrustedApp {
+        package: key.package_name.clone(),
+        digest: digest_bytes(key),
+    };
+    let entry = |r: &TrustRule| TrustEntry {
+        app: Some(app(&r.app)),
+        peers: r.peers.iter().map(app).collect(),
+    };
+    TrustedPackages {
+        entries: rules.iter().map(entry).collect(),
+    }
+    .encode_to_vec()
 }
 
 /// Publishes the [`Profile`] once per connection, when the watch's `SyncStart` arrives. That is when a
@@ -175,7 +213,15 @@ impl CompanionAdvertiser {
         log: LogFn,
     ) -> Arc<Self> {
         let (enabled, extras) = (Box::new(enabled), Box::new(extras));
-        Arc::new(Self { profile, seq_ids, enabled, extras, clock, log, published: Mutex::default() })
+        Arc::new(Self {
+            profile,
+            seq_ids,
+            enabled,
+            extras,
+            clock,
+            log,
+            published: Mutex::default(),
+        })
     }
 
     /// The first id is above the value this connection advertised for the node, so the watch never takes
@@ -193,10 +239,17 @@ impl CompanionAdvertiser {
         };
         for capability in self.profile.capabilities.iter().chain(&extra.capabilities) {
             let seq = next();
-            if conn.send_data_item(capability_record(&node, capability, seq, (self.clock)())).is_err() {
+            if conn
+                .send_data_item(capability_record(&node, capability, seq, (self.clock)()))
+                .is_err()
+            {
                 return;
             }
-            self.info(&format!("capability {} as {} (seq {seq})", capability.name, capability.app.package_name()));
+            self.info(&format!(
+                "capability {} as {} (seq {seq})",
+                capability.name,
+                capability.app.package_name()
+            ));
         }
         let trust: Vec<_> = self.profile.trust.iter().chain(&extra.trust).cloned().collect();
         if trust.is_empty() {
@@ -266,7 +319,10 @@ mod tests {
 
     #[test]
     fn the_records_are_byte_identical_to_the_stock_phone() {
-        let capability = Capability { app: apps::plugin(), name: WCS_EXTENSION_FOR_WEARABLE.into() };
+        let capability = Capability {
+            app: apps::plugin(),
+            name: WCS_EXTENSION_FOR_WEARABLE.into(),
+        };
         let item = capability_record(S21, &capability, 118, 1_795_800_912_351);
         assert_eq!(hex(&item.encode_to_vec()), S21_CAPABILITY);
         let item = trust_record(S21, &Profile::plugin().trust, 100, 1_795_800_912_242);
@@ -276,8 +332,7 @@ mod tests {
     #[test]
     fn a_capability_name_never_splits_the_path() {
         let uri = |name| capability_uri("73be8fe4", &apps::watch_extension(), name);
-        let base =
-            "wear://73be8fe4/capabilities/com.samsung.android.wcs.extension/9ca5170f381919dfe0446fcdab18b19a143b3163/";
+        let base = "wear://73be8fe4/capabilities/com.samsung.android.wcs.extension/9ca5170f381919dfe0446fcdab18b19a143b3163/";
         assert_eq!(
             uri("/account/capability/watch/account_apis"),
             format!("{base}%252Faccount%252Fcapability%252Fwatch%252Faccount_apis")
@@ -289,8 +344,14 @@ mod tests {
     fn the_trust_record_holds_every_rule_and_peer() {
         let other = apps::app("com.example.other", &format!("{}01", "00".repeat(19)));
         let rules = [
-            TrustRule { app: apps::plugin(), peers: vec![apps::watch_extension(), other.clone()] },
-            TrustRule { app: other, peers: vec![apps::plugin()] },
+            TrustRule {
+                app: apps::plugin(),
+                peers: vec![apps::watch_extension(), other.clone()],
+            },
+            TrustRule {
+                app: other,
+                peers: vec![apps::plugin()],
+            },
         ];
         assert_eq!(
             trust_lines(&trust_record(S21, &rules, 1, 1)),
@@ -316,8 +377,7 @@ mod tests {
         let conn = FakeConnection::new();
         let items = publish(&advertiser, &conn);
 
-        let plugin =
-            "wear://a1b2c3d4/capabilities/com.samsung.wearable.watch6plugin/9ca5170f381919dfe0446fcdab18b19a143b3163/";
+        let plugin = "wear://a1b2c3d4/capabilities/com.samsung.wearable.watch6plugin/9ca5170f381919dfe0446fcdab18b19a143b3163/";
         assert_eq!(
             items.iter().map(|i| i.uri().to_string()).collect::<Vec<_>>(),
             [
@@ -387,7 +447,11 @@ mod tests {
             items[3].uri(),
             "wear://a1b2c3d4/capabilities/com.sec.android.app.shealth/9741a0f330dc2e8619b76a2597f308c37dbe30a2/samsung_health_wearable_interaction_protocol"
         );
-        assert_eq!(items[3].package_name(), "com.google.android.gms", "Play services publishes for the app");
+        assert_eq!(
+            items[3].package_name(),
+            "com.google.android.gms",
+            "Play services publishes for the app"
+        );
         assert_eq!(
             trust_lines(&items[4]),
             [

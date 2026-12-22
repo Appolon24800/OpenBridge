@@ -105,7 +105,12 @@ impl State {
                 entry.deleted = false;
                 entry.item = Some(item);
             }
-            None => self.entries.push(Entry { path: item.path.clone(), deleted: false, seq: 0, item: Some(item) }),
+            None => self.entries.push(Entry {
+                path: item.path.clone(),
+                deleted: false,
+                seq: 0,
+                item: Some(item),
+            }),
         }
     }
 
@@ -187,7 +192,17 @@ impl Publisher {
             .spawn(move || queue.into_iter().for_each(|job| job()))
             .expect("the system can start a thread");
         let (state, sending, jobs) = (Mutex::default(), Mutex::default(), Mutex::new(jobs));
-        Arc::new(Self { host, node: Box::new(node), seq_ids, store, clock, log, state, sending, jobs })
+        Arc::new(Self {
+            host,
+            node: Box::new(node),
+            seq_ids,
+            store,
+            clock,
+            log,
+            state,
+            sending,
+            jobs,
+        })
     }
 
     /// The notification listener is connected, or the switches changed. `items` are all notifications to
@@ -296,9 +311,17 @@ impl Publisher {
         let entry = state.entries.iter_mut().find(|e| e.seq == 0 && (e.deleted || e.item.is_some()))?;
         entry.seq = (self.seq_ids)(&node, conn.advertised_seq_id(&node));
         let (path, seq, deleted) = (entry.path.clone(), entry.seq, entry.deleted);
-        let (payload, images) = entry.item.as_ref().map(|i| (i.payload.clone(), i.assets.clone())).unwrap_or_default();
+        let (payload, images) = entry
+            .item
+            .as_ref()
+            .map(|i| (i.payload.clone(), i.assets.clone()))
+            .unwrap_or_default();
         let mut new_images = Vec::new();
-        let assets = images.iter().enumerate().map(|(i, image)| state.asset(i, image, &mut new_images)).collect();
+        let assets = images
+            .iter()
+            .enumerate()
+            .map(|(i, image)| state.asset(i, image, &mut new_images))
+            .collect();
         let owner = apps::plugin();
         let item = SetDataItem {
             package_name: owner.package_name,
@@ -312,7 +335,12 @@ impl Publisher {
             last_modified: Some((self.clock)()),
             ..Default::default()
         };
-        Some(Record { conn, path, new_images, item })
+        Some(Record {
+            conn,
+            path,
+            new_images,
+            item,
+        })
     }
 
     fn info(&self, line: &str) {
@@ -331,8 +359,15 @@ fn record_key(node: &str) -> String {
 
 fn parse_line(line: &str) -> Option<Entry> {
     let columns: Vec<_> = line.split('\t').collect();
-    let [kind @ ("L" | "D"), seq, path] = columns[..] else { return None };
-    Some(Entry { path: path.into(), deleted: kind == "D", seq: seq.parse().ok()?, item: None })
+    let [kind @ ("L" | "D"), seq, path] = columns[..] else {
+        return None;
+    };
+    Some(Entry {
+        path: path.into(),
+        deleted: kind == "D",
+        seq: seq.parse().ok()?,
+        item: None,
+    })
 }
 
 fn remove(entry: &mut Entry) {
@@ -351,12 +386,23 @@ fn asset_owners() -> Vec<AppKey> {
 fn resolve(request: &ActionRequest, targets: Option<&Targets>) -> Result<(String, i32), String> {
     let path = &request.path;
     let targets = targets.ok_or_else(|| format!("an action on {path}, which is not on the phone"))?;
-    let key = request.item.as_ref().and_then(|i| i.key.clone()).ok_or_else(|| format!("{path}, which has no key"))?;
+    let key = request
+        .item
+        .as_ref()
+        .and_then(|i| i.key.clone())
+        .ok_or_else(|| format!("{path}, which has no key"))?;
     if request.intent_id.as_deref() == Some(CONTENT_INTENT_ID) {
-        return if targets.content_intent { Ok((key, -1)) } else { Err(format!("{path}, which opens nothing")) };
+        return if targets.content_intent {
+            Ok((key, -1))
+        } else {
+            Err(format!("{path}, which opens nothing"))
+        };
     }
     let index = request.index;
-    let action = usize::try_from(index).ok().and_then(|i| targets.actions.get(i)).filter(|_| !request.is_wearable);
+    let action = usize::try_from(index)
+        .ok()
+        .and_then(|i| targets.actions.get(i))
+        .filter(|_| !request.is_wearable);
     match action {
         Some(a) if a.intent && (a.inputs || request.inputs.is_empty()) => Ok((key, index)),
         Some(_) => Err(format!("action {ACTION_INTENT_PREFIX}{index} of {path}, which cannot run")),
@@ -396,8 +442,10 @@ impl Listener for Publisher {
         let held = if synced { state.held(fetch.asset_name()) } else { None };
         drop(state);
         let Some(image) = held else {
-            return self
-                .info(&format!("The watch asked for asset {}, which is not of a notification", fetch.asset_name()));
+            return self.info(&format!(
+                "The watch asked for asset {}, which is not of a notification",
+                fetch.asset_name()
+            ));
         };
         let mut owners = asset_owners();
         let requester = apps::app(fetch.package_name(), fetch.signature_digest());
@@ -414,9 +462,13 @@ impl Listener for Publisher {
             return;
         }
         let Some(path) = path_of_uri(item.uri()) else { return };
-        let Some(parsed) = parse_path(&path).filter(|p| p.node == conn.local_node_id()) else { return };
+        let Some(parsed) = parse_path(&path).filter(|p| p.node == conn.local_node_id()) else {
+            return;
+        };
         let mut state = self.loaded();
-        let Some(index) = state.entries.iter().position(|e| e.path == path) else { return };
+        let Some(index) = state.entries.iter().position(|e| e.path == path) else {
+            return;
+        };
         let entry = state.entries.remove(index);
         self.persist(&mut state);
         drop(state);
@@ -450,9 +502,8 @@ impl Listener for Publisher {
         let (host, conn, source) = (self.host.clone(), conn.clone(), request.source_node_id.clone());
         self.run(move || {
             // A panic in the host counts as a failed action. The next ones still run.
-            let done = target.is_ok_and(|(key, index)| {
-                catch_unwind(AssertUnwindSafe(|| host.run_action(&key, index, &action.inputs))).unwrap_or(false)
-            });
+            let done = target
+                .is_ok_and(|(key, index)| catch_unwind(AssertUnwindSafe(|| host.run_action(&key, index, &action.inputs))).unwrap_or(false));
             let result = action_result(action.invocation_id.as_deref(), done);
             // Without a connection there is nobody to tell.
             let _ = conn.send_rpc(RESULT_PATH, &result, &apps::plugin(), source.as_deref());
@@ -519,8 +570,17 @@ mod tests {
             conn
         }
         fn sync(&self, conn: &Arc<FakeConnection>, known: i64) {
-            let table = vec![SyncTableEntry { key: Some(PHONE.into()), value: Some(known) }];
-            self.publisher.on_sync_start(&conn.conn(), &SyncStart { sync_table: table, ..Default::default() });
+            let table = vec![SyncTableEntry {
+                key: Some(PHONE.into()),
+                value: Some(known),
+            }];
+            self.publisher.on_sync_start(
+                &conn.conn(),
+                &SyncStart {
+                    sync_table: table,
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -530,7 +590,12 @@ mod tests {
 
     fn item(key: &str) -> Item {
         let payload = format!("payload-{key}").into_bytes();
-        Item { path: path(key), payload, assets: vec![], targets: Targets::default() }
+        Item {
+            path: path(key),
+            payload,
+            assets: vec![],
+            targets: Targets::default(),
+        }
     }
 
     fn seqs(conn: &FakeConnection) -> Vec<i64> {
@@ -553,7 +618,10 @@ mod tests {
 
         // The same notification again sends nothing. A change does.
         phone.publisher.posted(item("a"));
-        phone.publisher.posted(Item { payload: b"changed".into(), ..item("a") });
+        phone.publisher.posted(Item {
+            payload: b"changed".into(),
+            ..item("a")
+        });
         assert_eq!(seqs(&conn), [1, 2]);
         assert_eq!(conn.items()[1].data(), b"changed");
 
@@ -604,13 +672,19 @@ mod tests {
     #[test]
     fn a_notification_removed_while_the_app_was_away_is_removed_on_the_watch() {
         let store = Arc::new(MemoryStore::default());
-        store.put(RECORD, Some(&format!("L\t10\t{}\nbroken\nX\t1\tp\nL\t11\t{}", path("gone"), path("kept"))));
+        store.put(
+            RECORD,
+            Some(&format!("L\t10\t{}\nbroken\nX\t1\tp\nL\t11\t{}", path("gone"), path("kept"))),
+        );
         store.put("seq_id:a1b2c3d4", Some("11"));
         let phone = start(&store);
         let conn = phone.connect(11);
         phone.publisher.listener_ready(vec![item("kept")]);
         let items = conn.items();
-        assert_eq!((items[0].uri(), items[0].deleted), (&*format!("wear://{PHONE}{}", path("gone")), Some(true)));
+        assert_eq!(
+            (items[0].uri(), items[0].deleted),
+            (&*format!("wear://{PHONE}{}", path("gone")), Some(true))
+        );
         assert_eq!(seqs(&conn), [12, 13]);
         // The deletion stays until a SyncStart shows that the watch has it.
         assert_eq!(store.get(RECORD), Some(format!("D\t12\t{}\nL\t13\t{}", path("gone"), path("kept"))));
@@ -666,7 +740,12 @@ mod tests {
     }
 
     fn deletion(uri: String) -> SetDataItem {
-        SetDataItem { uri: Some(uri), deleted: Some(true), seq_id: Some(500), ..Default::default() }
+        SetDataItem {
+            uri: Some(uri),
+            deleted: Some(true),
+            seq_id: Some(500),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -683,7 +762,11 @@ mod tests {
         // The watch spells the path as it stores it, with every colon as %3A.
         from_watch(format!("wear://{PHONE}{}", path("a").replace(':', "%3A")));
         phone.settle();
-        assert_eq!(phone.host.try_iter().collect::<Vec<_>>(), ["dismiss a"], "not another phone's, not our deletion");
+        assert_eq!(
+            phone.host.try_iter().collect::<Vec<_>>(),
+            ["dismiss a"],
+            "not another phone's, not our deletion"
+        );
 
         let sent = conn.items().len();
         phone.publisher.removed(&path("a"));
@@ -695,7 +778,10 @@ mod tests {
         let phone = start(&Arc::new(MemoryStore::default()));
         let conn = phone.connect(0);
         let (logo, dot): (Image, Image) = (Image::from([1, 2, 3]), Image::from([9]));
-        phone.publisher.posted(Item { assets: vec![logo.clone(), dot.clone()], ..item("a") });
+        phone.publisher.posted(Item {
+            assets: vec![logo.clone(), dot.clone()],
+            ..item("a")
+        });
         let owners = asset_owners();
         assert_eq!(
             *conn.assets.lock().unwrap(),
@@ -703,14 +789,16 @@ mod tests {
             "for the plugin and the extension that reads them"
         );
         let entries = &conn.items()[0].assets;
-        let entry =
-            |e: &AssetEntry| (e.key().to_string(), e.value.as_ref().unwrap().digest().to_string(), e.unknown3());
+        let entry = |e: &AssetEntry| (e.key().to_string(), e.value.as_ref().unwrap().digest().to_string(), e.unknown3());
         assert_eq!(
             entries.iter().map(entry).collect::<Vec<_>>(),
             [("0".into(), digest(&logo), 4), ("1".into(), digest(&dot), 4)]
         );
 
-        phone.publisher.posted(Item { assets: vec![logo.clone()], ..item("b") });
+        phone.publisher.posted(Item {
+            assets: vec![logo.clone()],
+            ..item("b")
+        });
         assert_eq!(conn.assets.lock().unwrap().len(), 2, "the watch keeps an image");
         assert_eq!(entry(&conn.items()[1].assets[0]).1, digest(&logo));
 
@@ -727,7 +815,10 @@ mod tests {
         let again = conn.assets.lock().unwrap().last().cloned().unwrap();
         assert_eq!(
             again,
-            (dot.to_vec(), [owners.clone(), vec![apps::app("com.other.reader", &"a".repeat(40))]].concat())
+            (
+                dot.to_vec(),
+                [owners.clone(), vec![apps::app("com.other.reader", &"a".repeat(40))]].concat()
+            )
         );
         fetch(digest(&dot), "com.other.reader", "not a digest".into());
         assert_eq!(conn.assets.lock().unwrap().last().unwrap().1, owners);
@@ -741,8 +832,11 @@ mod tests {
     }
 
     fn action(path: &str, intent: &str, index: i32, reply: Option<&str>) -> Request {
-        let reply =
-            reply.map(|r| Writer::new().bundle("reply", Writer::new().string("string_result", r).build()).build());
+        let reply = reply.map(|r| {
+            Writer::new()
+                .bundle("reply", Writer::new().string("string_result", r).build())
+                .build()
+        });
         let body = Writer::new()
             .string("rpc_command", "bridged_action")
             .string("remote_stream_item_id", path)
@@ -758,7 +852,10 @@ mod tests {
         let phone = start(&Arc::new(MemoryStore::default()));
         let conn = phone.connect(0);
         let can = |inputs| ActionTarget { intent: true, inputs };
-        let targets = Targets { content_intent: true, actions: vec![can(true), can(false), ActionTarget::default()] };
+        let targets = Targets {
+            content_intent: true,
+            actions: vec![can(true), can(false), ActionTarget::default()],
+        };
         phone.publisher.posted(Item { targets, ..item("a") });
         phone.publisher.posted(item("b"));
 
@@ -779,7 +876,11 @@ mod tests {
         assert_eq!(run(&a, "a0", 0, Some("ok")), (Some(r#"run a 0 [("reply", "ok")]"#.into()), true));
         assert_eq!(run(&a, "content", 0, None), (Some("run a -1 []".into()), true));
         assert_eq!(run(&a, "a1", 1, None), (Some("run a 1 []".into()), false), "a host that panics");
-        assert_eq!(run(&a, "a1", 1, Some("no field")), (None, false), "a reply to an action without one");
+        assert_eq!(
+            run(&a, "a1", 1, Some("no field")),
+            (None, false),
+            "a reply to an action without one"
+        );
         assert_eq!(run(&a, "a2", 2, None), (None, false), "no intent");
         assert_eq!(run(&a, "a9", 9, None), (None, false));
         assert_eq!(run(&a, "a9", -5, None), (None, false));
@@ -792,7 +893,10 @@ mod tests {
         let phone = start(&Arc::new(MemoryStore::default()));
         let conn = phone.connect(0);
         assert!(!phone.publisher.on_rpc(&conn.conn(), &rpc("/other/path", b"")));
-        assert!(phone.publisher.on_rpc(&conn.conn(), &rpc(RPC_PATH, b"junk")), "ours, and not an action");
+        assert!(
+            phone.publisher.on_rpc(&conn.conn(), &rpc(RPC_PATH, b"junk")),
+            "ours, and not an action"
+        );
         phone.settle();
         assert!(conn.rpcs().is_empty());
     }
@@ -841,15 +945,20 @@ mod tests {
         let phone = start(&Arc::new(MemoryStore::default()));
         let ((waiting, is_waiting), (make_room, room)) = (mpsc::channel(), mpsc::channel());
         let inner = FakeConnection::new();
-        let link: Conn =
-            Arc::new(FullLink { inner: inner.clone(), waiting: Mutex::new(waiting), room: Mutex::new(room) });
+        let link: Conn = Arc::new(FullLink {
+            inner: inner.clone(),
+            waiting: Mutex::new(waiting),
+            room: Mutex::new(room),
+        });
         phone.publisher.on_sync_start(&link, &SyncStart::default());
         std::thread::scope(|scope| {
             scope.spawn(|| phone.publisher.posted(item("a")));
             is_waiting.recv_timeout(Duration::from_secs(5)).unwrap();
             // On the reader thread: these return although the item is still on its way.
             phone.publisher.on_fetch_asset(&link, &FetchAsset::default());
-            phone.publisher.on_data_item(&link, &deletion(format!("wear://{PHONE}{}", path("a"))));
+            phone
+                .publisher
+                .on_data_item(&link, &deletion(format!("wear://{PHONE}{}", path("a"))));
             // A change that comes meanwhile goes out after it.
             scope.spawn(|| phone.publisher.posted(item("b")));
             make_room.send(()).unwrap();

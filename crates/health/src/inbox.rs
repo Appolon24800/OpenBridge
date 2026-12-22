@@ -28,7 +28,11 @@ impl Inbox {
         for path in list(&dir, TEMPORARY) {
             let _ = fs::remove_file(path);
         }
-        Self { dir, limit, run_start: Mutex::new(None) }
+        Self {
+            dir,
+            limit,
+            run_start: Mutex::new(None),
+        }
     }
 
     /// Saves a chunk. It is on the disk when this returns: the watch commits its rows on the answer, and
@@ -41,8 +45,7 @@ impl Inbox {
     pub fn save(&self, body: &str, sequence: i32, last: bool, whole: bool, now: i64) -> io::Result<()> {
         let mut run_start = self.run_start.lock().unwrap_or_else(|e| e.into_inner());
         let before = run_start.unwrap_or(now);
-        let (obsolete, kept): (Vec<_>, Vec<_>) =
-            self.pending().into_iter().partition(|file| last && whole && arrival(file) < before);
+        let (obsolete, kept): (Vec<_>, Vec<_>) = self.pending().into_iter().partition(|file| last && whole && arrival(file) < before);
         let size: u64 = kept.iter().filter_map(|file| file.metadata().ok()).map(|m| m.len()).sum();
         if size + body.len() as u64 > self.limit {
             return Err(io::Error::other("the inbox is full"));

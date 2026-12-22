@@ -1,0 +1,193 @@
+// The window of OpenBridge: home, one page over it, the dialogs and the short message.
+import "fonts/Roboto-VF.ttf";
+import "fonts/RobotoMono.ttf";
+import { Easing, Motion, Palette, Scheme, Shape, Spacing, Type } from "m3/tokens.slint";
+import { Button, ButtonStyle, DialogKind, Label, Overlay, Paragraph, TextField } from "m3/components.slint";
+import { App, SafeArea, Screen } from "state.slint";
+import { HomePage } from "screens/home.slint";
+import { SetupPage } from "screens/setup.slint";
+import { HealthPage, InternetPage, MediaPage, NotificationsPage } from "screens/features.slint";
+import { AboutPage, WatchSettingsPage } from "screens/watch.slint";
+import { DeveloperPage } from "screens/developer.slint";
+
+export * from "state.slint";
+export { DialogKind, Motion, Overlay, Palette, Scheme, Type }
+
+component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <string> confirm;
+    in property <bool> can-confirm: true;
+    in property <bool> destructive;
+    callback confirmed();
+    in property <length> room;
+    width: min(root.room - 48px, 400px);
+    height: body.preferred-height;
+    border-radius: Shape.extra-large;
+    background: Palette.surface-container-high;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    // Taps on the dialog stay in it.
+    TouchArea {}
+    body := VerticalLayout {
+        padding: Spacing.xl;
+        padding-bottom: Spacing.l;
+        spacing: Spacing.l;
+        Paragraph { text: root.title; font-size: Type.headline-small; }
+        @children
+        HorizontalLayout {
+            alignment: end;
+            spacing: Spacing.s;
+            Button { label: "Cancel"; style: ButtonStyle.text; in-modal: true; activated => { Overlay.dialog = DialogKind.none; } }
+            Button {
+                label: root.confirm;
+                style: ButtonStyle.text;
+                in-modal: true;
+                destructive: root.destructive;
+                interactive: root.can-confirm;
+                activated => { Overlay.dialog = DialogKind.none; root.confirmed(); }
+            }
+        }
+    }
+}
+
+component TransferDialog inherits Dialog {
+    // Little height is left over the keyboard of a small phone: then only the field stays.
+    in property <bool> tight;
+    title: "Take the watch over";
+    confirm: "Connect";
+    can-confirm: App.setup.can-connect && accounts.text != "";
+    confirmed => { App.connect-transfer(accounts.text); }
+    init => { accounts.text = App.transfer-accounts; accounts.focus(); accounts.cursor-to-end(); }
+    if !root.tight: Paragraph {
+        text: "Choose Transfer watch on the watch and pair it. Then enter its Google accounts and connect within two minutes.";
+        color: Palette.on-surface-variant;
+    }
+    accounts := TextField {
+        label: "Accounts, one per line";
+        multiline: true;
+        lines-height: root.tight ? 80px : 128px;
+        in-modal: true;
+        backdrop: Palette.surface-container-high;
+    }
+}
+
+component RemoveHealthDialog inherits Dialog {
+    title: "Remove from Health Connect?";
+    confirm: "Remove";
+    destructive: true;
+    confirmed => { App.remove-health(); }
+    Paragraph { text: "Deletes every record OpenBridge wrote."; color: Palette.on-surface-variant; }
+}
+
+export component AppWindow inherits Window {
+    title: "OpenBridge";
+    preferred-width: 412px;
+    preferred-height: 915px;
+    min-width: 320px;
+    min-height: 480px;
+    default-font-family: Type.family;
+    background: Palette.surface;
+    forward-focus: keys;
+
+    // The size 1rem has when the system text size is 100%.
+    in property <length> platform-font-base: 14px;
+    property <float> font-scale: 1rem / root.platform-font-base;
+    init => { Type.scale = root.font-scale; }
+    changed font-scale => { Type.scale = root.font-scale; }
+
+    // The last page, kept while it leaves.
+    property <Screen> last: Screen.setup;
+    property <Screen> page: App.screen == Screen.watch ? root.last : App.screen;
+    changed page => { root.last = root.page; }
+    // 0 on home, 1 on a page: the shared axis.
+    property <float> depth: App.screen == Screen.watch ? 0 : 1;
+    animate depth { duration: Motion.reduced ? 0ms : Motion.medium-2; easing: Easing.standard; }
+    // The back key arrives only while something has the focus, so it returns here with each change.
+    property <Screen> current: App.screen;
+    changed current => { keys.focus(); }
+
+    property <DialogKind> kept-dialog;
+    property <DialogKind> open-dialog: Overlay.dialog;
+    changed open-dialog => {
+        if (root.open-dialog != DialogKind.none) { root.kept-dialog = root.open-dialog; }
+        if (root.open-dialog != DialogKind.transfer) { keys.focus(); }
+    }
+    property <float> dialog-shown: Overlay.modal ? 1 : 0;
+    animate dialog-shown { duration: Motion.reduced ? 0ms : Motion.short-4; easing: Easing.standard; }
+
+    property <string> message: App.toast;
+    property <string> kept-message;
+    changed message => { if (root.message != "") { root.kept-message = root.message; } }
+    property <float> message-shown: root.message != "" ? 1 : 0;
+    animate message-shown { duration: Motion.reduced ? 0ms : Motion.short-4; easing: Easing.standard; }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                if (Overlay.modal) { Overlay.dialog = DialogKind.none; return accept; }
+                if (App.can-go-back) { App.back(); return accept; }
+            }
+            reject
+        }
+
+        shell := Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            // The keyboard covers the bottom of the window.
+            height: root.virtual-keyboard-size.height > 0px ? min(root.height, root.virtual-keyboard-position.y) : root.height;
+            clip: true;
+
+            HomePage {
+                x: -30px * root.depth;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                visible: root.depth < 0.35;
+                opacity: 1 - clamp(root.depth / 0.35, 0, 1);
+            }
+            if root.depth > 0: Rectangle {
+                x: 30px * (1 - root.depth);
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                opacity: clamp((root.depth - 0.35) / 0.65, 0, 1);
+                if root.page == Screen.setup: SetupPage { back => { App.back(); } }
+                if root.page == Screen.notifications: NotificationsPage { back => { App.back(); } }
+                if root.page == Screen.media: MediaPage { back => { App.back(); } }
+                if root.page == Screen.internet: InternetPage { back => { App.back(); } }
+                if root.page == Screen.health: HealthPage { back => { App.back(); } }
+                if root.page == Screen.watch-settings: WatchSettingsPage { back => { App.back(); } }
+                if root.page == Screen.about: AboutPage { back => { App.back(); } }
+                if root.page == Screen.developer: DeveloperPage { back => { App.back(); } }
+            }
+
+            if root.message-shown > 0: Rectangle {
+                width: min(parent.width - 32px, Spacing.content-width - 32px);
+                height: max(48px, note.preferred-height + 28px);
+                y: parent.height - self.height - SafeArea.bottom - 16px + 16px * (1 - root.message-shown);
+                opacity: root.message-shown;
+                border-radius: Shape.extra-small;
+                background: Palette.inverse-surface;
+                note := Paragraph {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    text: root.kept-message;
+                    color: Palette.inverse-on-surface;
+                    accessible-live-region: polite;
+                }
+            }
+
+            if root.dialog-shown > 0: Rectangle {
+                width: 100%;
+                height: 100%;
+                opacity: root.dialog-shown;
+                Rectangle { background: Palette.scrim.with-alpha(0.32); }
+                TouchArea { clicked => { Overlay.dialog = DialogKind.none; } }
+                if root.kept-dialog == DialogKind.transfer: TransferDialog { room: shell.width; tight: shell.height - SafeArea.top < 400px * Type.scale; }
+                if root.kept-dialog == DialogKind.remove-health: RemoveHealthDialog { room: shell.width; }
+            }
+        }
+    }
+}

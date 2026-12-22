@@ -74,7 +74,11 @@ impl Output {
         let mut lanes = self.lanes();
         let (tcp, udp) = (lanes.bulk.bytes < LANE_LIMIT, lanes.urgent.bytes < LANE_LIMIT);
         lanes.waiting = !(tcp && udp);
-        Room { tcp, udp, watch: lanes.bulk.bytes + lanes.urgent.bytes < TOTAL_LIMIT }
+        Room {
+            tcp,
+            udp,
+            watch: lanes.bulk.bytes + lanes.urgent.bytes < TOTAL_LIMIT,
+        }
     }
 
     /// Drops what waits for a stream. The watch reused its id, and would take it for the new stream's.
@@ -91,7 +95,9 @@ impl Output {
         batch.clear();
         let mut lanes = self
             .changed
-            .wait_while(self.lanes(), |l| !l.closed && l.urgent.frames.is_empty() && l.bulk.frames.is_empty())
+            .wait_while(self.lanes(), |l| {
+                !l.closed && l.urgent.frames.is_empty() && l.bulk.frames.is_empty()
+            })
             .unwrap_or_else(PoisonError::into_inner);
         if lanes.closed {
             return None;
@@ -106,7 +112,10 @@ impl Output {
 
     pub fn close(&self) {
         let mut lanes = self.lanes();
-        *lanes = Lanes { closed: true, ..Lanes::default() };
+        *lanes = Lanes {
+            closed: true,
+            ..Lanes::default()
+        };
         self.changed.notify_all();
     }
 }

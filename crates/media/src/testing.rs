@@ -65,10 +65,16 @@ impl Phone for FakePhone {
         self.call(format!("mute {muted}"))
     }
     fn app(&self, _package: &str) -> AppInfo {
-        AppInfo { label: "Player".into(), version: "1.9.4".into() }
+        AppInfo {
+            label: "Player".into(),
+            version: "1.9.4".into(),
+        }
     }
     fn icon(&self, package: &str, pixels: u32, format: IconFormat) -> Option<Vec<u8>> {
-        self.icons_drawn.lock().unwrap().push(format!("{package} {pixels} {}", format.name()));
+        self.icons_drawn
+            .lock()
+            .unwrap()
+            .push(format!("{package} {pixels} {}", format.name()));
         match format {
             IconFormat::Png => Some(b"\x89PNG\r\n".to_vec()),
             IconFormat::Webp => self.icon.lock().unwrap().clone(),
@@ -88,8 +94,18 @@ impl Rig {
     /// A phone with 15 volume steps at 7, its speaker, and no session.
     pub fn new() -> Self {
         let phone = Arc::new(FakePhone::default());
-        let speaker = Output { id: 2, kind: 2, name: "Pixel 10a Speaker".into(), ..Default::default() };
-        *phone.audio.lock().unwrap() = Audio { volume: 7, max: 15, outputs: vec![speaker], ..Default::default() };
+        let speaker = Output {
+            id: 2,
+            kind: 2,
+            name: "Pixel 10a Speaker".into(),
+            ..Default::default()
+        };
+        *phone.audio.lock().unwrap() = Audio {
+            volume: 7,
+            max: 15,
+            outputs: vec![speaker],
+            ..Default::default()
+        };
         let enabled = Arc::new(AtomicBool::new(true));
         let lines = Arc::new(Mutex::new(Vec::new()));
         let (on, log) = (enabled.clone(), lines.clone());
@@ -98,7 +114,13 @@ impl Rig {
             move || on.load(Ordering::SeqCst),
             Arc::new(move |_, line| log.lock().unwrap().push(line.to_string())),
         );
-        Self { phone, media, watch: FakeConnection::new(), enabled, lines }
+        Self {
+            phone,
+            media,
+            watch: FakeConnection::new(),
+            enabled,
+            lines,
+        }
     }
     /// [`Rig::new`] with [`player_session`].
     pub fn playing() -> Self {

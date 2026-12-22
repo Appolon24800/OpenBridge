@@ -77,7 +77,9 @@ fn unescape(text: &str, mark: u8) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        let escaped = (bytes[i] == mark).then(|| digit(bytes.get(i + 1)).zip(digit(bytes.get(i + 2)))).flatten();
+        let escaped = (bytes[i] == mark)
+            .then(|| digit(bytes.get(i + 1)).zip(digit(bytes.get(i + 2))))
+            .flatten();
         match escaped {
             Some((high, low)) => {
                 out.push(high << 4 | low);
@@ -117,8 +119,13 @@ mod tests {
             assert_eq!(decode(&encode(text)), text);
             let key = format!("{text} k");
             let parsed = parse_path(&item_path("n", "p", 1, Some(text), Some(&key))).unwrap();
-            let expected =
-                ItemRef { node: "n".into(), package: "p".into(), id: 1, tag: Some(text.into()), key: Some(key) };
+            let expected = ItemRef {
+                node: "n".into(),
+                package: "p".into(),
+                id: 1,
+                tag: Some(text.into()),
+                key: Some(key),
+            };
             assert_eq!(parsed, expected);
         }
     }
@@ -127,7 +134,11 @@ mod tests {
     fn other_paths_are_not_items() {
         let bare = parse_path("/bridger/stream_item:n:p:3:null_tag").unwrap();
         assert_eq!((bare.tag, bare.key), (None, None));
-        for path in ["/bridger/stream_item:n:p", "/bridger/stream_item:n:p:x:null_tag", "/bridge_mode/bridge_mode/p"] {
+        for path in [
+            "/bridger/stream_item:n:p",
+            "/bridger/stream_item:n:p:x:null_tag",
+            "/bridge_mode/bridge_mode/p",
+        ] {
             assert_eq!(parse_path(path), None, "{path}");
         }
     }
@@ -139,19 +150,19 @@ mod tests {
             Some("/bridger/stream_item:n:p:3:null_tag")
         );
         assert_eq!(
-            path_of_uri(
-                "wear://23e5c93d/bridger/stream_item%3A23e5c93d%3Aorg.example%3A4%3Anull_tag%3A0~7Corg.example~7C4"
-            )
-            .as_deref(),
+            path_of_uri("wear://23e5c93d/bridger/stream_item%3A23e5c93d%3Aorg.example%3A4%3Anull_tag%3A0~7Corg.example~7C4").as_deref(),
             Some("/bridger/stream_item:23e5c93d:org.example:4:null_tag:0~7Corg.example~7C4")
         );
         assert_eq!(
             path_of_uri("wear://n/bridger/stream_item%3An%3Ap%3A3:caf%C3%A9").as_deref(),
             Some("/bridger/stream_item:n:p:3:café")
         );
-        for uri in
-            ["wear://n/bridge_mode/x", "/bridger/stream_item:n:p:3:t", "wear://n", "wear://n/bridger/stream_items:n"]
-        {
+        for uri in [
+            "wear://n/bridge_mode/x",
+            "/bridger/stream_item:n:p:3:t",
+            "wear://n",
+            "wear://n/bridger/stream_items:n",
+        ] {
             assert_eq!(path_of_uri(uri), None, "{uri}");
         }
         assert_eq!(percent_decode("50%3A"), "50:");

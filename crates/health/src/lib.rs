@@ -28,5 +28,7 @@ pub type Switch = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Now, in epoch milliseconds.
 fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }

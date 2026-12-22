@@ -151,7 +151,10 @@ fn parse_samsung(b: &[u8]) -> Option<Advert> {
         return None;
     }
     match (b[5], b[6], b[7]) {
-        (0x00, 0x02, _) => Some(Advert { format: Format::Old, ..Default::default() }),
+        (0x00, 0x02, _) => Some(Advert {
+            format: Format::Old,
+            ..Default::default()
+        }),
         (0x09, _, 0x00) => {
             let associated = b.get(31).is_some_and(|len| *len > 0 && b.len() > *len as usize + 31);
             Some(Advert {
@@ -187,7 +190,11 @@ fn parse_le(b: &[u8]) -> Advert {
     let address_key = match (assoc, flags) {
         (Some(a), Some(flags)) if flags & 0x08 != 0 => {
             // The key comes after an optional checksum (2), P2P address (6) and hash (9).
-            let skip = [(0x01, 2), (0x02, 6), (0x04, 9)].iter().filter(|(bit, _)| flags & bit != 0).map(|(_, n)| n).sum::<usize>();
+            let skip = [(0x01, 2), (0x02, 6), (0x04, 9)]
+                .iter()
+                .filter(|(bit, _)| flags & bit != 0)
+                .map(|(_, n)| n)
+                .sum::<usize>();
             b.get(a + 5 + skip..a + 11 + skip).and_then(|k| k.try_into().ok())
         }
         _ => None,
@@ -224,8 +231,8 @@ mod tests {
 
     fn le_with(mode: u8, flags: u8, account: u8, features: u8) -> Vec<u8> {
         vec![
-            0x42, 0x09, 0x00, 0x02, features, 0x01, 0xC5, 33, 5, 1, 0xAA, account, 0xCC, 0x0A, 0x01, 0xA3, mode, flags, 0x11, 0x22,
-            0x33, 0x44, 0x55, 0x66,
+            0x42, 0x09, 0x00, 0x02, features, 0x01, 0xC5, 33, 5, 1, 0xAA, account, 0xCC, 0x0A, 0x01, 0xA3, mode, flags, 0x11, 0x22, 0x33,
+            0x44, 0x55, 0x66,
         ]
     }
     fn le() -> Vec<u8> {
@@ -246,7 +253,10 @@ mod tests {
         assert_eq!(ad.classic_address("00:00:00:00:00:01").unwrap(), "66:55:44:33:22:10");
         assert_eq!(ad.classic_address("FF:FF:FF:FF:FF:FF").unwrap(), "99:AA:BB:CC:DD:EE");
         assert_eq!(ad.classic_address("nonsense"), None);
-        assert_eq!(Advert::from_payload(&le_with(2, 0, 0, 0x16)).classic_address("00:00:00:00:00:01"), None);
+        assert_eq!(
+            Advert::from_payload(&le_with(2, 0, 0, 0x16)).classic_address("00:00:00:00:00:01"),
+            None
+        );
         let mut zero = le();
         zero[18..24].fill(0);
         assert_eq!(Advert::from_payload(&zero).classic_address("00:00:00:00:00:01"), None);
@@ -256,7 +266,10 @@ mod tests {
     fn optional_fields_move_the_key() {
         let mut b = le_with(2, 0x09, 0, 0x16)[..18].to_vec();
         b.extend([0xE1, 0xE2, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
-        assert_eq!(Advert::from_payload(&b).classic_address("00:00:00:00:00:01").unwrap(), "66:55:44:33:22:10");
+        assert_eq!(
+            Advert::from_payload(&b).classic_address("00:00:00:00:00:01").unwrap(),
+            "66:55:44:33:22:10"
+        );
         assert_eq!(Advert::from_payload(&b[..b.len() - 1]).classic_address("00:00:00:00:00:01"), None);
     }
 

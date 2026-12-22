@@ -52,13 +52,20 @@ impl Internet {
             watch,
             relay,
             noticed,
-            state: Mutex::new(State { open: true, bluetooth, sockets: [None; 2] }),
+            state: Mutex::new(State {
+                open: true,
+                bluetooth,
+                sockets: [None; 2],
+            }),
             changed: Condvar::new(),
             failed: Box::new(failed),
         });
         for (index, service) in [(FLOW_NAME, FLOW_UUID), (FLOW15_NAME, FLOW15_UUID)].into_iter().enumerate() {
             let shared = shared.clone();
-            thread::Builder::new().name(format!("listen-{}", service.0)).spawn(move || shared.listen(index, service)).expect("a thread");
+            thread::Builder::new()
+                .name(format!("listen-{}", service.0))
+                .spawn(move || shared.listen(index, service))
+                .expect("a thread");
         }
         Self(shared)
     }
@@ -144,12 +151,22 @@ impl Shared {
             return;
         }
         let stream = self.phone.0.clone().stream(handle);
-        self.relay.accept(Peer { reader: stream.reader, writer: stream.writer, closer: stream.closer }, legacy);
+        self.relay.accept(
+            Peer {
+                reader: stream.reader,
+                writer: stream.writer,
+                closer: stream.closer,
+            },
+            legacy,
+        );
     }
 
     /// False once closed.
     fn wait_for_bluetooth(&self) -> bool {
-        let state = self.changed.wait_while(self.state.lock().unwrap(), |s| s.open && !s.bluetooth).unwrap();
+        let state = self
+            .changed
+            .wait_while(self.state.lock().unwrap(), |s| s.open && !s.bluetooth)
+            .unwrap();
         state.open
     }
 

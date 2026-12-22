@@ -19,5 +19,17 @@ serde_json.workspace = true
 rusqlite.workspace = true
 log.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { workspace = true, features = ["backend-android-activity-06", "renderer-skia", "compat-1-2"] }
+jni = "0.22"
+android_logger = { version = "0.15", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64.workspace = true
+libc = "0.2"
+material-colors = "0.5"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
 [dev-dependencies]
 tempfile = "3"

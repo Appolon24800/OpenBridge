@@ -1,0 +1,348 @@
+import { Palette, Shape, Spacing, Type } from "../m3/tokens.slint";
+import { ActionArea, Button, ButtonStyle, DialogKind, GroupTitle, IconButton, Label, LinearProgress, ListRow, Notice, Overlay, Page, Paragraph, Quiet, RowText, ScrollPage, SearchField, SwitchIndicator, SwitchRow, Symbol, ValueRow } from "../m3/components.slint";
+import { App, AppRow, QueueRow, SafeArea } from "../state.slint";
+
+// Slint creates only the visible rows of a Flickable named ListView with one repeater.
+component ListView inherits Flickable {
+    out property <length> visible-width: self.width;
+    out property <length> visible-height: self.height;
+    accessible-role: list;
+    accessible-orientation: vertical;
+}
+
+component AppListRow inherits ActionArea {
+    // The last row leaves room for the navigation bar.
+    in property <length> below;
+    in property <AppRow> app;
+    in property <bool> first-other;
+    height: 64px + root.below;
+    border-radius: Shape.large;
+    description: root.app.label;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.app.allowed;
+    activated => { App.set-app(root.app.package, !root.app.allowed); }
+    // Between the apps that posted and the others.
+    if root.first-other: Rectangle { x: 8px; y: 0px; width: parent.width - 16px; height: 1px; background: Palette.outline-variant; }
+    HorizontalLayout {
+        padding-bottom: root.below;
+        padding-left: Spacing.s;
+        padding-right: Spacing.s;
+        spacing: Spacing.l;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Shape.full;
+                background: root.app.has-icon ? transparent : Palette.surface-container-high;
+                if root.app.has-icon: Image { width: 40px; height: 40px; source: root.app.icon; image-fit: contain; }
+            }
+        }
+        Label {
+            text: root.app.label;
+            color: root.interactive ? Palette.on-surface : Palette.on-surface.with-alpha(0.38);
+            font-size: Type.body-large;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            SwitchIndicator {
+                checked: root.app.allowed;
+                pressed: root.pressed;
+                hovered: root.hovered;
+                focused: root.focused;
+                interactive: root.interactive;
+            }
+        }
+    }
+}
+
+export component NotificationsPage inherits Page {
+    title: "Notifications";
+    has-switch: true;
+    checked: App.notifications.enabled;
+    toggled(on) => { App.set-notifications(on); }
+    scrolled: list.content-y < -1px;
+    VerticalLayout {
+        width: min(parent.width, Spacing.content-width);
+        x: (parent.width - self.width) / 2;
+        padding-left: Spacing.s;
+        padding-right: Spacing.s;
+        VerticalLayout {
+            padding-left: Spacing.s;
+            padding-right: Spacing.s;
+            padding-top: Spacing.s;
+            padding-bottom: Spacing.s;
+            spacing: Spacing.l;
+            if App.notifications.enabled && !App.setup.notification-access: Notice {
+                text: "Notification access is off";
+                action: "Allow";
+                activated => { App.allow-notification-access(); }
+            }
+            SearchField {
+                placeholder: "Search apps";
+                text <=> App.app-filter;
+                edited(text) => { App.filter-apps(text); }
+            }
+            if App.apps-loading: LinearProgress { indeterminate: true; description: "Loading apps"; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            list := ListView {
+                content-width: self.width;
+                for app[i] in App.apps: AppListRow {
+                    app: app;
+                    below: i == App.apps.length - 1 ? SafeArea.bottom : 0px;
+                    first-other: i > 0 && !app.posted && App.apps[i - 1].posted;
+                    interactive: App.notifications.enabled;
+                }
+            }
+            if App.apps.length == 0 && !App.apps-loading: Quiet { y: 0px; height: self.preferred-height; text: App.app-filter == "" ? "No apps" : "No app matches"; }
+        }
+    }
+}
+
+component NowPlaying inherits Rectangle {
+    border-radius: Shape.extra-large;
+    background: Palette.surface-container;
+    VerticalLayout {
+        padding: Spacing.l;
+        spacing: Spacing.l;
+        HorizontalLayout {
+            spacing: Spacing.l;
+            Rectangle {
+                width: 88px;
+                height: 88px;
+                border-radius: Shape.large;
+                background: Palette.secondary-container;
+                clip: true;
+                if App.playing.has-art: Image { width: 100%; height: 100%; source: App.playing.art; image-fit: cover; }
+                if !App.playing.has-art: Symbol { width: 32px; height: 32px; glyph: @image-url("../icons/music.svg"); ink: Palette.on-secondary-container; }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Label { text: App.playing.title; font-size: Type.title-large; }
+                if App.playing.artist != "": Label { text: App.playing.artist; font-size: Type.body-large; color: Palette.on-surface-variant; }
+                if App.playing.app != "": Label { text: App.playing.app; color: Palette.on-surface-variant; }
+            }
+        }
+        if App.playing.duration != "": VerticalLayout {
+            spacing: Spacing.s;
+            LinearProgress { value: App.playing.progress; description: "Position"; }
+            HorizontalLayout {
+                Label { text: App.playing.position; font-size: Type.label-medium; color: Palette.on-surface-variant; }
+                Rectangle { horizontal-stretch: 1; }
+                Label { text: App.playing.duration; font-size: Type.label-medium; color: Palette.on-surface-variant; }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: Spacing.xl;
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: @image-url("../icons/previous.svg");
+                    glyph-size: 32px;
+                    description: "Previous";
+                    ink: Palette.on-surface;
+                    interactive: App.playing.can-previous;
+                    activated => { App.media-command("previous"); }
+                }
+            }
+            IconButton {
+                glyph: App.playing.playing ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
+                description: App.playing.playing ? "Pause" : "Play";
+                diameter: 64px;
+                glyph-size: 32px;
+                filled: true;
+                activated => { App.media-command(App.playing.playing ? "pause" : "play"); }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: @image-url("../icons/next.svg");
+                    glyph-size: 32px;
+                    description: "Next";
+                    ink: Palette.on-surface;
+                    interactive: App.playing.can-next;
+                    activated => { App.media-command("next"); }
+                }
+            }
+        }
+        if App.playing.max-volume > 0: HorizontalLayout {
+            spacing: Spacing.xs;
+            IconButton {
+                glyph: @image-url("../icons/volume-down.svg");
+                description: "Volume down";
+                interactive: App.playing.volume > 0;
+                activated => { App.media-command("volume-down"); }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                LinearProgress { value: App.playing.volume / App.playing.max-volume; description: "Volume"; }
+            }
+            IconButton {
+                glyph: @image-url("../icons/volume-up.svg");
+                description: "Volume up";
+                interactive: App.playing.volume < App.playing.max-volume;
+                activated => { App.media-command("volume-up"); }
+            }
+        }
+    }
+}
+
+export component MediaPage inherits ScrollPage {
+    title: "Media";
+    has-switch: true;
+    checked: App.media.enabled;
+    toggled(on) => { App.set-media(on); }
+    if !App.playing.active: Quiet { text: "Nothing is playing"; }
+    if App.playing.active: VerticalLayout {
+        padding-left: Spacing.s;
+        padding-right: Spacing.s;
+        NowPlaying {}
+    }
+    if App.players.length > 0: GroupTitle { text: "Other players"; }
+    for player in App.players: HorizontalLayout {
+        padding: Spacing.s;
+        spacing: Spacing.l;
+        height: 72px;
+        accessible-role: text;
+        accessible-label: player.app + ", " + player.title + (player.playing ? ", playing" : ", paused");
+        VerticalLayout {
+            alignment: center;
+            Symbol {
+                glyph: player.playing ? @image-url("../icons/play.svg") : @image-url("../icons/pause.svg");
+                ink: player.playing ? Palette.primary : Palette.on-surface-variant;
+            }
+        }
+        RowText {
+            title: player.title == "" ? player.app : player.title;
+            line: player.title == "" ? "" : player.artist == "" ? player.app : player.artist + " · " + player.app;
+        }
+    }
+    if App.queue.length > 0: GroupTitle { text: "Queue"; }
+    // A queue can hold hundreds of songs: only the rows in view exist.
+    queue := Rectangle {
+        property <length> row-height: 64px;
+        property <int> first: max(0, floor((root.scroll-y - self.y) / self.row-height));
+        property <int> count: ceil(root.view-height / self.row-height) + 1;
+        height: App.queue.length * self.row-height;
+        vertical-stretch: 0;
+        for i in min(queue.count, max(0, App.queue.length - queue.first)): ActionArea {
+            property <int> index: queue.first + i;
+            property <QueueRow> song: App.queue[self.index];
+            x: 0px;
+            y: self.index * queue.row-height;
+            width: 100%;
+            height: queue.row-height;
+            border-radius: Shape.large;
+            background: self.song.current ? Palette.secondary-container : transparent;
+            ink: self.song.current ? Palette.on-secondary-container : Palette.on-surface;
+            description: self.song.title + ", " + self.song.subtitle;
+            activated => { App.play-queue-item(self.index); }
+            HorizontalLayout {
+                padding: Spacing.s;
+                padding-right: Spacing.l;
+                RowText {
+                    title: song.title;
+                    line: song.subtitle;
+                    title-ink: song.current ? Palette.on-secondary-container : Palette.on-surface;
+                    line-ink: song.current ? Palette.on-secondary-container : Palette.on-surface-variant;
+                }
+            }
+        }
+    }
+}
+
+export component InternetPage inherits ScrollPage {
+    title: "Internet";
+    has-switch: true;
+    checked: App.internet.enabled;
+    toggled(on) => { App.set-internet(on); }
+    VerticalLayout {
+        padding: Spacing.s;
+        padding-top: Spacing.l;
+        padding-bottom: Spacing.xl;
+        Paragraph {
+            text: App.internet.line;
+            color: App.internet.attention ? Palette.error : Palette.on-surface;
+            font-size: Type.headline-small;
+        }
+    }
+    for row in App.internet-rows: ValueRow { label: row.label; value: row.value; }
+}
+
+export component HealthPage inherits ScrollPage {
+    property <bool> available: App.health-state.provider == "available";
+    property <bool> granted: App.health-state.granted >= App.health-state.needed;
+    title: "Health";
+    has-switch: true;
+    checked: App.health.enabled;
+    toggled(on) => { App.set-health(on); }
+    VerticalLayout {
+        padding-left: Spacing.s;
+        padding-right: Spacing.s;
+        spacing: Spacing.l;
+        if App.health-state.provider == "missing": Notice { text: "This phone has no Health Connect"; }
+        if App.health-state.provider == "update": Notice {
+            text: "Health Connect needs an update";
+            action: "Update";
+            activated => { App.open-health-settings(); }
+        }
+        if root.available && !root.granted: Notice {
+            text: "Health Connect allows " + App.health-state.granted + " of " + App.health-state.needed + " types";
+            action: App.health-state.request-unchanged ? "Settings" : "Allow";
+            activated => {
+                if App.health-state.request-unchanged { App.open-health-settings(); } else { App.allow-health(); }
+            }
+        }
+        HorizontalLayout {
+            padding-top: Spacing.s;
+            spacing: Spacing.l;
+            RowText {
+                title: App.health-state.last-sync == "" ? "Not synced yet" : "Last sync";
+                line: App.health-state.last-sync;
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    label: "Sync now";
+                    style: ButtonStyle.tonal;
+                    interactive: App.health-state.can-sync && !App.health-state.busy;
+                    activated => { App.sync-health(false); }
+                }
+            }
+        }
+        if App.health-state.busy: LinearProgress { indeterminate: true; description: "Syncing"; }
+        if App.health-state.error != "": Paragraph { text: App.health-state.error; color: Palette.error; }
+    }
+    if App.health-state.waiting > 0: Rectangle { height: Spacing.s; }
+    if App.health-state.waiting > 0: ValueRow { label: "Waiting to be written"; value: App.health-state.waiting; }
+    if App.health-records.length > 0: GroupTitle { text: "In Health Connect"; }
+    for record in App.health-records: ValueRow { label: record.label; value: record.value; }
+    Rectangle { height: Spacing.xl; }
+    SwitchRow {
+        title: "Write to Health Connect";
+        checked: App.health-state.write;
+        interactive: root.available;
+        toggled(on) => { App.set-health-write(on); }
+    }
+    ListRow {
+        title: "Sync everything again";
+        interactive: App.health-state.can-sync && !App.health-state.busy;
+        title-ink: self.interactive ? Palette.on-surface : Palette.on-surface.with-alpha(0.38);
+        activated => { App.sync-health(true); }
+    }
+    ListRow {
+        title: "Remove from Health Connect";
+        interactive: root.available;
+        title-ink: self.interactive ? Palette.error : Palette.on-surface.with-alpha(0.38);
+        activated => { Overlay.dialog = DialogKind.remove-health; }
+    }
+}

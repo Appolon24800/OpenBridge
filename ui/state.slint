@@ -149,6 +149,8 @@ export global App {
 
     in property <Developer> developer;
     in property <[DeviceRow]> scanned;
+    // The scan list shows every device, not only watches and paired ones.
+    in property <bool> scan-all;
     in property <[LogRow]> log;
 
     in property <string> transfer-accounts;
@@ -195,6 +197,7 @@ export global App {
     callback set-frame-log(bool);
     callback clear-log();
     callback scan(bool);
+    callback set-scan-all(bool);
     callback pair-watch();
     callback ask-transfer();
     callback associate();

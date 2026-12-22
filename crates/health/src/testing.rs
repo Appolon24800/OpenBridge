@@ -70,18 +70,15 @@ pub fn watch_rows() -> Body {
     let heart_rate = deflate(
         r#"[{"heart_rate":65.0,"start_time":240000},{"heart_rate":66.0,"start_time":180000},{"heart_rate":70.0,"start_time":120000}]"#,
     );
-    let hrv =
-        deflate(r#"[{"start_time":60000,"sdnn":50.5,"rmssd":42.25},{"start_time":30000,"sdnn":51.5,"rmssd":40.125}]"#);
-    let spo2 = deflate(
-        r#"[{"spo2":97,"start_time":600000,"isIrregular":0},{"spo2":98,"start_time":1800000},{"spo2":0,"start_time":1200000}]"#,
-    );
+    let hrv = deflate(r#"[{"start_time":60000,"sdnn":50.5,"rmssd":42.25},{"start_time":30000,"sdnn":51.5,"rmssd":40.125}]"#);
+    let spo2 =
+        deflate(r#"[{"spo2":97,"start_time":600000,"isIrregular":0},{"spo2":98,"start_time":1800000},{"spo2":0,"start_time":1200000}]"#);
     let respiration = deflate(
         r#"[{"start_time":60000,"respiratory_rate":0.0},{"start_time":120000,"respiratory_rate":13.5},{"start_time":180000,"respiratory_rate":14.0}]"#,
     );
     let skin = deflate(r#"[{"start_time":120000,"mean":34.75},{"start_time":60000,"mean":34.5}]"#);
-    let live = deflate(
-        r#"[{"heart_rate":96.0,"start_time":7000},{"heart_rate":97.0,"start_time":5000},{"heart_rate":0.0,"start_time":8000}]"#,
-    );
+    let live =
+        deflate(r#"[{"heart_rate":96.0,"start_time":7000},{"heart_rate":97.0,"start_time":5000},{"heart_rate":0.0,"start_time":8000}]"#);
     let night = r#""update_time":9,"start_time":0,"time_offset":3600000,"end_time":3600000"#;
     chunk(
         1_800_000_000_000,
@@ -97,7 +94,10 @@ pub fn watch_rows() -> Body {
                     r#"[{{"datauuid":"rate","update_time":3,"start_time":0,"time_offset":3600000,"end_time":3599999,"heart_rate":67,"binning_data":"{heart_rate}"}},{{"datauuid":"plain rate","update_time":4,"start_time":5000,"end_time":6000,"heart_rate":88}}]"#
                 ),
             ),
-            ("com.samsung.health.hrv", &format!(r#"[{{"datauuid":"hrv",{night},"binning_data":"{hrv}"}}]"#)),
+            (
+                "com.samsung.health.hrv",
+                &format!(r#"[{{"datauuid":"hrv",{night},"binning_data":"{hrv}"}}]"#),
+            ),
             (
                 "com.samsung.shealth.tracker.oxygen_saturation",
                 &format!(r#"[{{"datauuid":"spo2",{night},"spo2":96,"binning":"{spo2}"}}]"#),
@@ -110,14 +110,18 @@ pub fn watch_rows() -> Body {
                 "com.samsung.health.skin_temperature",
                 &format!(r#"[{{"datauuid":"skin",{night},"temperature":35,"binning_data":"{skin}"}}]"#),
             ),
-            ("com.samsung.shealth.sleep", &format!(r#"[{{"datauuid":"sleep",{night},"has_sleep_data":-1}}]"#)),
+            (
+                "com.samsung.shealth.sleep",
+                &format!(r#"[{{"datauuid":"sleep",{night},"has_sleep_data":-1}}]"#),
+            ),
             (
                 "com.samsung.shealth.exercise",
-                &format!(
-                    r#"[{{"datauuid":"workout",{night},"calorie":110.5,"exercise_type":11007,"live_data":"{live}"}}]"#
-                ),
+                &format!(r#"[{{"datauuid":"workout",{night},"calorie":110.5,"exercise_type":11007,"live_data":"{live}"}}]"#),
             ),
-            ("com.samsung.health.floors_climbed", &format!(r#"[{{"datauuid":"floors",{night},"floor":1}}]"#)),
+            (
+                "com.samsung.health.floors_climbed",
+                &format!(r#"[{{"datauuid":"floors",{night},"floor":1}}]"#),
+            ),
             (
                 "com.samsung.health.weight",
                 r#"[{"datauuid":"weight","update_time":5,"start_time":1000,"time_offset":7200000,"weight":70.5,"body_fat":20.25,"basal_metabolic_rate":1500}]"#,

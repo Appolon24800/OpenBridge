@@ -17,11 +17,17 @@ impl Text {
     /// A text without spans. Its HTML form breaks lines with `<br>`.
     pub fn plain(text: &str) -> Self {
         let html = text.replace("\r\n", "\n").replace(['\r', '\n'], "<br>");
-        Self { html, raw: Some(text.into()) }
+        Self {
+            html,
+            raw: Some(text.into()),
+        }
     }
     /// A styled text, already HTML.
     pub fn styled(html: &str) -> Self {
-        Self { html: html.into(), raw: None }
+        Self {
+            html: html.into(),
+            raw: None,
+        }
     }
 }
 

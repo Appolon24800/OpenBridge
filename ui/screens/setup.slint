@@ -1,0 +1,200 @@
+import { Palette, Shape, Spacing, Type } from "../m3/tokens.slint";
+import { ActionArea, Button, ButtonStyle, DialogKind, Label, ListRow, Overlay, Paragraph, ScrollPage, Symbol } from "../m3/components.slint";
+import { App } from "../state.slint";
+
+component Step inherits VerticalLayout {
+    in property <int> number;
+    in property <string> title;
+    in property <string> summary;
+    in property <bool> done;
+    in property <bool> current;
+    // A step can be opened again once it was reached.
+    in property <bool> reachable;
+    callback chosen();
+    ActionArea {
+        description: "Step " + root.number + ", " + root.title + (root.done ? ", done" : "");
+        interactive: root.reachable && !root.current;
+        accessible-enabled: true;
+        accessible-expandable: true;
+        accessible-expanded: root.current;
+        min-height: max(64px, header.min-height);
+        border-radius: Shape.large;
+        activated => { root.chosen(); }
+        header := HorizontalLayout {
+            padding: Spacing.s;
+            spacing: Spacing.l;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: Shape.full;
+                    background: root.current ? Palette.primary : root.done ? Palette.secondary-container : Palette.surface-container-highest;
+                    if root.done && !root.current: Symbol {
+                        width: 20px;
+                        height: 20px;
+                        glyph: @image-url("../icons/check.svg");
+                        ink: Palette.on-secondary-container;
+                    }
+                    if !root.done || root.current: Label {
+                        width: 100%;
+                        height: 100%;
+                        text: root.number;
+                        color: root.current ? Palette.on-primary : Palette.on-surface-variant;
+                        font-size: Type.label-large;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Paragraph {
+                    text: root.title;
+                    color: root.current || root.done ? Palette.on-surface : Palette.on-surface-variant;
+                    font-size: root.current ? Type.title-large : Type.body-large;
+                }
+                if root.summary != "" && !root.current: Label { text: root.summary; color: Palette.on-surface-variant; }
+            }
+        }
+    }
+}
+
+// What the current step asks for, under its title.
+component StepBody inherits VerticalLayout {
+    padding-left: 56px;
+    padding-right: Spacing.s;
+    padding-top: Spacing.xs;
+    padding-bottom: Spacing.xl;
+}
+
+component Choice inherits ActionArea {
+    in property <string> title;
+    in property <bool> chosen;
+    description: root.title;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    height: 56px;
+    border-radius: Shape.large;
+    HorizontalLayout {
+        padding-right: Spacing.s;
+        spacing: Spacing.l;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: Shape.full;
+                border-width: 2px;
+                border-color: root.chosen ? Palette.primary : Palette.on-surface-variant;
+                if root.chosen: Rectangle { width: 10px; height: 10px; border-radius: Shape.full; background: Palette.primary; }
+            }
+        }
+        Label { text: root.title; font-size: Type.body-large; horizontal-stretch: 1; }
+    }
+}
+
+export component SetupPage inherits ScrollPage {
+    in-out property <bool> skipped;
+    // The step the user opened by hand, 0 for none.
+    in-out property <int> opened;
+    property <bool> access: App.setup.notification-access || root.skipped;
+    property <int> next: !App.setup.nearby-allowed ? 1 : !App.watch.chosen ? 2 : !root.access ? 3 : 4;
+    property <int> current: root.opened > 0 && root.opened < root.next ? root.opened : root.next;
+    property <bool> changing;
+    title: root.changing ? "Change watch" : "Set up a watch";
+    // With a watch already chosen, the user came to choose another one.
+    init => { if App.watch.chosen { root.changing = true; root.opened = 2; } }
+
+    Step {
+        number: 1;
+        title: "Allow Nearby devices";
+        done: App.setup.nearby-allowed;
+        current: root.current == 1;
+    }
+    if root.current == 1: StepBody {
+        HorizontalLayout {
+            alignment: start;
+            Button { label: "Allow"; activated => { App.allow-nearby(); } }
+        }
+    }
+    Step {
+        number: 2;
+        title: "Choose your watch";
+        summary: App.watch.name;
+        done: App.watch.chosen;
+        current: root.current == 2;
+        reachable: root.next > 2;
+        chosen => { root.opened = 2; }
+    }
+    if root.current == 2: StepBody {
+        if !App.setup.bluetooth-on: Paragraph { text: "Bluetooth is off"; color: Palette.error; font-size: Type.body-large; }
+        if App.setup.bluetooth-on && App.bonded.length == 0: Paragraph {
+            text: "No paired watch";
+            color: Palette.on-surface-variant;
+            font-size: Type.body-large;
+        }
+        if App.setup.bluetooth-on: VerticalLayout {
+            for device in App.bonded: Choice {
+                title: device.name;
+                chosen: device.selected;
+                interactive: device.usable;
+                activated => { App.choose-watch(device.address); root.opened = 0; }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            padding-top: Spacing.m;
+            spacing: Spacing.s;
+            Button {
+                label: !App.setup.bluetooth-on ? "Turn on Bluetooth" : "Pair a watch";
+                style: App.setup.bluetooth-on && App.bonded.length > 0 ? ButtonStyle.tonal : ButtonStyle.filled;
+                activated => { App.open-bluetooth-settings(); }
+            }
+            if App.watch.chosen: Button { label: "Forget"; style: ButtonStyle.text; activated => { App.forget-watch(); } }
+        }
+    }
+    Step {
+        number: 3;
+        title: "Allow notification access";
+        summary: root.skipped && !App.setup.notification-access ? "Skipped" : "";
+        done: App.setup.notification-access;
+        current: root.current == 3;
+        reachable: root.next > 3 && !App.setup.notification-access;
+        chosen => { root.opened = 3; }
+    }
+    if root.current == 3: StepBody {
+        HorizontalLayout {
+            alignment: start;
+            spacing: Spacing.s;
+            Button { label: "Allow"; activated => { App.allow-notification-access(); } }
+            Button { label: "Skip"; style: ButtonStyle.text; activated => { root.skipped = true; root.opened = 0; } }
+        }
+    }
+    Step {
+        number: 4;
+        title: "Connect";
+        current: root.current == 4;
+        reachable: root.next == 4;
+        chosen => { root.opened = 0; }
+    }
+    if root.current == 4: StepBody {
+        HorizontalLayout {
+            alignment: start;
+            Button { label: "Connect"; interactive: App.setup.can-connect; activated => { App.connect(); } }
+        }
+    }
+    Rectangle { height: Spacing.xl; }
+    ListRow {
+        glyph: @image-url("../icons/swap.svg");
+        title: "The watch still has another phone";
+        activated => { Overlay.dialog = DialogKind.transfer; }
+        VerticalLayout {
+            alignment: center;
+            Symbol { glyph: @image-url("../icons/right.svg"); }
+        }
+    }
+}

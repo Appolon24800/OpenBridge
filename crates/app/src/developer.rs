@@ -151,8 +151,8 @@ impl IdentityText {
     }
 
     pub fn identity(&self) -> Result<(NodeIdentity, i64), String> {
-        let node_id = openbridge_transport::session::normalize_node_id(&self.node_id)
-            .ok_or("The node id must be hexadecimal, 1 to 64 characters")?;
+        let node_id =
+            openbridge_transport::session::normalize_node_id(&self.node_id).ok_or("The node id must be hexadecimal, 1 to 64 characters")?;
         let name = self.name.trim();
         if name.is_empty() {
             return Err("The node needs a name".into());
@@ -164,7 +164,10 @@ impl IdentityText {
             peer_android_id: parse(&self.android_id, "The Android id")?.unwrap_or(0),
             network_id: (!network.is_empty()).then(|| network.into()),
         };
-        Ok((identity, parse(&self.seq_start, "The first sequence id")?.filter(|v| *v >= 0).unwrap_or(0)))
+        Ok((
+            identity,
+            parse(&self.seq_start, "The first sequence id")?.filter(|v| *v >= 0).unwrap_or(0),
+        ))
     }
 }
 
@@ -176,7 +179,13 @@ mod tests {
     fn the_handshake_survives_a_restart() {
         let s = Settings::in_memory();
         assert_eq!(load_handshake(&s), HandshakeConfig::default());
-        let changed = HandshakeConfig { unknown4: None, peer_version: Some(21), send_sync_start: false, handshake_timeout_millis: None, ..Default::default() };
+        let changed = HandshakeConfig {
+            unknown4: None,
+            peer_version: Some(21),
+            send_sync_start: false,
+            handshake_timeout_millis: None,
+            ..Default::default()
+        };
         save_handshake(&s, &changed);
         assert_eq!(load_handshake(&s), changed);
         s.put(APP, "hs_peer_version", Some("nonsense"));
@@ -187,13 +196,21 @@ mod tests {
     fn text_and_back() {
         let d = HandshakeConfig::default();
         assert_eq!(HandshakeText::of(&d, false).config().unwrap(), d);
-        let bad = HandshakeText { heartbeat_ms: "soon".into(), ..HandshakeText::of(&d, false) };
+        let bad = HandshakeText {
+            heartbeat_ms: "soon".into(),
+            ..HandshakeText::of(&d, false)
+        };
         assert_eq!(bad.config().unwrap_err(), "The heartbeat is not a valid number");
     }
 
     #[test]
     fn an_identity_is_checked() {
-        let mut t = IdentityText { node_id: " 0B1D9E00 ".into(), name: "OpenBridge".into(), seq_start: "40".into(), ..Default::default() };
+        let mut t = IdentityText {
+            node_id: " 0B1D9E00 ".into(),
+            name: "OpenBridge".into(),
+            seq_start: "40".into(),
+            ..Default::default()
+        };
         let (identity, start) = t.identity().unwrap();
         assert_eq!((identity.node_id.as_str(), identity.network_id, start), ("0b1d9e00", None, 40));
         t.node_id = "xyz".into();

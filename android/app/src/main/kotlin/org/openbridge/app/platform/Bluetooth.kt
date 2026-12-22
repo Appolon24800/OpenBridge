@@ -1,0 +1,73 @@
+package org.openbridge.app.platform
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import androidx.core.content.ContextCompat
+import org.openbridge.app.Native
+import org.openbridge.app.Platform
+import java.io.IOException
+
+/** The Bluetooth adapter, the paired devices, and the reports of their changes. */
+@SuppressLint("MissingPermission") // a missing permission throws SecurityException, which Rust tells apart
+internal object Bluetooth {
+    val adapter: BluetoothAdapter?
+        get() = Platform.context.getSystemService(BluetoothManager::class.java)?.adapter
+
+    fun isOn(): Boolean = adapter?.isEnabled == true
+
+    /** The adapter for a connection. Off is an [IOException]: a later attempt can succeed. */
+    fun ready(): BluetoothAdapter {
+        requireConnectPermission()
+        return adapter?.takeIf { it.isEnabled } ?: throw IOException("Bluetooth is off or unavailable")
+    }
+
+    fun requireConnectPermission() {
+        if (!mayConnect(Platform.context)) throw SecurityException("BLUETOOTH_CONNECT not granted")
+    }
+
+    fun bonded(): String {
+        requireConnectPermission()
+        val devices = adapter?.bondedDevices.orEmpty()
+        return jsonArray(devices.map { jsonObject("address" to it.address, "name" to it.name) }).toString()
+    }
+
+    /** Asks Android to pair. Android 17 can be told that the pairing is over Bluetooth Classic. */
+    fun createBond(address: String): Boolean {
+        val device = ready().getRemoteDevice(address)
+        return if (Build.VERSION.SDK_INT >= 37) device.createBond(BluetoothDevice.TRANSPORT_BREDR) else device.createBond()
+    }
+
+    /** Reports the state of the adapter and the pairings for as long as the process lives. */
+    fun reportChanges(context: Context) {
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
+        // Exported, because the Bluetooth stack sends the second one and is not the system's own user.
+        // Only the system may send either.
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+    }
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> reportState(intent)
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> Native.bondedChanged()
+            }
+        }
+    }
+
+    private fun reportState(intent: Intent) {
+        when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+            BluetoothAdapter.STATE_ON -> Native.bluetoothChanged(true)
+            BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> Native.bluetoothChanged(false)
+        }
+    }
+}

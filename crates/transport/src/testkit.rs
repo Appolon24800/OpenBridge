@@ -100,7 +100,10 @@ impl Connection for FakeConnection {
             source_node_id: Some(PHONE.into()),
             ..Default::default()
         };
-        self.send(RootMessage { rpc_request: Some(request.clone()), ..Default::default() })?;
+        self.send(RootMessage {
+            rpc_request: Some(request.clone()),
+            ..Default::default()
+        })?;
         Ok(request)
     }
     fn send_asset(&self, data: &[u8], owners: &[AppKey]) -> Result<String, Closed> {

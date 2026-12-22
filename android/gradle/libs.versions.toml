@@ -1,0 +1,17 @@
+[versions]
+# AGP 9 has Kotlin built in: there is no org.jetbrains.kotlin.android plugin.
+agp = "9.5.1"
+core = "1.18.0"
+activity = "1.13.0"
+coroutines = "1.11.0"
+# 1.1.0 is the stable release of the Health Connect client; the 1.2.0 line is alpha (checked 2026-11-29).
+healthConnect = "1.1.0"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "core" }
+androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "activity" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+health-connect = { group = "androidx.health.connect", name = "connect-client", version.ref = "healthConnect" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

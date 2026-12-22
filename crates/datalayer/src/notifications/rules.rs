@@ -26,7 +26,10 @@ struct Sets {
 impl AppRules {
     pub fn new(store: Arc<dyn Store>) -> Self {
         let read = |key| decode(store.get(key).as_deref().unwrap_or_default());
-        let sets = Mutex::new(Sets { off: read(APPS_OFF), seen: read(SEEN_APPS) });
+        let sets = Mutex::new(Sets {
+            off: read(APPS_OFF),
+            seen: read(SEEN_APPS),
+        });
         Self { store, sets }
     }
 
@@ -48,7 +51,11 @@ impl AppRules {
     /// removes on the watch what is no longer allowed.
     pub fn set_allowed(&self, package: &str, allowed: bool) -> bool {
         let mut sets = lock(&self.sets);
-        let changed = if allowed { sets.off.remove(package) } else { sets.off.insert(package.into()) };
+        let changed = if allowed {
+            sets.off.remove(package)
+        } else {
+            sets.off.insert(package.into())
+        };
         if changed {
             self.store.put(APPS_OFF, Some(&encode(&sets.off)));
         }
@@ -59,7 +66,8 @@ impl AppRules {
     pub fn note_seen<'a>(&self, packages: impl IntoIterator<Item = &'a str>) {
         let mut sets = lock(&self.sets);
         let before = sets.seen.len();
-        sets.seen.extend(packages.into_iter().filter(|p| !p.trim().is_empty()).map(String::from));
+        sets.seen
+            .extend(packages.into_iter().filter(|p| !p.trim().is_empty()).map(String::from));
         if sets.seen.len() != before {
             self.store.put(SEEN_APPS, Some(&encode(&sets.seen)));
         }
@@ -121,7 +129,10 @@ mod tests {
         let rules = AppRules::new(store.clone());
         rules.note_seen([MAIL]);
         rules.note_seen([CHAT, MAIL, ""]);
-        assert_eq!(store.get("notification_apps_seen").as_deref(), Some("org.example.chat\norg.example.mail"));
+        assert_eq!(
+            store.get("notification_apps_seen").as_deref(),
+            Some("org.example.chat\norg.example.mail")
+        );
         assert_eq!(AppRules::new(store).seen_apps(), BTreeSet::from([CHAT.into(), MAIL.into()]));
     }
 

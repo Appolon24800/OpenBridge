@@ -20,7 +20,11 @@ fn observer(saved: WatchInfo) -> (Arc<WatchObserver>, Arc<AtomicUsize>) {
 }
 
 fn connect(observer: &WatchObserver, node: &str) {
-    let remote = Connect { id: Some(node.into()), name: Some("My watch".into()), ..Default::default() };
+    let remote = Connect {
+        id: Some(node.into()),
+        name: Some("My watch".into()),
+        ..Default::default()
+    };
     observer.on_handshake(&FakeConnection::new().conn(), &remote);
 }
 
@@ -36,14 +40,27 @@ fn put(observer: &WatchObserver, path: &str, data: Vec<u8>, time: i64) {
 }
 
 fn delete(observer: &WatchObserver, path: &str) {
-    let item = SetDataItem { uri: Some(format!("wear://{WATCH}{path}")), deleted: Some(true), ..Default::default() };
+    let item = SetDataItem {
+        uri: Some(format!("wear://{WATCH}{path}")),
+        deleted: Some(true),
+        ..Default::default()
+    };
     observer.on_data_item(&FakeConnection::new().conn(), &item);
 }
 
 /// A Samsung setting: the value under the member that `key` names.
 fn setting(observer: &WatchObserver, path: &str, value: impl Fn(Writer, &str) -> Writer) {
-    let w = Writer::new().string("from", "watch").string("key", "theValue").long("time", 1).int("type", 1);
-    put(observer, &format!("/w_module_sec_watch_setting{path}"), value(w, "theValue").encode(), 1);
+    let w = Writer::new()
+        .string("from", "watch")
+        .string("key", "theValue")
+        .long("time", 1)
+        .int("type", 1);
+    put(
+        observer,
+        &format!("/w_module_sec_watch_setting{path}"),
+        value(w, "theValue").encode(),
+        1,
+    );
 }
 
 fn strings(list: &[&str]) -> Vec<String> {
@@ -51,11 +68,18 @@ fn strings(list: &[&str]) -> Vec<String> {
 }
 
 fn receive(observer: &WatchObserver, path: &str, body: &str) {
-    assert!(!observer.on_rpc(&FakeConnection::new().conn(), &rpc(path, body.as_bytes())), "left to the others");
+    assert!(
+        !observer.on_rpc(&FakeConnection::new().conn(), &rpc(path, body.as_bytes())),
+        "left to the others"
+    );
 }
 
 fn app(label: &str, launcher: bool) -> Vec<u8> {
-    InstalledApp { label: Some(label.into()), launcher: Some(launcher) }.encode_to_vec()
+    InstalledApp {
+        label: Some(label.into()),
+        launcher: Some(launcher),
+    }
+    .encode_to_vec()
 }
 
 fn rows(groups: &[Group], title: &str) -> Vec<(&'static str, String)> {
@@ -90,12 +114,19 @@ fn the_messages_of_the_extension_tell_the_model_the_software_and_the_battery() {
                     ("Battery", "23%".into())
                 ]
             },
-            Group { title: "Software", rows: vec![("Software", "R000XXU1AAA1".into()), ("Wear OS", "6.0".into())] },
+            Group {
+                title: "Software",
+                rows: vec![("Software", "R000XXU1AAA1".into()), ("Wear OS", "6.0".into())]
+            },
         ]
     );
     assert_eq!(changes.load(Ordering::Relaxed), 3);
 
-    receive(&observer, BATTERY_STF, r#"{"msg_id":"stf_battery_rsp","result":true,"data":"{\"batteryLevel\":22}"}"#);
+    receive(
+        &observer,
+        BATTERY_STF,
+        r#"{"msg_id":"stf_battery_rsp","result":true,"data":"{\"batteryLevel\":22}"}"#,
+    );
     assert_eq!(observer.battery(), Some(22));
     // Other messages on the paths, and broken ones, change nothing.
     let before = changes.load(Ordering::Relaxed);
@@ -110,14 +141,30 @@ fn the_messages_of_the_extension_tell_the_model_the_software_and_the_battery() {
 fn the_newest_battery_level_counts() {
     let (observer, _) = observer(WatchInfo::default());
     connect(&observer, WATCH);
-    let change = |level| Writer::new().bundle("data", Writer::new().int("battery_level", level).build()).encode();
+    let change = |level| {
+        Writer::new()
+            .bundle("data", Writer::new().int("battery_level", level).build())
+            .encode()
+    };
     let level = Writer::new().int("battery_level", 63).build();
-    let base = Writer::new().bundle("data", Writer::new().bundle("battery_info", level).build()).encode();
+    let base = Writer::new()
+        .bundle("data", Writer::new().bundle("battery_info", level).build())
+        .encode();
     put(&observer, "/c_devicecare/battery/change", change(70), 300);
     put(&observer, "/c_devicecare/battery/base_info", base, 100);
-    put(&observer, "/batterystate/data/batterystate", BatteryState { level: Some(73) }.encode_to_vec(), 200);
+    put(
+        &observer,
+        "/batterystate/data/batterystate",
+        BatteryState { level: Some(73) }.encode_to_vec(),
+        200,
+    );
     assert_eq!(observer.battery(), Some(70));
-    put(&observer, "/batterystate/data/batterystate", BatteryState { level: Some(68) }.encode_to_vec(), 400);
+    put(
+        &observer,
+        "/batterystate/data/batterystate",
+        BatteryState { level: Some(68) }.encode_to_vec(),
+        400,
+    );
     assert_eq!(observer.battery(), Some(68));
     put(&observer, "/c_devicecare/battery/change", change(-1), 500);
     put(&observer, "/c_devicecare/battery/change", vec![0xff], 500);
@@ -151,12 +198,21 @@ fn the_settings_are_shown_in_words() {
     setting(&observer, "/display/show_last_app/selected_value", int(120));
     setting(&observer, "/advanced/status_indicator/selected_item", text("hide2"));
     setting(&observer, "/advanced/disconnection_alert/selected_item", int(1));
-    setting(&observer, "/advanced/double_press/selected_package", text("org.example.app/org.example.Main"));
+    setting(
+        &observer,
+        "/advanced/double_press/selected_package",
+        text("org.example.app/org.example.Main"),
+    );
     setting(&observer, "/advanced/digital_assistant/selected_name", text("org.example.unknown"));
     setting(&observer, "/advanced/recents_key/selected_name", text("something new"));
     setting(&observer, "/securitysetting/wrist_detection", on(false));
     setting(&observer, "_accessibility/talkback", on(true));
-    put(&observer, "/installed_apps/data/installed_apps/org.example.app", app("Example", true), 1);
+    put(
+        &observer,
+        "/installed_apps/data/installed_apps/org.example.app",
+        app("Example", true),
+        1,
+    );
     // Google's: a switch with the node in the path, one without, and a number.
     put(
         &observer,
@@ -164,7 +220,12 @@ fn the_settings_are_shown_in_words() {
         vec![0x0a, 2, 0x10, 0, 0x10, 1],
         1,
     );
-    put(&observer, "/protogensettings/notification_settings/notification_cooldown_enabled", vec![0x0a, 2, 0x10, 1], 1);
+    put(
+        &observer,
+        "/protogensettings/notification_settings/notification_cooldown_enabled",
+        vec![0x0a, 2, 0x10, 1],
+        1,
+    );
     put(
         &observer,
         &format!("/protogensettings/wrist_orientation/wrist_orientation_mode/{WATCH}"),
@@ -191,7 +252,10 @@ fn the_settings_are_shown_in_words() {
         [row("Location", "Off"), row("Disconnection alerts", "Sound and vibration")]
     );
     // The ringtone has no list yet, so there is no name to show.
-    assert_eq!(rows(&groups, "Sound and vibration"), [row("Sound mode", "Mute"), row("Vibration intensity", "Strong")]);
+    assert_eq!(
+        rows(&groups, "Sound and vibration"),
+        [row("Sound mode", "Mute"), row("Vibration intensity", "Strong")]
+    );
     assert_eq!(
         rows(&groups, "Display"),
         [
@@ -203,7 +267,11 @@ fn the_settings_are_shown_in_words() {
         ]
     );
     assert_eq!(rows(&groups, "Notifications"), [row("Notification cooldown", "On")]);
-    assert_eq!(rows(&groups, "Gestures and buttons"), [row("Double press Home", "Example")], "never a raw value");
+    assert_eq!(
+        rows(&groups, "Gestures and buttons"),
+        [row("Double press Home", "Example")],
+        "never a raw value"
+    );
     assert_eq!(
         rows(&groups, "General"),
         [row("Orientation", "Right wrist, buttons on right"), row("Wrist detection", "On")]
@@ -218,7 +286,10 @@ fn the_settings_are_shown_in_words() {
 fn a_list_may_be_an_array_list_of_numbers() {
     // `display/screen_time_out/list` of the capture, without its other members.
     let hex = "0a2d0a0d61727261794974656d4c697374121c080a1218520608061202300f520608061202301e520608061202303c";
-    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
     assert_eq!(settings::read(false, &data), Some(serde_json::json!([15, 30, 60])));
 }
 
@@ -228,9 +299,21 @@ fn what_no_screen_shows_is_not_kept() {
     connect(&observer, WATCH);
     let before = changes.load(Ordering::Relaxed);
     setting(&observer, "/account", |w, k| w.strings(k, strings(&["someone@example.org"])));
-    setting(&observer, "/advanced/disconnection_alert/sa_place_address", |w, k| w.string(k, "1 Example Street"));
-    put(&observer, "/protogensettings/network_state/proxy_dns_servers", vec![0x0a, 2, 8, 1], 1);
-    put(&observer, "/settings/home_info", Writer::new().string("SERIAL_NUMBER", "SECRET").encode(), 1);
+    setting(&observer, "/advanced/disconnection_alert/sa_place_address", |w, k| {
+        w.string(k, "1 Example Street")
+    });
+    put(
+        &observer,
+        "/protogensettings/network_state/proxy_dns_servers",
+        vec![0x0a, 2, 8, 1],
+        1,
+    );
+    put(
+        &observer,
+        "/settings/home_info",
+        Writer::new().string("SERIAL_NUMBER", "SECRET").encode(),
+        1,
+    );
     assert_eq!(changes.load(Ordering::Relaxed), before);
 }
 
@@ -245,7 +328,13 @@ fn the_apps_are_counted_and_named() {
     put(&observer, "/friendlyappnames/org.example.b", b"Other name".to_vec(), 1);
     put(&observer, &path("org.example.face"), app("A watch face", false), 1);
     let info = observer.snapshot();
-    assert_eq!(info.apps["org.example.a"], App { label: "Name of A".into(), launcher: true });
+    assert_eq!(
+        info.apps["org.example.a"],
+        App {
+            label: "Name of A".into(),
+            launcher: true
+        }
+    );
     assert_eq!(info.apps["org.example.b"].label, "B");
     assert_eq!(rows(&info.about_groups(), "Watch").last().unwrap(), &("Apps", "2".into()));
     delete(&observer, &path("org.example.b"));
@@ -258,16 +347,28 @@ fn the_snapshot_survives_a_restart_and_another_watch_starts_anew() {
     connect(&first, WATCH);
     setting(&first, "/display/bold_font", |w, k| w.boolean(k, true));
     setting(&first, "/info/setting_info/watch_name", |w, k| w.string(k, "Renamed"));
-    put(&first, "/setup/oem_setup_info", Writer::new().string("product_name", "SM-R000").encode(), 1);
+    put(
+        &first,
+        "/setup/oem_setup_info",
+        Writer::new().string("product_name", "SM-R000").encode(),
+        1,
+    );
     receive(&first, FEATURE, r#"{"msgId":"feature_exchange","data":{"batteryLevel":80}}"#);
     let json = serde_json::to_string(&first.snapshot()).unwrap();
 
     let (second, changes) = observer(serde_json::from_str(&json).unwrap());
     assert_eq!(second.snapshot(), first.snapshot());
-    assert_eq!(rows(&second.about_groups(), "Watch")[..2], [("Name", "Renamed".into()), ("Model", "SM-R000".into())]);
+    assert_eq!(
+        rows(&second.about_groups(), "Watch")[..2],
+        [("Name", "Renamed".into()), ("Model", "SM-R000".into())]
+    );
     assert_eq!(second.battery(), Some(80));
     assert_eq!(changes.load(Ordering::Relaxed), 0);
-    assert_eq!(serde_json::from_str::<WatchInfo>("{}").unwrap(), WatchInfo::default(), "an older record");
+    assert_eq!(
+        serde_json::from_str::<WatchInfo>("{}").unwrap(),
+        WatchInfo::default(),
+        "an older record"
+    );
 
     // An item of a former phone of the watch is not about the watch.
     let foreign = SetDataItem {
@@ -292,8 +393,10 @@ fn messages(csv: &str) -> Vec<openbridge_transport::proto::RootMessage> {
     for line in csv.lines() {
         let columns: Vec<_> = line.split(',').collect();
         let [_, "RX", _, hex] = columns[..] else { continue };
-        let bytes: Vec<u8> =
-            (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
         let piece = MessagePiece::decode(&bytes[..]).unwrap();
         let data = parts.entry(piece.queue_id()).or_default();
         data.extend(piece.data());
@@ -307,8 +410,7 @@ fn messages(csv: &str) -> Vec<openbridge_transport::proto::RootMessage> {
 #[test]
 fn a_real_session_fills_the_screens() {
     // Private data, never in the repository.
-    let captures =
-        std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Projects/OpenBridge/captures");
+    let captures = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Projects/OpenBridge/captures");
     let file = captures.join("2026-11-29_notification-bridge/20261129-004550_rfcomm_s01.frames.csv");
     let Ok(csv) = std::fs::read_to_string(file) else { return };
     let (observer, _) = observer(WatchInfo::default());
@@ -330,9 +432,15 @@ fn a_real_session_fills_the_screens() {
     for (_, value) in settings.iter().flat_map(|g| &g.rows) {
         assert!(!value.is_empty() && !value.contains(['/', '_', '@', '{']), "a raw value");
     }
-    assert_eq!(rows(&settings, "Display").iter().find(|r| r.0 == "Screen timeout").unwrap().1, "1 minute");
+    assert_eq!(
+        rows(&settings, "Display").iter().find(|r| r.0 == "Screen timeout").unwrap().1,
+        "1 minute"
+    );
     assert_eq!(observer.battery(), Some(56), "the last of the five battery items");
     let about = observer.about_groups();
-    assert_eq!(rows(&about, "Watch").iter().map(|r| r.0).collect::<Vec<_>>(), ["Name", "Model", "Battery", "Apps"]);
+    assert_eq!(
+        rows(&about, "Watch").iter().map(|r| r.0).collect::<Vec<_>>(),
+        ["Name", "Model", "Battery", "Apps"]
+    );
     assert!(rows(&about, "Software").is_empty(), "this session has no feature exchange");
 }

@@ -117,7 +117,13 @@ pub fn build(entry: &Entry, context: &Context) -> Built {
         device: &context.device,
     };
     match &entry.reading {
-        Reading::Steps { start, end, count, meters, kilocalories } => {
+        Reading::Steps {
+            start,
+            end,
+            count,
+            meters,
+            kilocalories,
+        } => {
             if *count > 0 {
                 to.interval(STEPS, *start, *end, Value::Count { count: *count });
             }
@@ -151,7 +157,10 @@ pub fn build(entry: &Entry, context: &Context) -> Built {
             let deltas: Vec<Delta> = samples
                 .iter()
                 .filter(|s| s.time >= *start && s.time < context.now)
-                .map(|s| Delta { time: s.time, value: s.value - mean })
+                .map(|s| Delta {
+                    time: s.time,
+                    value: s.value - mean,
+                })
                 .collect();
             // Every sample must be strictly before the end of the record, and the last bin of a night
             // starts when the night ends. So the record ends a millisecond after its last sample.
@@ -159,11 +168,28 @@ pub fn build(entry: &Entry, context: &Context) -> Built {
             to.add(SKIN_TEMPERATURE, *start, Some(end), Value::Deltas { baseline: *mean, deltas });
         }
         Reading::Sleep { start, end } => {
-            let stages = vec![Stage { start: *start, end: to.end(*start, *end), stage: STAGE_UNKNOWN }];
+            let stages = vec![Stage {
+                start: *start,
+                end: to.end(*start, *end),
+                stage: STAGE_UNKNOWN,
+            }];
             to.interval(SLEEP, *start, *end, Value::Stages { stages });
         }
-        Reading::Workout { start, end, kind, kilocalories, heart_rate } => {
-            to.interval(EXERCISE, *start, *end, Value::Exercise { exercise_type: exercise_type(*kind) });
+        Reading::Workout {
+            start,
+            end,
+            kind,
+            kilocalories,
+            heart_rate,
+        } => {
+            to.interval(
+                EXERCISE,
+                *start,
+                *end,
+                Value::Exercise {
+                    exercise_type: exercise_type(*kind),
+                },
+            );
             if let Some(kilocalories) = *kilocalories {
                 to.interval(ACTIVE_CALORIES, *start, *end, Value::Kilocalories { kilocalories });
             }
@@ -174,7 +200,12 @@ pub fn build(entry: &Entry, context: &Context) -> Built {
                 to.interval(FLOORS, *start, *end, Value::Floors { floors: *floors });
             }
         }
-        Reading::Weight { time, kilograms, body_fat, basal_rate } => {
+        Reading::Weight {
+            time,
+            kilograms,
+            body_fat,
+            basal_rate,
+        } => {
             to.instant(WEIGHT, *time, Value::Kilograms { kilograms: *kilograms });
             if let Some(percent) = *body_fat {
                 to.instant(BODY_FAT, *time, Value::Percent { percent });
@@ -184,7 +215,13 @@ pub fn build(entry: &Entry, context: &Context) -> Built {
             }
         }
         Reading::Height { time, centimeters } => {
-            to.instant(HEIGHT, *time, Value::Meters { meters: centimeters / 100.0 });
+            to.instant(
+                HEIGHT,
+                *time,
+                Value::Meters {
+                    meters: centimeters / 100.0,
+                },
+            );
         }
     }
     to.built
@@ -213,7 +250,14 @@ impl Builder<'_> {
 
     fn add(&mut self, kind: &'static str, start: i64, end: Option<i64>, value: Value) {
         if accepted(kind, &value) {
-            let record = Record { kind, start, end, offset: self.offset, device: self.device.to_owned(), value };
+            let record = Record {
+                kind,
+                start,
+                end,
+                offset: self.offset,
+                device: self.device.to_owned(),
+                value,
+            };
             self.built.records.push(record);
         } else {
             self.built.refused += 1;
@@ -225,7 +269,10 @@ impl Builder<'_> {
         let samples: Vec<Beat> = samples
             .iter()
             .filter(|s| s.time <= self.now + CLOCK_SKEW)
-            .map(|s| Beat { time: s.time, value: s.value as i64 })
+            .map(|s| Beat {
+                time: s.time,
+                value: s.value as i64,
+            })
             .filter(|b| (1..=300).contains(&b.value))
             .collect();
         if let (Some(first), Some(last)) = (samples.first(), samples.last()) {
@@ -247,9 +294,7 @@ fn accepted(kind: &str, value: &Value) -> bool {
         Value::Kilograms { kilograms } => (0.0..=1_000.0).contains(kilograms),
         Value::Percent { percent } => (0.0..=100.0).contains(percent),
         Value::BasalRate { kilocalories_per_day } => (0.0..=10_000.0).contains(kilocalories_per_day),
-        Value::Deltas { baseline, deltas } => {
-            (0.0..=100.0).contains(baseline) && deltas.iter().all(|d| (-30.0..=30.0).contains(&d.value))
-        }
+        Value::Deltas { baseline, deltas } => (0.0..=100.0).contains(baseline) && deltas.iter().all(|d| (-30.0..=30.0).contains(&d.value)),
         Value::Beats { .. } | Value::Stages { .. } | Value::Exercise { .. } => true,
     }
 }
@@ -318,11 +363,21 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     fn context() -> Context {
-        Context { now: NOW, skin_temperature: true, device: "SM-R960".into(), offset: 7200 }
+        Context {
+            now: NOW,
+            skin_temperature: true,
+            device: "SM-R960".into(),
+            offset: 7200,
+        }
     }
 
     fn entry(reading: Reading) -> Entry {
-        Entry { uuid: "a".into(), update_time: 1, offset: Some(3_600_000), reading }
+        Entry {
+            uuid: "a".into(),
+            update_time: 1,
+            offset: Some(3_600_000),
+            reading,
+        }
     }
 
     fn built(reading: Reading) -> Built {
@@ -339,8 +394,13 @@ mod tests {
 
     #[test]
     fn a_step_bin_gives_steps_distance_and_calories() {
-        let steps =
-            Reading::Steps { start: 1_000, end: 61_000, count: 113, meters: Some(88.24), kilocalories: Some(5.12) };
+        let steps = Reading::Steps {
+            start: 1_000,
+            end: 61_000,
+            count: 113,
+            meters: Some(88.24),
+            kilocalories: Some(5.12),
+        };
         assert_eq!(
             serde_json::to_string(&built(steps).records).unwrap(),
             concat!(
@@ -349,7 +409,13 @@ mod tests {
                 r#"{"type":"ActiveCaloriesBurnedRecord","start":1000,"end":61000,"offset":3600,"device":"SM-R960","kilocalories":5.12}]"#,
             )
         );
-        let empty = Reading::Steps { start: 10, end: 20, count: 0, meters: None, kilocalories: None };
+        let empty = Reading::Steps {
+            start: 10,
+            end: 20,
+            count: 0,
+            meters: None,
+            kilocalories: None,
+        };
         assert_eq!(built(empty), Built::default());
     }
 
@@ -366,7 +432,10 @@ mod tests {
         assert!(of(HEART_RATE_VARIABILITY).get("end").is_none());
         assert_eq!(of(OXYGEN_SATURATION)["percent"], 97.0);
         assert_eq!(of(RESPIRATORY_RATE)["value"], 13.5);
-        assert_eq!(of(SLEEP)["stages"][0], serde_json::json!({ "start": 0, "end": 3_600_000, "stage": 0 }));
+        assert_eq!(
+            of(SLEEP)["stages"][0],
+            serde_json::json!({ "start": 0, "end": 3_600_000, "stage": 0 })
+        );
         assert_eq!(of(EXERCISE)["exerciseType"], 8);
         assert_eq!(of(FLOORS)["floors"], 1.0);
         assert_eq!(of(WEIGHT)["kilograms"], 70.5);
@@ -374,7 +443,10 @@ mod tests {
         assert_eq!(of(BASAL_RATE)["kilocaloriesPerDay"], 1500.0);
         assert_eq!(of(HEIGHT)["meters"], 1.755);
         assert_eq!(of(SKIN_TEMPERATURE)["baseline"], 35.0);
-        assert_eq!(of(SKIN_TEMPERATURE)["deltas"][0], serde_json::json!({ "time": 60_000, "value": -0.5 }));
+        assert_eq!(
+            of(SKIN_TEMPERATURE)["deltas"][0],
+            serde_json::json!({ "time": 60_000, "value": -0.5 })
+        );
         assert_eq!(of(STEPS)["count"], 22);
         assert_eq!(of(DISTANCE)["meters"], 15.25);
         assert_eq!(of(ACTIVE_CALORIES)["kilocalories"], 1.0);
@@ -382,7 +454,13 @@ mod tests {
 
     #[test]
     fn a_bin_still_running_ends_now() {
-        let steps = |start, end| Reading::Steps { start, end, count: 5, meters: None, kilocalories: None };
+        let steps = |start, end| Reading::Steps {
+            start,
+            end,
+            count: 5,
+            meters: None,
+            kilocalories: None,
+        };
         assert_eq!(built(steps(NOW - 10_000, NOW + 50_000)).records[0].end, Some(NOW));
         // An interval is never empty.
         assert_eq!(built(steps(NOW, NOW + 50_000)).records[0].end, Some(NOW + 1));
@@ -403,8 +481,20 @@ mod tests {
         assert_eq!(record.value, Value::Deltas { baseline: 35.0, deltas });
 
         // Where the phone has no such record, nothing is offered and the samples are counted.
-        let elsewhere = build(&entry(night()), &Context { skin_temperature: false, ..context() });
-        assert_eq!(elsewhere, Built { unsupported: 2, ..Default::default() });
+        let elsewhere = build(
+            &entry(night()),
+            &Context {
+                skin_temperature: false,
+                ..context()
+            },
+        );
+        assert_eq!(
+            elsewhere,
+            Built {
+                unsupported: 2,
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
@@ -413,20 +503,42 @@ mod tests {
         assert_eq!((hrv.records.len(), hrv.refused), (1, 0));
 
         // A heart rate up to five minutes ahead of this phone. A record of one sample lasts a millisecond.
-        let rate =
-            built(Reading::HeartRate(vec![at(NOW + 60_000, 70.9), at(NOW + 60_001, 0.4), at(NOW + 600_000, 75.0)]));
+        let rate = built(Reading::HeartRate(vec![
+            at(NOW + 60_000, 70.9),
+            at(NOW + 60_001, 0.4),
+            at(NOW + 600_000, 75.0),
+        ]));
         let record = &rate.records[0];
         assert_eq!((record.start, record.end), (NOW + 60_000, Some(NOW + 60_001)));
-        assert_eq!(record.value, Value::Beats { samples: vec![Beat { time: NOW + 60_000, value: 70 }] });
+        assert_eq!(
+            record.value,
+            Value::Beats {
+                samples: vec![Beat {
+                    time: NOW + 60_000,
+                    value: 70
+                }]
+            }
+        );
         assert_eq!(built(Reading::HeartRate(vec![at(1, 301.0)])), Built::default());
     }
 
     #[test]
     fn a_value_health_connect_refuses_is_counted_and_does_not_stop_the_row() {
-        let weight =
-            built(Reading::Weight { time: 1, kilograms: 1_200.0, body_fat: Some(20.0), basal_rate: Some(20_000.0) });
+        let weight = built(Reading::Weight {
+            time: 1,
+            kilograms: 1_200.0,
+            body_fat: Some(20.0),
+            basal_rate: Some(20_000.0),
+        });
         assert_eq!((kinds(&weight), weight.refused), (vec![BODY_FAT], 2));
-        assert_eq!(built(Reading::Height { time: 1, centimeters: 301.0 }).refused, 1);
+        assert_eq!(
+            built(Reading::Height {
+                time: 1,
+                centimeters: 301.0
+            })
+            .refused,
+            1
+        );
     }
 
     #[test]
@@ -446,7 +558,13 @@ mod tests {
     #[test]
     fn a_row_without_a_valid_offset_takes_that_of_the_phone() {
         for offset in [None, Some(99 * 3_600_000)] {
-            let row = Entry { offset, ..entry(Reading::Height { time: 1, centimeters: 175.0 }) };
+            let row = Entry {
+                offset,
+                ..entry(Reading::Height {
+                    time: 1,
+                    centimeters: 175.0,
+                })
+            };
             assert_eq!(build(&row, &context()).records[0].offset, 7200);
         }
     }

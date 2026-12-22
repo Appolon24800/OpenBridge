@@ -83,7 +83,8 @@ impl Store {
 
     /// The number of rows whose records are in Health Connect.
     pub fn rows(&self) -> Result<usize> {
-        self.db().query_row("SELECT COUNT(*) FROM written WHERE records <> ''", [], |row| row.get(0))
+        self.db()
+            .query_row("SELECT COUNT(*) FROM written WHERE records <> ''", [], |row| row.get(0))
     }
 
     /// The number of records in Health Connect, by record type.
@@ -124,14 +125,19 @@ fn written(db: &Connection, uuid: &str) -> Result<Option<Written>> {
     db.prepare_cached("SELECT update_time, records FROM written WHERE datauuid = ?")?
         .query_row([uuid], |row| {
             let records: String = row.get(1)?;
-            Ok(Written { update_time: row.get(0)?, records: records.lines().map(str::to_owned).collect() })
+            Ok(Written {
+                update_time: row.get(0)?,
+                records: records.lines().map(str::to_owned).collect(),
+            })
         })
         .optional()
 }
 
 /// Adds the records of a row to the counters, or takes them off. A counter never goes below zero.
 fn count(db: &Connection, row: Option<&Written>, sign: i64) -> Result<()> {
-    let Some(row) = row.filter(|row| row.update_time != Store::PARTIAL) else { return Ok(()) };
+    let Some(row) = row.filter(|row| row.update_time != Store::PARTIAL) else {
+        return Ok(());
+    };
     let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
     for (kind, _) in row.records.iter().filter_map(|record| record.split_once(':')) {
         *counts.entry(kind).or_default() += sign;
@@ -145,11 +151,15 @@ fn count(db: &Connection, row: Option<&Written>, sign: i64) -> Result<()> {
 }
 
 fn get(db: &Connection, key: &str) -> Result<Option<String>> {
-    db.prepare_cached("SELECT value FROM meta WHERE key = ?")?.query_row([key], |row| row.get(0)).optional()
+    db.prepare_cached("SELECT value FROM meta WHERE key = ?")?
+        .query_row([key], |row| row.get(0))
+        .optional()
 }
 
 fn set(db: &Connection, key: &str, value: &str) -> Result<()> {
-    db.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")?.execute([key, value]).map(drop)
+    db.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")?
+        .execute([key, value])
+        .map(drop)
 }
 
 #[cfg(test)]
@@ -158,7 +168,10 @@ mod tests {
     use crate::testing::TempDir;
 
     fn row(update_time: i64, records: &[&str]) -> Written {
-        Written { update_time, records: records.iter().map(|r| r.to_string()).collect() }
+        Written {
+            update_time,
+            records: records.iter().map(|r| r.to_string()).collect(),
+        }
     }
 
     fn counts(store: &Store) -> Vec<(String, i64)> {
@@ -193,7 +206,9 @@ mod tests {
     fn the_counters_follow_the_rows() {
         let dir = TempDir::new();
         let store = Store::open(&dir.join(Store::FILE)).unwrap();
-        store.put(&[("a", row(1, &["S:1", "S:2", "D:3"])), ("b", row(1, &["S:4"]))]).unwrap();
+        store
+            .put(&[("a", row(1, &["S:1", "S:2", "D:3"])), ("b", row(1, &["S:4"]))])
+            .unwrap();
         assert_eq!(counts(&store), [("D".into(), 1), ("S".into(), 3)]);
         store.put(&[("a", row(2, &["S:5"]))]).unwrap();
         assert_eq!(counts(&store), [("D".into(), 0), ("S".into(), 2)]);

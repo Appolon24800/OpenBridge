@@ -165,7 +165,9 @@ impl Listener for HealthSync {
     }
 
     fn on_rpc(&self, conn: &Conn, request: &Request) -> bool {
-        let Some(path) = request.path.as_deref().filter(|path| path.starts_with(wire::PREFIX)) else { return false };
+        let Some(path) = request.path.as_deref().filter(|path| path.starts_with(wire::PREFIX)) else {
+            return false;
+        };
         let source = request.source_node_id.clone().or_else(|| conn.peer_node_id()).unwrap_or_default();
         let bytes = request.raw_data.as_deref().unwrap_or_default();
         self.0.capture(false, "message", &source, path, bytes);
@@ -185,7 +187,9 @@ impl Listener for HealthSync {
         }
         match payload(bytes) {
             Some(text) => self.0.receive(conn, source, path, text.as_bytes()),
-            None => self.0.info(format!("Samsung Health item {path} carries no text ({} bytes)", bytes.len())),
+            None => self
+                .0
+                .info(format!("Samsung Health item {path} carries no text ({} bytes)", bytes.len())),
         }
     }
 
@@ -210,7 +214,8 @@ impl Listener for HealthSync {
             channels.remove(&key);
             drop(channels);
             if too_long {
-                self.0.error(format!("Samsung Health sent more than {} MiB in a channel", wire::MAX_BYTES >> 20));
+                self.0
+                    .error(format!("Samsung Health sent more than {} MiB in a channel", wire::MAX_BYTES >> 20));
             }
             let _ = conn.close_channel(channel.key, 0);
             return;
@@ -248,7 +253,13 @@ impl Inner {
     }
 
     fn capture(&self, outgoing: bool, carrier: &str, node: &str, path: &str, bytes: &[u8]) {
-        self.config.capture.record(&Exchange { outgoing, carrier, node, path, bytes });
+        self.config.capture.record(&Exchange {
+            outgoing,
+            carrier,
+            node,
+            path,
+            bytes,
+        });
     }
 
     /// Runs `f` on the state of an open connection, which starts with its first use.
@@ -284,7 +295,9 @@ impl Inner {
     // What arrives.
 
     fn channel_done(self: &Arc<Self>, conn: &Conn, channel: &ChannelInfo) {
-        let Some(bytes) = lock(&self.channels).remove(&(conn.id(), channel.key)) else { return };
+        let Some(bytes) = lock(&self.channels).remove(&(conn.id(), channel.key)) else {
+            return;
+        };
         if bytes.is_empty() {
             return;
         }
@@ -309,12 +322,18 @@ impl Inner {
             self.info(format!("Samsung Health capability from {source} is not a JSON object"));
             return;
         };
-        let mut names: Vec<&str> =
-            [&watch.model_number, &watch.model_name].into_iter().flatten().map(String::as_str).collect();
+        let mut names: Vec<&str> = [&watch.model_number, &watch.model_name]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
         names.dedup();
         let name = names.join(" ");
         let version = watch.health_version.as_deref().unwrap_or("unknown");
-        self.info(format!("Samsung Health capability from {source} ({}): {name}, version {version}", watch.kind));
+        self.info(format!(
+            "Samsung Health capability from {source} ({}): {name}, version {version}",
+            watch.kind
+        ));
         if let Some(model) = watch.model_number.as_deref().filter(|m| !m.trim().is_empty()) {
             self.config.host.watch_model(model);
         }
@@ -393,7 +412,11 @@ impl Inner {
         let answer = Envelope {
             message: wire::RESPONSE.into(),
             sender: wire::PHONE_ADDRESS.into(),
-            receiver: if message.sender.is_empty() { wire::WATCH_ADDRESS.into() } else { message.sender.clone() },
+            receiver: if message.sender.is_empty() {
+                wire::WATCH_ADDRESS.into()
+            } else {
+                message.sender.clone()
+            },
             sequence: message.sequence,
             kind: "DATA".into(),
             source_node: conn.local_node_id(),
@@ -425,7 +448,9 @@ impl Inner {
     }
 
     fn request(&self, conn: &Conn, action: &str, since: i64) -> bool {
-        let Some(watch) = conn.peer_node_id().filter(|_| self.enabled()) else { return false };
+        let Some(watch) = conn.peer_node_id().filter(|_| self.enabled()) else {
+            return false;
+        };
         let request = Envelope {
             message: wire::REQUEST.into(),
             sender: wire::PHONE_ADDRESS.into(),
@@ -506,7 +531,14 @@ fn run_timers(inner: &Weak<Inner>, conn: &Conn, timers: &Receiver<(Instant, Time
 fn payload(bytes: &[u8]) -> Option<String> {
     let bundle = DataBundle::decode(bytes).ok()?;
     let value = |name: &str| -> Option<&Value> {
-        bundle.field.iter().find(|f| f.name.as_deref() == Some(name))?.typed_value.as_ref()?.value.as_ref()
+        bundle
+            .field
+            .iter()
+            .find(|f| f.name.as_deref() == Some(name))?
+            .typed_value
+            .as_ref()?
+            .value
+            .as_ref()
     };
     if value("is_support_data_asset_key").and_then(|v| v.value_boolean) == Some(true) {
         return None;
@@ -579,9 +611,21 @@ mod tests {
         *lock(&host.conn) = Some(fake.clone());
         let sync = HealthSync::with_timing(
             config,
-            timing.unwrap_or(Timing { probe: LONG, poll: LONG, polls: 4, next_chunk: LONG }),
+            timing.unwrap_or(Timing {
+                probe: LONG,
+                poll: LONG,
+                polls: 4,
+                next_chunk: LONG,
+            }),
         );
-        Rig { sync, host, conn: fake.conn(), fake, enabled, dir }
+        Rig {
+            sync,
+            host,
+            conn: fake.conn(),
+            fake,
+            enabled,
+            dir,
+        }
     }
 
     impl Rig {
@@ -633,18 +677,29 @@ mod tests {
     fn item(path: &str, fields: Vec<(&str, Value)>) -> SetDataItem {
         let field = |(name, value): (&str, Value)| Field {
             name: Some(name.into()),
-            typed_value: Some(Box::new(TypedValue { value: Some(value), ..Default::default() })),
+            typed_value: Some(Box::new(TypedValue {
+                value: Some(value),
+                ..Default::default()
+            })),
         };
         SetDataItem {
             uri: Some(format!("wear://{WATCH}{path}")),
             source: Some(WATCH.into()),
-            data: Some(DataBundle { field: fields.into_iter().map(field).collect() }.encode_to_vec()),
+            data: Some(
+                DataBundle {
+                    field: fields.into_iter().map(field).collect(),
+                }
+                .encode_to_vec(),
+            ),
             ..Default::default()
         }
     }
 
     fn string(text: &str) -> Value {
-        Value { value_string: Some(text.into()), ..Default::default() }
+        Value {
+            value_string: Some(text.into()),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -682,7 +737,12 @@ mod tests {
 
     #[test]
     fn without_a_capability_the_phone_asks_for_the_watchs() {
-        let rig = rig(Some(Timing { probe: Duration::ZERO, poll: LONG, polls: 4, next_chunk: LONG }));
+        let rig = rig(Some(Timing {
+            probe: Duration::ZERO,
+            poll: LONG,
+            polls: 4,
+            next_chunk: LONG,
+        }));
         rig.sync.on_sync_start(&rig.conn, &SyncStart::default());
         wait_for("the probe", || !rig.fake.rpcs().is_empty());
         let probe = Capability::decode(rig.fake.rpcs()[0].raw_data.as_ref().unwrap()).unwrap();
@@ -749,7 +809,12 @@ mod tests {
 
     #[test]
     fn a_chunk_that_was_not_saved_gets_no_answer() {
-        let rig = rig(Some(Timing { probe: LONG, poll: LONG, polls: 4, next_chunk: Duration::ZERO }));
+        let rig = rig(Some(Timing {
+            probe: LONG,
+            poll: LONG,
+            polls: 4,
+            next_chunk: Duration::ZERO,
+        }));
         rig.host.broken.store(true, Ordering::SeqCst);
         rig.watch_sends(&wire::message_path(10001), &chunk(10001, false));
         std::thread::sleep(Duration::from_millis(30));
@@ -759,7 +824,12 @@ mod tests {
 
     #[test]
     fn asks_for_the_chunk_after_one_that_does_not_end_its_run() {
-        let rig = rig(Some(Timing { probe: LONG, poll: LONG, polls: 4, next_chunk: Duration::from_millis(5) }));
+        let rig = rig(Some(Timing {
+            probe: LONG,
+            poll: LONG,
+            polls: 4,
+            next_chunk: Duration::from_millis(5),
+        }));
         rig.watch_sends(&wire::message_path(10001), &chunk(10001, false));
         wait_for("the next request", || rig.sent().len() == 2);
         assert_eq!(rig.actions(), [wire::SYNC_DATA, wire::REQUEST_DATA]);
@@ -772,7 +842,12 @@ mod tests {
 
     #[test]
     fn the_status_poll_runs_until_the_watch_answers_and_then_asks_for_a_run() {
-        let rig = rig(Some(Timing { probe: LONG, poll: Duration::from_millis(10), polls: 1_000, next_chunk: LONG }));
+        let rig = rig(Some(Timing {
+            probe: LONG,
+            poll: Duration::from_millis(10),
+            polls: 1_000,
+            next_chunk: LONG,
+        }));
         rig.watch_sends(wire::PATH_CAPABILITY, CAPABILITY);
         wait_for("two polls", || rig.sent().len() >= 2);
         let (first, body) = &rig.sent()[0];
@@ -787,7 +862,11 @@ mod tests {
         std::thread::sleep(Duration::from_millis(40));
         let actions = rig.actions();
         assert_eq!(actions.iter().filter(|a| *a == wire::REQUEST_DATA).count(), 1);
-        let (_, run) = rig.sent().into_iter().find(|(_, b)| b.action() == Some(wire::REQUEST_DATA)).unwrap();
+        let (_, run) = rig
+            .sent()
+            .into_iter()
+            .find(|(_, b)| b.action() == Some(wire::REQUEST_DATA))
+            .unwrap();
         assert_eq!(run.last_sync_time(), Some(77));
         std::thread::sleep(Duration::from_millis(40));
         assert_eq!(rig.actions(), actions, "no poll after the answer");
@@ -795,7 +874,12 @@ mod tests {
 
     #[test]
     fn the_status_poll_stops_after_its_attempts() {
-        let rig = rig(Some(Timing { probe: LONG, poll: Duration::from_millis(2), polls: 4, next_chunk: LONG }));
+        let rig = rig(Some(Timing {
+            probe: LONG,
+            poll: Duration::from_millis(2),
+            polls: 4,
+            next_chunk: LONG,
+        }));
         rig.watch_sends(wire::PATH_CAPABILITY, CAPABILITY);
         wait_for("four polls", || rig.sent().len() == 4);
         std::thread::sleep(Duration::from_millis(30));
@@ -804,7 +888,12 @@ mod tests {
 
     #[test]
     fn the_timers_end_with_their_connection() {
-        let rig = rig(Some(Timing { probe: LONG, poll: Duration::from_millis(5), polls: 100_000, next_chunk: LONG }));
+        let rig = rig(Some(Timing {
+            probe: LONG,
+            poll: Duration::from_millis(5),
+            polls: 100_000,
+            next_chunk: LONG,
+        }));
         rig.watch_sends(wire::PATH_CAPABILITY, CAPABILITY);
         wait_for("a poll", || !rig.sent().is_empty());
         rig.sync.on_disconnected(&rig.conn);
@@ -851,7 +940,8 @@ mod tests {
         let rig = rig(None);
         let channel = channel(wire::PATH_MESSAGE);
         rig.sync.on_channel_opened(&rig.conn, &channel);
-        rig.sync.on_channel_data(&rig.conn, &channel, &chunk(1, true).as_bytes()[..100], false);
+        rig.sync
+            .on_channel_data(&rig.conn, &channel, &chunk(1, true).as_bytes()[..100], false);
         rig.sync.on_channel_closed(&rig.conn, &channel);
         assert!(lock(&rig.host.chunks).is_empty());
 
@@ -886,7 +976,10 @@ mod tests {
         let rig = rig(None);
         rig.sync.on_data_item(
             &rig.conn,
-            &item("/samsung_health/capability/mobile_to_wearable", vec![("data_payload_key", string(CAPABILITY))]),
+            &item(
+                "/samsung_health/capability/mobile_to_wearable",
+                vec![("data_payload_key", string(CAPABILITY))],
+            ),
         );
         assert_eq!(rig.fake.rpcs()[0].path.as_deref(), Some(wire::PATH_CAPABILITY));
         rig.sync.on_data_item(
@@ -897,12 +990,27 @@ mod tests {
         assert_eq!(rig.captured()[0]["carrier"], "data_item");
 
         // An item with an asset, a removed one and one that is no bundle are not read.
-        let asset = Value { value_boolean: Some(true), ..Default::default() };
+        let asset = Value {
+            value_boolean: Some(true),
+            ..Default::default()
+        };
         let fields = vec![("is_support_data_asset_key", asset), ("data_payload_key", string(CAPABILITY))];
         rig.sync.on_data_item(&rig.conn, &item(wire::PATH_CAPABILITY, fields));
         let removed = item(wire::PATH_CAPABILITY, vec![("data_payload_key", string(CAPABILITY))]);
-        rig.sync.on_data_item(&rig.conn, &SetDataItem { deleted: Some(true), ..removed.clone() });
-        rig.sync.on_data_item(&rig.conn, &SetDataItem { data: Some(b"not a bundle".to_vec()), ..removed });
+        rig.sync.on_data_item(
+            &rig.conn,
+            &SetDataItem {
+                deleted: Some(true),
+                ..removed.clone()
+            },
+        );
+        rig.sync.on_data_item(
+            &rig.conn,
+            &SetDataItem {
+                data: Some(b"not a bundle".to_vec()),
+                ..removed
+            },
+        );
         assert_eq!(rig.fake.rpcs().len(), 2);
     }
 
@@ -912,8 +1020,13 @@ mod tests {
         assert!(!rig.sync.on_rpc(&rig.conn, &rpc("/bridger/rpc", b"{}")));
         assert!(!rig.sync.on_channel_opened(&rig.conn, &channel("/openbridge/test")));
         rig.sync.on_channel_data(&rig.conn, &channel("/openbridge/test"), b"x", true);
-        rig.sync
-            .on_data_item(&rig.conn, &SetDataItem { uri: Some(format!("wear://{WATCH}/w_stf")), ..Default::default() });
+        rig.sync.on_data_item(
+            &rig.conn,
+            &SetDataItem {
+                uri: Some(format!("wear://{WATCH}/w_stf")),
+                ..Default::default()
+            },
+        );
         assert!(rig.fake.rpcs().is_empty());
         assert!(rig.captured().is_empty());
     }

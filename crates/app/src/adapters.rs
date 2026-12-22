@@ -26,7 +26,12 @@ pub struct WatchLink {
 
 impl WatchLink {
     pub fn new(phone: Phone, address: String, log: AppLog) -> Self {
-        Self { phone, address, log, state: Mutex::default() }
+        Self {
+            phone,
+            address,
+            log,
+            state: Mutex::default(),
+        }
     }
 
     fn check(&self, socket: Option<i32>) -> io::Result<()> {
@@ -56,7 +61,10 @@ impl LinkFactory for WatchLink {
         if !permissions.bluetooth_on {
             return Err(io::Error::other("Bluetooth is off"));
         }
-        let socket = self.phone.0.number("openRfcomm", &[Arg::Text(&self.address), Arg::Text(DATA_LAYER)])?;
+        let socket = self
+            .phone
+            .0
+            .number("openRfcomm", &[Arg::Text(&self.address), Arg::Text(DATA_LAYER)])?;
         self.check(Some(socket))?;
         let connected = self.phone.0.act("connectRfcomm", &[Arg::Int(socket)]);
         let cancelled = {
@@ -98,7 +106,10 @@ impl NotificationHost for Notifications {
     }
     fn run_action(&self, key: &str, index: i32, inputs: &[(String, String)]) -> bool {
         let inputs: serde_json::Map<String, Value> = inputs.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        self.0.ask("runAction", &[Arg::Text(key), Arg::Int(index), Arg::Text(&Value::Object(inputs).to_string())])
+        self.0.ask(
+            "runAction",
+            &[Arg::Text(key), Arg::Int(index), Arg::Text(&Value::Object(inputs).to_string())],
+        )
     }
 }
 
@@ -123,7 +134,14 @@ impl MediaPhone for Players {
     }
     fn command(&self, token: i64, command: Command) -> bool {
         let value = command.value();
-        self.0.ask("mediaCommand", &[Arg::Long(token), Arg::Text(command.name()), value.as_deref().map_or(Arg::Null, Arg::Text)])
+        self.0.ask(
+            "mediaCommand",
+            &[
+                Arg::Long(token),
+                Arg::Text(command.name()),
+                value.as_deref().map_or(Arg::Null, Arg::Text),
+            ],
+        )
     }
     fn set_volume(&self, volume: i32) -> bool {
         self.0 .0.act("setVolume", &[Arg::Int(volume)]).is_ok()
@@ -160,12 +178,28 @@ impl Provider for HealthConnect {
         self.0.read("healthStatus", &[]).unwrap_or_default()
     }
     fn insert(&self, records: &[Record]) -> Result<Vec<Option<String>>, String> {
-        let records = serde_json::to_string(records).map_err(|e| e.to_string())?;
-        let answer = self.call("healthInsert", &[Arg::Text(&records)])?;
-        serde_json::from_value(answer["ids"].clone()).map_err(|e| e.to_string())
+        let text = serde_json::to_string(records).map_err(|e| e.to_string())?;
+        let answer: Value = self.0.read("healthInsert", &[Arg::Text(&text)]).map_err(|e| e.to_string())?;
+        let ids: Vec<Option<String>> = serde_json::from_value(answer["ids"].clone()).unwrap_or_default();
+        let Some(error) = answer["error"].as_str() else { return Ok(ids) };
+        // Health Connect failed half way. What went in is taken out again, so that the next try writes
+        // every record once.
+        for (record, id) in records.iter().zip(ids) {
+            if let (Some(id), Ok(value)) = (id, serde_json::to_value(record)) {
+                let _ = self.delete(value["type"].as_str().unwrap_or_default(), &[id]);
+            }
+        }
+        Err(error.into())
     }
     fn delete(&self, kind: &str, ids: &[String]) -> Result<(), String> {
-        self.call("healthDelete", &[Arg::Text(kind), Arg::Text(&json!(ids).to_string())]).map(drop)
+        // Versions 0.3.0 to 0.3.2 stored the types under names that their build had shortened. Nothing can
+        // be deleted by those, and an error here would hold back everything that waits.
+        if !kind.ends_with("Record") {
+            log::warn!("records of the unknown type {kind} stay in Health Connect");
+            return Ok(());
+        }
+        self.call("healthDelete", &[Arg::Text(kind), Arg::Text(&json!(ids).to_string())])
+            .map(drop)
     }
     fn delete_all(&self) -> Result<(), String> {
         self.call("healthDeleteAll", &[]).map(drop)

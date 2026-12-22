@@ -108,7 +108,12 @@ impl Platform for Android {
     }
     fn stream(self: Arc<Self>, handle: i32) -> Stream {
         Stream {
-            reader: Box::new(SocketReader { handle, array: None, data: Vec::new(), at: 0 }),
+            reader: Box::new(SocketReader {
+                handle,
+                array: None,
+                data: Vec::new(),
+                at: 0,
+            }),
             writer: Box::new(SocketWriter { handle }),
             closer: Arc::new(move || {
                 let _ = Android.act("close", &[Arg::Int(handle)]);
@@ -138,7 +143,12 @@ impl SocketReader {
             }
             let array = array.as_ref().unwrap();
             let count = env
-                .call_static_method(class, jni_str!("read"), jni::jni_sig!("(I[B)I"), &[JValue::Int(handle), JValue::Object(array.as_ref())])?
+                .call_static_method(
+                    class,
+                    jni_str!("read"),
+                    jni::jni_sig!("(I[B)I"),
+                    &[JValue::Int(handle), JValue::Object(array.as_ref())],
+                )?
                 .i()?;
             let mut data = vec![0i8; count.max(0) as usize];
             array.get_region(env, 0, &mut data)?;
@@ -293,7 +303,7 @@ native!(Java_org_openbridge_app_Native_healthPermissionsAnswered(_env, granted: 
 /// it: a window may come and go while the service keeps the process.
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
-    if let Err(e) = slint::android::init(app.clone()) {
+    if let Err(e) = slint::android::init(app) {
         log::error!("Slint: {e}");
         return;
     }
@@ -301,7 +311,7 @@ fn android_main(app: slint::android::AndroidApp) {
         log::error!("the window came before the app started");
         return;
     };
-    if let Err(e) = ui::run(engine, app) {
+    if let Err(e) = ui::run(engine) {
         log::error!("the window stopped: {e}");
     }
 }

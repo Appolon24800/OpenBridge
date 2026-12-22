@@ -56,9 +56,11 @@ const GROUPS: &[(&str, &[Setting])] = &[
             row("Call vibration", "sound_settings/ringtone_vibration/selected_item", |i, v| {
                 item_of(i, "sound_settings/ringtone_vibration/list", v)
             }),
-            row("Notification vibration", "sound_settings/notification_vibration/selected_item", |i, v| {
-                item_of(i, "sound_settings/notification_vibration/list", v)
-            }),
+            row(
+                "Notification vibration",
+                "sound_settings/notification_vibration/selected_item",
+                |i, v| item_of(i, "sound_settings/notification_vibration/list", v),
+            ),
             row("Vibration intensity", "sound_settings/vibration_intensity", |i, v| {
                 item_of(i, "sound_settings/vibration_intensity/list", v)
             }),
@@ -101,7 +103,11 @@ const GROUPS: &[(&str, &[Setting])] = &[
         &[
             row("Sync Do not disturb with phone", "phone/dnd/sync_do_not_disturb/enabled", switch),
             row("Notification indicator", "wear/unread_dot/show_unread_dot", switch),
-            row("Notification cooldown", "wear/notification_settings/notification_cooldown_enabled", switch),
+            row(
+                "Notification cooldown",
+                "wear/notification_settings/notification_cooldown_enabled",
+                switch,
+            ),
         ],
     ),
     (
@@ -116,7 +122,9 @@ const GROUPS: &[(&str, &[Setting])] = &[
             row("Press and hold Home", "advanced/press_and_hold/selected_item", |i, v| {
                 item_of(i, "advanced/press_and_hold/list", v)
             }),
-            row("Back button", "advanced/recents_key/selected_name", |_, v| named(v, &[("recent", "Recent apps")])),
+            row("Back button", "advanced/recents_key/selected_name", |_, v| {
+                named(v, &[("recent", "Recent apps")])
+            }),
         ],
     ),
     (
@@ -141,9 +149,11 @@ const GROUPS: &[(&str, &[Setting])] = &[
             }),
             row("Digital assistant", "advanced/digital_assistant/selected_name", component),
             row("Show media controls", "advanced/media_control/auto_launch_media_controls", switch),
-            row("Text-to-speech engine", "general/languages/tts_selected_preferred_engine", |i, v| {
-                item_of(i, "general/languages/tts_preferred_engine_list", v)
-            }),
+            row(
+                "Text-to-speech engine",
+                "general/languages/tts_selected_preferred_engine",
+                |i, v| item_of(i, "general/languages/tts_preferred_engine_list", v),
+            ),
         ],
     ),
     (
@@ -185,7 +195,10 @@ pub(super) fn groups(info: &WatchInfo) -> Vec<Group> {
     let value = |s: &Setting| Some((s.label, (s.show)(info, info.settings.get(s.path)?)?));
     GROUPS
         .iter()
-        .map(|(title, rows)| Group { title, rows: rows.iter().filter_map(value).collect() })
+        .map(|(title, rows)| Group {
+            title,
+            rows: rows.iter().filter_map(value).collect(),
+        })
         .filter(|group| !group.rows.is_empty())
         .collect()
 }

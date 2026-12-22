@@ -1,0 +1,24 @@
+import { GroupTitle, Quiet, ScrollPage, ValueRow } from "../m3/components.slint";
+import { App, RowGroup } from "../state.slint";
+
+component GroupsPage inherits ScrollPage {
+    in property <[RowGroup]> groups;
+    in property <string> empty;
+    if root.groups.length == 0: Quiet { text: root.empty; }
+    for group in root.groups: VerticalLayout {
+        if group.title != "": GroupTitle { text: group.title; }
+        for row in group.rows: ValueRow { label: row.label; value: row.value; }
+    }
+}
+
+export component WatchSettingsPage inherits GroupsPage {
+    title: "Watch settings";
+    groups: App.watch-settings;
+    empty: "Connect the watch once to see its settings";
+}
+
+export component AboutPage inherits GroupsPage {
+    title: "About the watch";
+    groups: App.about;
+    empty: "Connect the watch once to see its details";
+}

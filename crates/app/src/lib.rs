@@ -16,6 +16,11 @@ pub mod view;
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "android")]
+#[path = "../../preview/src/theme.rs"]
+mod theme;
+#[cfg(target_os = "android")]
+mod ui;
 
 #[cfg(test)]
 mod engine_tests;

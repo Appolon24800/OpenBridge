@@ -67,7 +67,9 @@ impl Settings {
         self.db
             .lock()
             .unwrap()
-            .query_row("SELECT value FROM settings WHERE grp = ? AND key = ?", params![group, key], |r| r.get(0))
+            .query_row("SELECT value FROM settings WHERE grp = ? AND key = ?", params![group, key], |r| {
+                r.get(0)
+            })
             .optional()
             .unwrap_or_else(|e| {
                 log::error!("reading {group}/{key}: {e}");
@@ -104,7 +106,10 @@ impl Settings {
 
     /// One group as the store of a feature.
     pub fn group(self: &Arc<Self>, name: &'static str) -> Arc<dyn Store> {
-        Arc::new(Group { settings: self.clone(), name })
+        Arc::new(Group {
+            settings: self.clone(),
+            name,
+        })
     }
 }
 

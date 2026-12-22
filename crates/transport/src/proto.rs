@@ -180,8 +180,7 @@ pub struct FilePiece {
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
-pub struct Heartbeat {
-}
+pub struct Heartbeat {}
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct MessagePiece {

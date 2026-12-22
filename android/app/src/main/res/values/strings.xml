@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenBridge</string>
+    <string name="notification_listener_label">OpenBridge watch notifications</string>
+    <string name="channel_connection">Watch connection</string>
+    <string name="channel_connection_description">Shown while OpenBridge holds the link to your watch.</string>
+    <string name="connecting">Connecting to the watch</string>
+
+    <string name="health_rationale_title">Health data of the watch</string>
+    <string name="health_rationale_data">OpenBridge is the phone app of a Galaxy Watch that has no Samsung phone app. It receives the health data the watch\'s Samsung Health sends: steps, distance, calories, heart rate, heart rate variability, oxygen, breathing, sleep, workouts, floors, weight and height.</string>
+    <string name="health_rationale_permissions">The write permissions let OpenBridge put that data into Health Connect, where the apps on this phone read it. OpenBridge reads nothing there, and sends nothing anywhere: the data stays between the watch, this phone and Health Connect.</string>
+</resources>

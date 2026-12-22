@@ -281,7 +281,13 @@ impl<'a> Session<'a> {
                 }
             }
             Message::UdpV2 { src, dst, x, payload } => {
-                if !self.send_udp(UdpKey { server: dst, watch: Some((src, x)) }, &payload) {
+                if !self.send_udp(
+                    UdpKey {
+                        server: dst,
+                        watch: Some((src, x)),
+                    },
+                    &payload,
+                ) {
                     self.send(Message::UdpV2Failure { src, dst, payload });
                 }
             }
@@ -320,7 +326,10 @@ impl<'a> Session<'a> {
         }
         let size = PULL_CHUNK.min(*left);
         *left -= size;
-        let data = Message::PullData { id: *id, data: vec![0; size as usize] };
+        let data = Message::PullData {
+            id: *id,
+            data: vec![0; size as usize],
+        };
         if *left == 0 {
             self.pulls.pop_front();
         }
@@ -427,8 +436,14 @@ impl<'a> Session<'a> {
         self.tcp.remove(&stream);
         self.link.output.forget(stream);
         // A refused open is answered, or the watch would wait forever.
-        let opened = if self.has_place() { connect_tcp(dst) } else { Err(ErrorKind::QuotaExceeded.into()) };
-        let Ok((socket, connecting)) = opened else { return self.send(Message::TcpClose { stream }) };
+        let opened = if self.has_place() {
+            connect_tcp(dst)
+        } else {
+            Err(ErrorKind::QuotaExceeded.into())
+        };
+        let Ok((socket, connecting)) = opened else {
+            return self.send(Message::TcpClose { stream });
+        };
         let now = Instant::now();
         let flow = TcpFlow {
             socket,
@@ -512,7 +527,10 @@ impl<'a> Session<'a> {
             Ok(0) => self.finish(stream),
             Ok(count) => {
                 self.relayed += count;
-                self.send(Message::TcpWrite { stream, payload: self.buffer[..count].to_vec() });
+                self.send(Message::TcpWrite {
+                    stream,
+                    payload: self.buffer[..count].to_vec(),
+                });
             }
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
             Err(_) => self.finish(stream),
@@ -535,7 +553,13 @@ impl<'a> Session<'a> {
                     return false;
                 }
                 let Ok(socket) = connect_udp(key.server) else { return false };
-                self.udp.insert(key, UdpFlow { socket, last_used: Instant::now() });
+                self.udp.insert(
+                    key,
+                    UdpFlow {
+                        socket,
+                        last_used: Instant::now(),
+                    },
+                );
             }
             let Some(flow) = self.udp.get_mut(&key) else { return false };
             match flow.socket.send(payload) {
@@ -566,7 +590,12 @@ impl<'a> Session<'a> {
                     let payload = self.buffer[..count].to_vec();
                     self.send(match key.watch {
                         None => Message::Udp { addr: key.server, payload },
-                        Some((src, x)) => Message::UdpV2 { src, dst: key.server, x, payload },
+                        Some((src, x)) => Message::UdpV2 {
+                            src,
+                            dst: key.server,
+                            x,
+                            payload,
+                        },
                     });
                 }
                 Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => return,

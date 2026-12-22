@@ -133,8 +133,14 @@ pub fn messages(phone: &Phone, watch: &str, now: i64, watch_address: &str) -> Ve
         ("/settings/rpc", Writer::new().int("settings.COMMAND", 0).encode()),
         ("/timezone/rpc", time_zone.encode()),
         ("/wcs_extension/internal/feature", text(&feature.to_string())),
-        ("/wcs_extension/quickaction/info", text(r#"{"msgId":"quick_settings","msgType":0,"data":{}}"#)),
-        ("/wcs_extension/internal/packages", text(r#"{"data":"","msgId":"wappslist","msgType":0}"#)),
+        (
+            "/wcs_extension/quickaction/info",
+            text(r#"{"msgId":"quick_settings","msgType":0,"data":{}}"#),
+        ),
+        (
+            "/wcs_extension/internal/packages",
+            text(r#"{"data":"","msgId":"wappslist","msgType":0}"#),
+        ),
         (
             "/wcs_extension/internal/status",
             text(
@@ -182,7 +188,14 @@ impl OpeningMessages {
         log: LogFn,
     ) -> Arc<Self> {
         let (phone, watch_address, enabled) = (Box::new(phone), Box::new(watch_address), Box::new(enabled));
-        Arc::new(Self { phone, watch_address, enabled, clock, log, sent: Mutex::default() })
+        Arc::new(Self {
+            phone,
+            watch_address,
+            enabled,
+            clock,
+            log,
+            sent: Mutex::default(),
+        })
     }
 }
 
@@ -239,8 +252,7 @@ mod tests {
     // hold settings keys, offsets, dates and public firmware versions only.
     const S21_SETTINGS: &str = "0a1a0a1073657474696e67732e434f4d4d414e441206080612023000";
     const S21_TIMEZONE: &str = "0a280a1b73657474696e67732e43555252454e545f5554435f4f46465345541209080612053080dddb010a2e0a2173657474696e67732e4f46465345545f41465445525f54494d455f4348414e47451209080612053080dddb010a280a1973657474696e67732e4f46465345545f43414c435f44415445120b0805120728c1f5e9f0a1340a240a1773657474696e67732e5241575f5554435f4f46465345541209080612053080dddb010a280a1973657474696e67732e54494d455f4348414e47455f44415445120b080512072880d596cdc8340a280a1273657474696e67732e54494d455f5a4f4e4512120802120e120c4575726f70652f5061726973";
-    const S21_QUICKACTION: &str =
-        "7b226d73674964223a22717569636b5f73657474696e6773222c226d736754797065223a302c2264617461223a7b7d7d";
+    const S21_QUICKACTION: &str = "7b226d73674964223a22717569636b5f73657474696e6773222c226d736754797065223a302c2264617461223a7b7d7d";
     const S21_PACKAGES: &str = "7b2264617461223a22222c226d73674964223a2277617070736c697374222c226d736754797065223a307d";
     const S21_ACTIVE_INFO: &str = "7b2264617461223a7b226973537570706f72744c61756e6368416464517569636b526573706f6e736573223a747275652c226d6178696d756d517569636b526573706f6e7365734974656d223a33307d2c226d73674964223a226163746976655f696e666f222c226d736754797065223a342c22726561736f6e223a302c22726573756c74223a307d";
     const S21_STATUS_EXCHANGE: &str = "7b2264617461223a7b226c6f63616c654c616e6775616765223a22656e222c226c6f63616c65526567696f6e223a225553222c226c6f63616c6556617269616e74223a22222c226c6f63616c65556e69636f6465457874656e73696f6e223a22222c226c6f63616c65536372697074223a22222c226662654d6f6465223a747275652c22706c7567696e56657273696f6e223a22322e322e31332e3236303731303531222c226d6363223a22222c226d6e63223a22222c22646576696365506c6174666f726d223a22616e64726f6964222c22646576696365506c6174666f726d56657273696f6e223a223135222c226f6e65556956657273696f6e223a37303030302c22737756657273696f6e223a22415033412e3234303930352e3031352e41322e4739393155315545534a485a4231222c2253444b56657273696f6e223a223335222c2274696d657a6f6e65223a224575726f70652f5061726973222c2274696d65223a313739353830313338313830392c2273696d436f756e747279223a226672222c22726f616d696e67537461747573223a66616c73657d2c226465766963654964223a223733626538666534222c226d73674964223a227374617475735f65786368616e6765222c226d736754797065223a322c22726561736f6e223a302c22726573756c74223a307d";
@@ -267,7 +279,11 @@ mod tests {
             release: "16".into(),
             sdk: 36,
             build_id: "BP2A.250605.031".into(),
-            locale: Locale { language: "en".into(), country: "US".into(), ..Default::default() },
+            locale: Locale {
+                language: "en".into(),
+                country: "US".into(),
+                ..Default::default()
+            },
             time_zone: paris(),
             ..Default::default()
         }
@@ -321,7 +337,10 @@ mod tests {
                 r#""deviceId":"73be8fe4","msgId":"feature_exchange","msgType":2,"reason":0,"result":0}"#
             )
         );
-        let quoted = Phone { name: "A \"b\" \\ é\n".into(), ..pixel() };
+        let quoted = Phone {
+            name: "A \"b\" \\ é\n".into(),
+            ..pixel()
+        };
         assert!(body(&quoted, 2).contains(r#""deviceName":"A \"b\" \\ é\n""#));
     }
 
@@ -347,7 +366,15 @@ mod tests {
             offset_in_ten_days: -4 * HOUR,
             next_transition: None,
         };
-        let burst = messages(&Phone { time_zone: new_york, ..pixel() }, WATCH, NOW, ADDRESS);
+        let burst = messages(
+            &Phone {
+                time_zone: new_york,
+                ..pixel()
+            },
+            WATCH,
+            NOW,
+            ADDRESS,
+        );
         let b = DataBundle::decode(&burst[1].1[..]).unwrap();
         assert_eq!(b.int("settings.CURRENT_UTC_OFFSET"), Some(-5 * HOUR));
         assert_eq!(b.int("settings.OFFSET_AFTER_TIME_CHANGE"), Some(-4 * HOUR));
@@ -359,11 +386,20 @@ mod tests {
     }
 
     fn opening(phone: Result<Phone, String>, enabled: bool, log: LogFn) -> Arc<OpeningMessages> {
-        OpeningMessages::new(move || phone.clone(), || Some(ADDRESS.into()), move || enabled, Arc::new(|| NOW), log)
+        OpeningMessages::new(
+            move || phone.clone(),
+            || Some(ADDRESS.into()),
+            move || enabled,
+            Arc::new(|| NOW),
+            log,
+        )
     }
 
     fn connect() -> Connect {
-        Connect { id: Some("77a7c400".into()), ..Default::default() }
+        Connect {
+            id: Some("77a7c400".into()),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -381,7 +417,10 @@ mod tests {
             assert_eq!((rpc.source_node_id(), rpc.target_node_id()), (PHONE, WATCH));
         }
         let feature = String::from_utf8_lossy(rpcs[2].raw_data()).into_owned();
-        assert!(feature.contains(r#""deviceId":"77a7c400""#), "the node of the watch's Connect: {feature}");
+        assert!(
+            feature.contains(r#""deviceId":"77a7c400""#),
+            "the node of the watch's Connect: {feature}"
+        );
         assert_eq!(lines.lock().unwrap().len(), PATHS.len());
         assert_eq!(lines.lock().unwrap()[0], "Plugin handshake: /settings/rpc (28 bytes)");
 

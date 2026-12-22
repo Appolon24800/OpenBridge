@@ -45,11 +45,15 @@ pub trait Connection: Send + Sync {
     /// and the fields a stock peer requires, and returns the request as sent.
     fn send_rpc(&self, path: &str, data: &[u8], app: &AppKey, target: Option<&str>) -> Result<Request, Closed>;
     fn send_data_item(&self, item: SetDataItem) -> Result<(), Closed> {
-        self.send(RootMessage { set_data_item: Some(item), ..Default::default() })
+        self.send(RootMessage {
+            set_data_item: Some(item),
+            ..Default::default()
+        })
     }
     /// Announces an asset for `owners` and sends its pieces. Returns its digest.
     fn send_asset(&self, data: &[u8], owners: &[AppKey]) -> Result<String, Closed>;
-    /// Closes a channel and tells the peer.
+    /// Closes a channel and tells the peer. The listener is not called back for it, so a feature may hold
+    /// its own lock here. Closing a channel that is already closed does nothing.
     fn close_channel(&self, channel: ChannelKey, error_code: i32) -> Result<(), Closed>;
 }
 
@@ -81,6 +85,8 @@ pub trait Listener: Send + Sync {
     /// Every data item, for every listener.
     fn on_data_item(&self, conn: &Conn, item: &SetDataItem) {}
     fn on_fetch_asset(&self, conn: &Conn, fetch: &FetchAsset) {}
+    /// A whole asset of the watch, checked against its digest and acknowledged.
+    fn on_asset(&self, conn: &Conn, digest: &str, data: &[u8]) {}
     fn on_channel_opened(&self, conn: &Conn, channel: &ChannelInfo) -> bool {
         false
     }
@@ -88,6 +94,9 @@ pub trait Listener: Send + Sync {
     fn on_channel_data(&self, conn: &Conn, channel: &ChannelInfo, data: &[u8], last: bool) {}
     fn on_channel_closed(&self, conn: &Conn, channel: &ChannelInfo) {}
     /// Once per connection.
+    ///
+    /// [`crate::WearConnection`] calls it on its reader thread too, whoever closed the link, so it comes after
+    /// every other callback and never next to one.
     fn on_disconnected(&self, conn: &Conn) {}
 }
 
@@ -119,6 +128,9 @@ impl Listener for Router {
     }
     fn on_fetch_asset(&self, conn: &Conn, fetch: &FetchAsset) {
         self.listeners.iter().for_each(|l| l.on_fetch_asset(conn, fetch));
+    }
+    fn on_asset(&self, conn: &Conn, digest: &str, data: &[u8]) {
+        self.listeners.iter().for_each(|l| l.on_asset(conn, digest, data));
     }
     fn on_channel_opened(&self, conn: &Conn, channel: &ChannelInfo) -> bool {
         self.listeners.iter().any(|l| l.on_channel_opened(conn, channel))
@@ -184,7 +196,10 @@ pub mod apps {
     const SAMSUNG_PLATFORM: &str = "9ca5170f381919dfe0446fcdab18b19a143b3163";
 
     pub fn app(package: &str, digest: &str) -> AppKey {
-        AppKey { package_name: Some(package.into()), signature_digest: Some(digest.into()) }
+        AppKey {
+            package_name: Some(package.into()),
+            signature_digest: Some(digest.into()),
+        }
     }
     /// Google Play services, which owns the capability and trust records of a stock phone.
     pub fn gms() -> AppKey {
