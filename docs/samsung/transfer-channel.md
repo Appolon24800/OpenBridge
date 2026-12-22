@@ -334,6 +334,28 @@ OpenBridge implements steps 2 and 3 and sends `isMigrating=true` itself ("Phone 
 `migrating_server`. The wizard started from watch Settings used a stored classic address for the phone and
 ignored the Pixel's Bluetooth events, which carry its separate LE identity address.
 
+#### What the wizard itself waits for (added 2026-12-22)
+
+The migration in WearableService does not end the wizard's screen "Check your phone to complete setup"
+(`SecPhoneSwitchMigrationActivity`). The watch's setting `phone_switching_status` does, and only the value 2.
+From the decompiled SetupWizard and WearServices of the watch:
+
+| Status | Set when |
+| --- | --- |
+| 6, then 8 | The wizard saw a pairing. GMS gets `migrating_server`. The screen appears. |
+| 12 | GMS reports "Accounts Matched". The cancel button goes away. |
+| 11 | GMS reports "Connected". The data layer is done, the screen stays. |
+| 2 | `/end_of_setup/rpc/companion_setup_complete` arrives in status 11. The wizard shows its end and exits. |
+
+The same message in status 8 gives 7, and "Connected" then gives 2. In any other status, 12 included, it is
+ignored (`CompanionSetupCompleteListener`). The stock plugin sends it with an empty body when its own setup
+exits, three times, ten seconds apart (`zzgya`, called from `C1138kA`). The capture of 2026-11-27 stops four
+seconds before that. WearableService routes it by its prefix `end_of_setup`, like the plugin's other messages.
+
+On 2026-11-29 the user had cancelled the screen by hand a minute before the migration, so this step was not
+seen to be missing. A cancel (after two minutes without a connection) and a restart of the watch both close
+the screen and also remove the bond with the new phone (`removeNewCompanion`, `removeBondNewPhone`).
+
 ### 5.1 Error / timeout handling (phase A–D). VERIFIED
 
 `WearableBLEListener.Reason` outcomes (`BLEDeviceManager` + `WatchTransferRequesterImpl`):

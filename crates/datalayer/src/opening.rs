@@ -6,6 +6,7 @@
 //! exchanges the watch's extension answers on its own.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use openbridge_transport::apps;
 use openbridge_transport::proto::Connect;
@@ -17,6 +18,15 @@ use crate::{lock, Clock};
 
 /// Plugin 2.2.13.26071051, the build of the S21 capture. The watch gates features on it.
 pub const PLUGIN_VERSION: &str = "2.2.13.26071051";
+
+/// Tells the watch's setup wizard that the phone is done, with an empty body. After a phone transfer the wizard
+/// shows "Check your phone to complete setup" until this arrives, and ignores it in any other state. The
+/// stock plugin sends it [`SETUP_COMPLETE_TIMES`] times, [`SETUP_COMPLETE_PAUSE`] apart: the wizard also
+/// ignores one that arrives before the watch has finished the transfer on its side.
+/// Record: docs/samsung/transfer-channel.md, section 5.0.
+pub const SETUP_COMPLETE: &str = "/end_of_setup/rpc/companion_setup_complete";
+pub const SETUP_COMPLETE_TIMES: u32 = 3;
+pub const SETUP_COMPLETE_PAUSE: Duration = Duration::from_secs(10);
 
 /// `Locale.getDefault()`. The watch switches to this locale when it differs from its own.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -580,6 +580,23 @@ fn a_watch_that_waits_for_a_transfer_is_offered_one() {
     });
     let view = r.see_link(LinkView::Connected);
     assert!(!view.watch.transfer);
+    setup_complete(&mut watch);
+    // The watch drops the link after a transfer. It may have missed the first message, so the next link has it too.
+    watch.close();
+    let mut next = r.phone.watch();
+    next.handshake();
+    setup_complete(&mut next);
+}
+
+/// What the watch's setup wizard waits for after a transfer.
+fn setup_complete(watch: &mut FakeWatch) {
+    let request = watch.read_until(|m| {
+        m.rpc_request
+            .clone()
+            .filter(|r| r.path() == "/end_of_setup/rpc/companion_setup_complete")
+    });
+    assert_eq!(request.package_name(), "com.samsung.wearable.watch6plugin");
+    assert!(request.raw_data().is_empty());
 }
 
 #[test]

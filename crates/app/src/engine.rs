@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 
 use openbridge_datalayer::companion::{CompanionAdvertiser, Profile};
 use openbridge_datalayer::notifications::{wanted, AppRules, Publisher, Source};
-use openbridge_datalayer::opening::{Locale, OpeningMessages, Phone as OpeningPhone, TimeZone};
+use openbridge_datalayer::opening::{
+    Locale, OpeningMessages, Phone as OpeningPhone, TimeZone, SETUP_COMPLETE, SETUP_COMPLETE_PAUSE, SETUP_COMPLETE_TIMES,
+};
 use openbridge_datalayer::watchinfo::{WatchInfo, WatchObserver};
 use openbridge_datalayer::{system_clock, SeqIds};
 use openbridge_health::{Availability, CaptureLog, HealthSync, Host as HealthHost, Importer, ImporterConfig, SyncConfig};
@@ -22,8 +24,8 @@ use openbridge_media::player::Audio;
 use openbridge_media::{Action, Media, Phone as MediaPhone, Session as Player};
 use openbridge_proxy::{Event as RelayEvent, NetworkState, ProxyWatchdog, Relay};
 use openbridge_transport::{
-    ConnectOptions, CsvDump, Direction, HandshakeConfig, NodeIdentity, NodeIdentityStore, ReconnectPolicy, Router, RpcSequence, SeqIdStore,
-    Session, SessionConfig, SessionState,
+    apps, ConnectOptions, CsvDump, Direction, HandshakeConfig, NodeIdentity, NodeIdentityStore, ReconnectPolicy, Router, RpcSequence,
+    SeqIdStore, Session, SessionConfig, SessionState,
 };
 
 use crate::adapters::{HealthConnect, Notifications, Players, WatchLink, Worker};
@@ -149,6 +151,7 @@ enum Timer {
     TransferLimit,
     Toast,
     Taps,
+    SetupComplete,
 }
 
 /// The switches, read by the features on their own threads.
@@ -333,6 +336,8 @@ struct Core {
     accounts: Option<BTreeSet<String>>,
     permissions: Permissions,
     problem: Option<String>,
+    /// How often this connection still tells the watch that its setup is complete.
+    setup_notices: u32,
     /// The watch waits for the end of a phone transfer. Only a connection with its accounts can work.
     watch_in_transfer: bool,
     /// Why the last link ended.
@@ -548,6 +553,7 @@ impl Core {
             accounts: None,
             permissions: Permissions::default(),
             problem: None,
+            setup_notices: 0,
             watch_in_transfer: false,
             lost: String::new(),
             internet: None,
@@ -632,6 +638,7 @@ impl Core {
                 Timer::TransferLimit => self.end_transfer(Err("The watch did not answer")),
                 Timer::Toast => self.toast.clear(),
                 Timer::Taps => self.taps = 0,
+                Timer::SetupComplete => self.send_setup_complete(),
             }
         }
     }
@@ -978,6 +985,8 @@ impl Core {
             }
             SessionState::Reconnecting { reason, .. } => self.lost = reason.clone(),
             SessionState::Connected { .. } => {
+                self.setup_notices = SETUP_COMPLETE_TIMES;
+                self.after(Timer::SetupComplete, Duration::ZERO);
                 self.settings.set_number("last_connected", now_ms());
                 self.problem = None;
             }
@@ -993,6 +1002,17 @@ impl Core {
         if self.link.service == Service::Up && self.state.is_active() {
             let text = self.service_text();
             self.phone.act("updateService", &[Arg::Text(&text)]);
+        }
+    }
+
+    fn send_setup_complete(&mut self) {
+        let Some(conn) = self.session.connection() else { return };
+        if !self.switches.get(Switch::PluginHandshake) || conn.send_rpc(SETUP_COMPLETE, &[], &apps::plugin(), None).is_err() {
+            return;
+        }
+        self.setup_notices = self.setup_notices.saturating_sub(1);
+        if self.setup_notices > 0 {
+            self.after(Timer::SetupComplete, SETUP_COMPLETE_PAUSE);
         }
     }
 

@@ -40,7 +40,7 @@ android {
         applicationId = "dev.appolon.openbridge"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
+        versionCode = 8
         versionName = workspaceVersion
     }
 
