@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = ["crates/transport", "crates/datalayer", "crates/media", "crates/health", "crates/proxy", "crates/app"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Appolon24800/OpenBridge"
+
+[workspace.dependencies]
+openbridge-transport = { path = "crates/transport" }
+openbridge-datalayer = { path = "crates/datalayer" }
+openbridge-proxy = { path = "crates/proxy" }
+openbridge-media = { path = "crates/media" }
+openbridge-health = { path = "crates/health" }
+prost = { version = "0.14", default-features = false, features = ["std", "derive"] }
+sha1 = "0.10"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+flate2 = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+log = "0.4"
+slint = { version = "1.19.1", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
