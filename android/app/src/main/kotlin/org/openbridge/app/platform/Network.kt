@@ -15,8 +15,11 @@ internal class NetworkReports(context: Context) {
     private val connectivity: ConnectivityManager? = context.getSystemService(ConnectivityManager::class.java)
     private var registered = false
 
+    /** What Rust was told last. Android reports each change of the signal strength too, many times a minute. */
+    private var told: Pair<Int, Boolean>? = null
+
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onLost(network: Network) = Native.networkChanged(NONE, false)
+        override fun onLost(network: Network) = tell(NONE, false)
 
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = report(capabilities)
     }
@@ -25,7 +28,7 @@ internal class NetworkReports(context: Context) {
         val connectivity = connectivity ?: return
         if (registered) return
         // Without a network the callback stays silent until there is one.
-        if (connectivity.activeNetwork == null) Native.networkChanged(NONE, false)
+        if (connectivity.activeNetwork == null) tell(NONE, false)
         registered = try {
             connectivity.registerDefaultNetworkCallback(callback)
             true
@@ -39,11 +42,20 @@ internal class NetworkReports(context: Context) {
         if (!registered) return
         registered = false
         connectivity?.unregisterNetworkCallback(callback)
+        synchronized(this) { told = null }
+    }
+
+    @Synchronized
+    private fun tell(type: Int, metered: Boolean) {
+        val state = type to metered
+        if (state == told) return
+        told = state
+        Native.networkChanged(type, metered)
     }
 
     private fun report(capabilities: NetworkCapabilities) {
         val metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-        Native.networkChanged(typeOf(capabilities), metered)
+        tell(typeOf(capabilities), metered)
     }
 
     private fun typeOf(capabilities: NetworkCapabilities): Int = when {

@@ -18,6 +18,7 @@ object Native {
     external fun bluetoothChanged(on: Boolean)
     external fun permissionsChanged()
     external fun windowVisible(visible: Boolean)
+    external fun unlocked()
     external fun safeArea(top: Int, bottom: Int)
     external fun themeChanged()
     external fun back(): Boolean

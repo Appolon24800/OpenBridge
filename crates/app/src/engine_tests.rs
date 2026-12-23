@@ -1050,6 +1050,39 @@ fn a_returning_watch_ends_the_wait_and_a_lost_key_is_said() {
     r.see("the connection", |v| v.watch.link == LinkView::Connected && v.watch.fix.is_empty());
 }
 
+#[test]
+fn the_links_of_failed_attempts_do_not_keep_the_attempts_going() {
+    let r = rig(SAVED);
+    for _ in 0..2 {
+        r.phone.watch().close();
+    }
+    r.engine.send(Event::Page(Page::Developer));
+    r.see("the second pause", |v| v.developer.session.starts_with("Attempt 3 after 2 s"));
+    // Android reports the link that the attempt itself opened. The first one may be the watch, so it counts.
+    r.engine.send(Event::Near(WATCH.into()));
+    r.phone.watch().close();
+    r.see("the pause after it", |v| v.developer.session.starts_with("Attempt 4 after 1 s"));
+    r.engine.send(Event::Near(WATCH.into()));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(r.phone.state.lock().unwrap().watches.is_empty(), "the pause was cut short");
+}
+
+#[test]
+fn an_unlock_makes_one_attempt_and_the_pauses_go_on() {
+    let r = rig(SAVED);
+    r.engine.send(Event::Page(Page::Developer));
+    for _ in 0..3 {
+        r.phone.watch().close();
+    }
+    r.see("the third pause", |v| v.developer.session.starts_with("Attempt 4 after 4 s"));
+    r.engine.send(Event::Unlocked);
+    std::thread::sleep(Duration::from_millis(120));
+    assert!(r.phone.state.lock().unwrap().watches.is_empty(), "an attempt has just failed");
+    r.engine.send(Event::Unlocked);
+    r.phone.watch().close();
+    r.see("a longer pause", |v| v.developer.session.starts_with("Attempt 5 after 8 s"));
+}
+
 /// What the watch's setup wizard waits for after a transfer.
 fn setup_complete(watch: &mut FakeWatch) {
     let request = watch.read_until(|m| {

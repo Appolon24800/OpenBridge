@@ -255,6 +255,7 @@ native!(Java_org_openbridge_app_Native_networkChanged(_env, kind: jint, metered:
 });
 native!(Java_org_openbridge_app_Native_bluetoothChanged(_env, on: jboolean) { tell(Event::Bluetooth(on)) });
 native!(Java_org_openbridge_app_Native_permissionsChanged(_env) { tell(Event::PermissionsChanged) });
+native!(Java_org_openbridge_app_Native_unlocked(_env) { tell(Event::Unlocked) });
 native!(Java_org_openbridge_app_Native_windowVisible(_env, visible: jboolean) { tell(Event::Window(visible)) });
 native!(Java_org_openbridge_app_Native_safeArea(_env, top: jint, bottom: jint) {
     ui::safe_area(top.max(0) as u32, bottom.max(0) as u32);

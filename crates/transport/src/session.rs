@@ -334,7 +334,9 @@ impl Default for ReconnectPolicy {
             enabled: true,
             initial_delay: Duration::from_secs(1),
             multiplier: 2.0,
-            max_delay: Duration::from_secs(60),
+            // Each attempt pages the watch for about five seconds, at the radio's full power. A watch that
+            // comes back opens a link itself, and the app then skips the wait.
+            max_delay: Duration::from_secs(15 * 60),
             max_attempts: None,
             stable_after: Duration::from_secs(10),
         }
@@ -429,6 +431,7 @@ enum Command {
     Stop,
     Bounce(Duration),
     RetryNow,
+    TryOnce,
     /// Of the connection with this session number.
     Connection(u32, ConnectionEvent),
 }
@@ -564,6 +567,11 @@ impl Session {
     /// Ends the wait before the next attempt. During an attempt that then fails, it skips the wait after it.
     pub fn retry_now(&self) {
         self.command(Command::RetryNow);
+    }
+
+    /// One attempt now, during a wait. The pauses go on from where they were when it fails.
+    pub fn try_once(&self) {
+        self.command(Command::TryOnce);
     }
 
     fn command(&self, command: Command) {
@@ -767,6 +775,7 @@ impl Worker<'_> {
                     self.skipped = true;
                     return self.stopped();
                 }
+                Ok(Command::TryOnce) if may_skip => return self.stopped(),
                 Ok(_) => {}
                 Err(_) => return self.stopped(),
             }
@@ -1134,11 +1143,11 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_doubles_up_to_a_minute() {
+    fn the_wait_doubles_up_to_a_quarter_of_an_hour() {
         let policy = ReconnectPolicy::default();
-        let seconds: Vec<_> = (1..=8).map(|n| policy.delay_after(n).as_secs()).collect();
-        assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 60, 60]);
-        assert_eq!(policy.delay_after(u32::MAX).as_secs(), 60);
+        let seconds: Vec<_> = (1..=12).map(|n| policy.delay_after(n).as_secs()).collect();
+        assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 900, 900]);
+        assert_eq!(policy.delay_after(u32::MAX).as_secs(), 900);
         let none = ReconnectPolicy {
             initial_delay: Duration::ZERO,
             ..policy

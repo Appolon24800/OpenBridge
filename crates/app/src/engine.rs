@@ -58,9 +58,20 @@ const REFUSED_WITHIN: Duration = Duration::from_secs(5);
 const REFUSALS: u32 = 3;
 /// Two silences are a watch that is stuck. A restart of the watch ended that on 2026-11-27 and 2026-11-28.
 const SILENCES: u32 = 2;
-const LOOK_AGAIN: Duration = Duration::from_secs(120);
+/// The look asks the watch for its services, which pages it once more.
+const LOOK_AGAIN: Duration = Duration::from_secs(30 * 60);
 const PAIR_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
-const NEAR_AGAIN: Duration = Duration::from_secs(30);
+/// Between two links of the watch that end a wait, in ms.
+const NEAR_AGAIN: i64 = 30_000;
+/// A link this soon after a failed attempt is most likely the one that attempt opened, in ms. The pause before
+/// the next one counts doubles each time, up to [`NEAR_MOST`]: the attempts would keep themselves going.
+const OWN_LINK: i64 = 10_000;
+const NEAR_MOST: i64 = 15 * 60_000;
+/// From a failed attempt to one that an unlock of the phone starts, in ms.
+const UNLOCK_AGAIN: i64 = if cfg!(test) { 100 } else { 5 * 60_000 };
+/// Each save is a write to the flash that waits for the disk. The watch sends all of it again when it connects.
+const SAVE_WATCH_INFO: Duration = Duration::from_secs(5 * 60);
+const SAVE_BYTES: Duration = Duration::from_secs(10 * 60);
 /// After the Dismiss action of an alarm ran for the watch. The alarm rings still, so its notification
 /// is cancelled (docs/samsung/alarm-bridge.md, section 10).
 const ALARM_FALLBACK: Duration = Duration::from_millis(if cfg!(test) { 150 } else { 1_500 });
@@ -114,6 +125,8 @@ pub enum Event {
     BondedChanged,
     /// A Bluetooth link with this device opened, from either side.
     Near(String),
+    /// The user unlocked the phone.
+    Unlocked,
     /// This device no longer has the keys of its pairing.
     KeyMissing(String),
     /// A line for the log, of what only Android's side sees.
@@ -422,8 +435,12 @@ struct Core {
     silent: u32,
     /// When the state of the phone's Bluetooth last went to the log because of a failure.
     looked: Option<Instant>,
-    /// When a link of the watch last ended a wait. The failing attempts open links too.
-    near: Option<Instant>,
+    /// When a link of the watch last ended a wait, and when the last attempt failed. By the wall clock, because
+    /// the monotonic one stops while the phone sleeps.
+    near: i64,
+    failed: i64,
+    /// How long a link that an attempt of ours may have opened does not count after `near`.
+    near_pause: i64,
     /// Why the last link ended.
     lost: String,
 
@@ -731,7 +748,9 @@ impl Core {
             refusals: 0,
             silent: 0,
             looked: None,
-            near: None,
+            near: 0,
+            failed: 0,
+            near_pause: NEAR_AGAIN,
             lost: String::new(),
             internet: None,
             listening: None,
@@ -929,6 +948,13 @@ impl Core {
             }
             Event::BondedChanged => self.load_bonded(),
             Event::Near(address) => self.watch_is_near(&address),
+            // In case the watch came back and Android said nothing of its link.
+            Event::Unlocked => {
+                let waits = matches!(self.state, SessionState::Reconnecting { .. });
+                if waits && !(0..UNLOCK_AGAIN).contains(&(now_ms() - self.failed)) {
+                    self.session.try_once();
+                }
+            }
             Event::Diagnostic(text) => self.log.detail(&text),
             Event::KeyMissing(address) => self.forgotten |= self.is_chosen(&address),
             Event::Heard {
@@ -967,7 +993,7 @@ impl Core {
             }
             Event::WatchInfo => {
                 if !self.timers.contains_key(&Timer::SaveWatchInfo) {
-                    self.after(Timer::SaveWatchInfo, Duration::from_secs(2));
+                    self.after(Timer::SaveWatchInfo, SAVE_WATCH_INFO);
                 }
             }
             Event::HealthChanged => {}
@@ -1197,6 +1223,10 @@ impl Core {
             } => self.opened = Some(Instant::now()),
             SessionState::Reconnecting { reason, .. } => {
                 self.lost = reason.clone();
+                self.failed = now_ms();
+                if self.timers.remove(&Timer::SaveWatchInfo).is_some() {
+                    self.save_watch_info();
+                }
                 self.silent = if reason.starts_with(NO_ANSWER) { self.silent + 1 } else { 0 };
                 self.look_at_the_link();
                 if let Some(opened) = self.opened.take() {
@@ -1211,6 +1241,7 @@ impl Core {
                 self.problem = None;
                 self.forgotten = false;
                 self.silent = 0;
+                self.near_pause = NEAR_AGAIN;
             }
             _ => {}
         }
@@ -1425,7 +1456,7 @@ impl Core {
             RelayEvent::SessionRejected { reason } => self.log.error(&format!("Internet: refused, {reason}")),
             RelayEvent::BytesRelayed { .. } => {
                 if !self.timers.contains_key(&Timer::SaveBytes) {
-                    self.after(Timer::SaveBytes, Duration::from_secs(30));
+                    self.after(Timer::SaveBytes, SAVE_BYTES);
                 }
             }
         }
@@ -1698,11 +1729,20 @@ impl Core {
     /// The watch came back by itself: do not let it wait for the end of a pause.
     fn watch_is_near(&mut self, address: &str) {
         let waits = matches!(self.state, SessionState::Reconnecting { .. });
-        let recent = self.near.is_some_and(|at| at.elapsed() < NEAR_AGAIN);
-        if waits && !recent && self.is_chosen(address) {
-            self.near = Some(Instant::now());
-            self.after(Timer::Returned, RETURN_PAUSE);
+        if !waits || !self.is_chosen(address) {
+            return;
         }
+        let now = now_ms();
+        // A clock that was set back makes nothing recent.
+        let within = |since: i64, limit: i64| (0..limit).contains(&(now - since));
+        let ours = within(self.failed, OWN_LINK);
+        let pause = if ours { self.near_pause } else { NEAR_AGAIN };
+        if within(self.near, pause) {
+            return;
+        }
+        self.near_pause = if ours { (pause * 2).min(NEAR_MOST) } else { NEAR_AGAIN };
+        self.near = now;
+        self.after(Timer::Returned, RETURN_PAUSE);
     }
 
     fn expire_adverts(&mut self) {

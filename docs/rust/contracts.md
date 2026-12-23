@@ -39,6 +39,7 @@ external fun networkChanged(type: Int, metered: Boolean) // -1 none, 0 cellular,
 external fun bluetoothChanged(on: Boolean)
 external fun permissionsChanged()           // window resumed, or a permission answer arrived
 external fun windowVisible(visible: Boolean)
+external fun unlocked()                     // the user unlocked the phone: one attempt when the watch is away
 external fun safeArea(top: Int, bottom: Int) // physical pixels
 external fun themeChanged()
 external fun back(): Boolean                // false: at the home screen, let the system leave

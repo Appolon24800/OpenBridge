@@ -1,9 +1,10 @@
 [workspace]
 resolver = "2"
 members = ["crates/transport", "crates/datalayer", "crates/media", "crates/health", "crates/proxy", "crates/app", "crates/preview"]
+exclude = ["third_party"]
 
 [workspace.package]
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -36,3 +37,7 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The Slint release with one condition added (third_party/README.md).
+[patch.crates-io]
+i-slint-backend-android-activity = { path = "third_party/i-slint-backend-android-activity" }

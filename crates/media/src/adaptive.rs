@@ -351,6 +351,38 @@ const LIMITS: [Limits; 9] = {
     ]
 };
 
+/// A position this far from where the last update leads to is a seek, in ms.
+const SEEK: i64 = 1_500;
+
+/// What an update said of the sessions. The watch moves a position on by itself, so an update that differs
+/// from the last one only by the time that passed is not sent.
+struct Said {
+    /// Without their positions.
+    sessions: Option<wire::SessionList>,
+    /// The position, the time it was read at, and how fast it moves.
+    positions: Vec<(i64, i64, f32)>,
+}
+
+impl Said {
+    fn new(update: &wire::Update, sessions: &[Session]) -> Self {
+        let mut list = update.sessions.clone();
+        list.iter_mut().flat_map(|l| &mut l.sessions).for_each(|info| info.position = None);
+        let speed = |s: &Session| if s.is_playing() { s.speed } else { 0.0 };
+        Self {
+            sessions: list,
+            positions: sessions.iter().map(|s| (s.position, s.updated, speed(s))).collect(),
+        }
+    }
+
+    fn leads_to(&self, now: &Said) -> bool {
+        let goes_on = |(before, after): (&(i64, i64, f32), &(i64, i64, f32))| {
+            let moved = ((after.1 - before.1) as f32 * before.2) as i64;
+            before.2 == after.2 && (after.0 - before.0 - moved).abs() <= SEEK
+        };
+        self.sessions == now.sessions && self.positions.iter().zip(&now.positions).all(goes_on)
+    }
+}
+
 /// What the watch holds, per connection.
 #[derive(Default)]
 struct Link {
@@ -361,6 +393,7 @@ struct Link {
     images: HashSet<String>,
     /// The queue ids of the last update by session id. A pick on the watch is an index into them.
     queues: HashMap<String, Vec<i64>>,
+    said: Option<Said>,
 }
 
 pub(crate) struct Adaptive {
@@ -397,6 +430,7 @@ impl Adaptive {
                 if let Some(link) = lock(&self.links).get_mut(&conn.id()) {
                     link.images.clear();
                     link.queues.clear();
+                    link.said = None;
                 }
                 let token = Some(subscription.token.unwrap_or_default());
                 let update = wire::Update {
@@ -425,7 +459,7 @@ impl Adaptive {
             self.run(conn, commands.sessions);
             command_token = commands.token;
         }
-        self.send(conn, source, command_token);
+        self.send(conn, source, command_token, true);
         true
     }
 
@@ -437,7 +471,7 @@ impl Adaptive {
     pub fn push(&self, conn: &Conn) {
         let subscribed = lock(&self.links).get(&conn.id()).is_some_and(|link| link.token.is_some());
         if subscribed && conn.is_open() && (self.host.enabled)() {
-            self.send(conn, None, None);
+            self.send(conn, None, None, false);
         }
     }
 
@@ -492,7 +526,8 @@ impl Adaptive {
         }
     }
 
-    fn send(&self, conn: &Conn, target: Option<&str>, command_token: Option<String>) {
+    /// `asked`: the watch waits for this update, also when it brings nothing new.
+    fn send(&self, conn: &Conn, target: Option<&str>, command_token: Option<String>, asked: bool) {
         let _sending = lock(&self.sending);
         let sessions = self.host.sessions();
         let audio = self.host.phone.audio();
@@ -517,6 +552,11 @@ impl Adaptive {
                 break;
             }
         }
+        let said = Said::new(&update, &sessions);
+        if !asked && update.assets.is_empty() && link.said.as_ref().is_some_and(|last| last.leads_to(&said)) {
+            return;
+        }
+        link.said = Some(said);
         let named = update.sessions.iter().flat_map(|list| &list.sessions).flat_map(|info| {
             [
                 info.application_icon.clone(),
@@ -845,6 +885,39 @@ mod tests {
         ask(&rig, b"junk");
         assert!(updates(&rig).is_empty());
         assert!(rig.last_line().contains("not a media request"));
+    }
+
+    #[test]
+    fn a_position_that_only_moved_on_is_not_sent_again() {
+        let rig = Rig::playing();
+        subscribe(&rig);
+        let at = |position, updated| Session {
+            position,
+            updated,
+            ..player_session()
+        };
+        // A player that reports every second, a little late each time.
+        for second in 1..=60 {
+            rig.phone.set_sessions(vec![at(30_000 + second * 1_000, second * 1_010)]);
+            rig.media.changed(&rig.conn());
+        }
+        assert!(updates(&rig).is_empty());
+        // The watch asks, so it gets an answer.
+        assert_eq!(subscribe(&rig).sessions.unwrap().sessions.len(), 1);
+
+        rig.phone.set_sessions(vec![at(200_000, 61_000)]);
+        assert_eq!(infos(&push(&rig)).len(), 1, "a seek");
+        let paused = Session {
+            state: STATE_PAUSED,
+            ..at(201_000, 62_000)
+        };
+        rig.phone.set_sessions(vec![paused.clone()]);
+        assert_eq!(infos(&push(&rig))[0].is_playing, Some(false));
+        rig.phone.set_sessions(vec![Session { updated: 99_000, ..paused }]);
+        rig.media.changed(&rig.conn());
+        assert!(updates(&rig).is_empty(), "a paused player stays where it is");
+        rig.phone.set_volume_now(9);
+        assert_eq!(infos(&push(&rig)).len(), 1, "another volume");
     }
 
     #[test]
@@ -1236,6 +1309,7 @@ mod tests {
         let show = |art: &[u8]| rig.phone.set_sessions(vec![with_art(player_session(), art)]);
         show(&[1]);
         assert_eq!(subscribe(&rig).assets.len(), 2, "the icon and the art");
+        rig.phone.set_volume_now(8);
         let again = push(&rig);
         assert!(again.assets.is_empty());
         assert!(artwork(&infos(&again)[0]).is_some() && infos(&again)[0].application_icon.is_some());

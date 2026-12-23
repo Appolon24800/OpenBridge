@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import org.openbridge.app.Native
+import kotlin.math.abs
 
 /** Where the watch's media app reads a player's request to keep a button free for a skip (`R3/f` of WearMediaSessions). */
 private const val RESERVE_PREVIOUS = "android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_PREVIOUS"
@@ -18,6 +19,9 @@ private const val RESERVE_NEXT = "android.media.playback.ALWAYS_RESERVE_SPACE_FO
 /** The names the stock phone plugin reads the same request under (`SMediaConstants.EXTRA_RESERVE_SLOT_*`). */
 private const val RESERVE_PREVIOUS_WEAR = "android.support.wearable.media.extra.RESERVE_SLOT_SKIP_TO_PREVIOUS"
 private const val RESERVE_NEXT_WEAR = "android.support.wearable.media.extra.RESERVE_SLOT_SKIP_TO_NEXT"
+
+/** A position this far from where the last report leads to is a seek, in ms. */
+private const val SEEK = 1_500
 
 /** With this extra a player says whether a watch shows one of its custom actions. */
 private const val SHOW_ON_WEAR = "android.support.wearable.media.extra.CUSTOM_ACTION_SHOW_ON_WEAR"
@@ -30,7 +34,36 @@ internal class FollowedSession(val number: Long, val controller: MediaController
 
     private val artwork = Artwork()
 
-    override fun onPlaybackStateChanged(state: PlaybackState?) = changed()
+    /** The last state Rust was told of, and when it came. Only the main thread uses them. */
+    private var told: PlaybackState? = null
+    private var toldAt = 0L
+
+    /**
+     * Many players report their position every second or more often. The watch and the window move it on by
+     * themselves, so a report that says nothing else is left out.
+     */
+    override fun onPlaybackStateChanged(state: PlaybackState?) {
+        val now = SystemClock.elapsedRealtime()
+        if (goesOn(state, now)) {
+            updated = now
+            return
+        }
+        told = state
+        toldAt = now
+        changed()
+    }
+
+    private fun goesOn(state: PlaybackState?, now: Long): Boolean {
+        val before = told ?: return false
+        if (state == null) return false
+        val same = state.state == before.state && state.playbackSpeed == before.playbackSpeed &&
+            state.actions == before.actions && state.activeQueueItemId == before.activeQueueItemId &&
+            state.customActions.map { it.action to it.name?.toString() } ==
+            before.customActions.map { it.action to it.name?.toString() }
+        if (!same) return false
+        val moved = if (before.state == PlaybackState.STATE_PLAYING) (now - toldAt) * before.playbackSpeed else 0f
+        return abs(state.position - before.position - moved.toLong()) <= SEEK
+    }
 
     override fun onMetadataChanged(metadata: MediaMetadata?) = changed()
 

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.NotificationListenerService.RankingMap
 import android.service.notification.StatusBarNotification
@@ -22,6 +23,9 @@ internal object Notifications {
     private const val TAG = "OpenBridge"
     private const val MAX_DEFERRED = 200
 
+    /** Between two steps of a progress bar on the watch, in ms. */
+    private const val PROGRESS_PAUSE = 15_000L
+
     private val worker by lazy { Handler(HandlerThread("openbridge-notifications").apply { start() }.looper) }
 
     /** The bound listener, while there is one. */
@@ -30,6 +34,13 @@ internal object Notifications {
 
     /** Keys dismissed on the watch while no listener was bound. The oldest go first when there are too many. */
     private val deferred = LinkedHashSet<String>()
+
+    /** The keys Rust knows. The end of any other notification says nothing to it. Only the worker uses these. */
+    private val reported = HashSet<String>()
+
+    /** When the last step of a progress bar went to Rust, and the newest step that waits. */
+    private val stepped = HashMap<String, Long>()
+    private val waiting = HashMap<String, Runnable>()
 
     fun connected(service: NotificationListenerService) {
         val waiting = synchronized(deferred) {
@@ -80,19 +91,58 @@ internal object Notifications {
         // The listener can lose its access between the two lines.
         val active = runCatching { service.activeNotifications }.getOrNull() ?: return
         val ranking = runCatching { service.currentRanking }.getOrNull()
-        val notifications = active.filter(::wanted).mapNotNull { read(it, ranking, images) }
+        waiting.values.forEach(worker::removeCallbacks)
+        waiting.clear()
+        stepped.clear()
+        reported.clear()
+        val notifications = active.filter(::wanted).mapNotNull { sbn ->
+            read(sbn, ranking, images)?.also { reported += sbn.key }
+        }
         Native.listenerConnected(jsonArray(notifications).toString(), images.all())
     }
 
     private fun report(sbn: StatusBarNotification, ranking: RankingMap?) {
         // An update can turn a wanted notification into one that is not, such as an ongoing one.
         if (!wanted(sbn)) return forget(sbn)
+        if (waits(sbn, ranking)) return
         val images = Images()
         val notification = read(sbn, ranking, images) ?: return
+        reported += sbn.key
         Native.notificationPosted(notification.toString(), images.all())
     }
 
+    /**
+     * True for a step of a progress bar that comes soon after the last one. The newest step goes when the
+     * pause is over. Anything else the app posts, such as the end of a download, goes at once.
+     */
+    private fun waits(sbn: StatusBarNotification, ranking: RankingMap?): Boolean {
+        val key = sbn.key
+        waiting.remove(key)?.let(worker::removeCallbacks)
+        if (!hasProgress(sbn.notification)) {
+            stepped.remove(key)
+            return false
+        }
+        val now = SystemClock.uptimeMillis()
+        val left = stepped[key]?.let { it + PROGRESS_PAUSE - now } ?: 0
+        if (left <= 0 || key !in reported) {
+            stepped[key] = now
+            return false
+        }
+        val step = Runnable { report(sbn, ranking) }
+        waiting[key] = step
+        worker.postDelayed(step, left)
+        return true
+    }
+
+    private fun hasProgress(notification: Notification): Boolean {
+        val extras = notification.extras ?: return false
+        return extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
+    }
+
     private fun forget(sbn: StatusBarNotification) {
+        waiting.remove(sbn.key)?.let(worker::removeCallbacks)
+        stepped.remove(sbn.key)
+        if (!reported.remove(sbn.key)) return
         NotificationActions.forget(sbn.key)
         val name = jsonObject("package" to sbn.packageName, "id" to sbn.id, "tag" to sbn.tag, "key" to sbn.key)
         Native.notificationRemoved(name.toString())

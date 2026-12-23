@@ -53,7 +53,7 @@ internal object Bluetooth {
         return if (Build.VERSION.SDK_INT >= 37) device.createBond(BluetoothDevice.TRANSPORT_BREDR) else device.createBond()
     }
 
-    /** Reports the state of the adapter and the pairings for as long as the process lives. */
+    /** Reports the state of the adapter, the pairings and the unlocks for as long as the process lives. */
     fun reportChanges(context: Context) {
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
@@ -64,6 +64,13 @@ internal object Bluetooth {
         // Exported, because the Bluetooth stack sends those about a device and is not the system's own user.
         // Only the system may send them.
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        val unlocked = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = Native.unlocked()
+        }
+        // Exported, because the system's interface sends it, which is not the system's own user either.
+        ContextCompat.registerReceiver(
+            context, unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_EXPORTED,
+        )
     }
 
     private val receiver = object : BroadcastReceiver() {
