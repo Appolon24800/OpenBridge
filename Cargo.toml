@@ -4,7 +4,7 @@ members = ["crates/transport", "crates/datalayer", "crates/media", "crates/healt
 exclude = ["third_party"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
