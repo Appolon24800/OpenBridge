@@ -43,9 +43,16 @@ The phone writes the item of the watch, `wear://<watch>/w_module_sec_watch_setti
 
 JSON on `/w_apps_find_my_watch`, from the plugin's `fmw` package; no capture has it. The phone sends `{"msg_id":"fmw-startalert-req"}` or `fmw-stopalert-req`. The watch answers `fmw-startalert-rsp` with `result` and `reason` (`during_call`), and sends `fmw-finishalert-req` when the user ends it, which the phone answers with `fmw-finishalert-rsp`. The ring lasts 180 seconds. The phone publishes the capability `w_apps_find_my_watch/find_my_watch_for_mobile`, as the S21 does.
 
-## 5. For the first run with the watch
+## 5. The Galaxy Store
+
+The watch has its own Galaxy Store, `com.sec.android.app.samsungapps`. The phone opens it with `/remote_intent/rpc`, which the watch's `RemoteIntentRpcCallback` (WearableApp) turns into an intent: `action`, `uri_data`, `package_name`, `categories`, `start_mode`, `activity_options`. The stock companion sends the start mode 4, for links: the watch then reads the scheme of `uri_data`, so a request without a link would crash it. OpenBridge sends the mode 0, a plain `startActivity` of the store's icon. The answer is `/remote_intent/result`.
+
+A list of Samsung's faces inside OpenBridge is not possible: the plugin's catalog, `vas.samsungapps.com/product/getContentCategoryProductList.as`, answers "No Items" without a real phone and account (2026-12-23), and the web pages of the store have no faces any more. A face installed from the store on the watch appears under "Add a face", because WearServices publishes each new package.
+
+## 6. For the first run with the watch
 
 1. The charger on and off: the home page and the notification follow.
 2. The pictures of the faces. A tap on another favorite changes the face.
 3. Always on display, then the sound mode.
 4. Find the watch, then stop it from each side.
+5. The Galaxy Store opens, and a face installed there appears under "Add a face".

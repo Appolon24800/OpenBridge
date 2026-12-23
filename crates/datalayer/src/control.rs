@@ -11,7 +11,7 @@ use openbridge_transport::{apps, Closed, Conn, Listener};
 use prost::Message;
 use serde_json::{json, Value};
 
-use crate::bundle::Writer;
+use crate::bundle::{Read, Writer};
 use crate::companion::{Capability, Profile};
 use crate::watchinfo::{Int, SettingForm, Text};
 use crate::{Clock, SeqIds};
@@ -22,6 +22,11 @@ pub const ADD_FACE: &str = "/favorites/rpc/add_favorite";
 pub const REMOVE_FACE: &str = "/favorites/rpc/remove_favorite";
 pub const FACE_ANSWER: &str = "/favorites/rpc/favorites_operation_response";
 pub const FIND_WATCH: &str = "/w_apps_find_my_watch";
+pub const OPEN: &str = "/remote_intent/rpc";
+const OPENED: &str = "/remote_intent/result";
+const GALAXY_STORE: &str = "com.sec.android.app.samsungapps";
+
+const CALLBACK: &str = "com.google.android.clockwork.actions.RpcWithCallback";
 
 /// The watch rings this long by itself (`ALERT_TIME_DEFAULT_VALUE` of the plugin).
 pub const RING_SECONDS: u64 = 180;
@@ -46,6 +51,8 @@ pub enum Answer {
     Ringing(Result<(), &'static str>),
     /// It stopped: the user found it, or the time was over.
     RingEnded,
+    /// The store opened on the watch, or not.
+    Opened(bool),
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -142,6 +149,21 @@ impl WatchControl {
             .map(drop)
     }
 
+    /// Opens the Galaxy Store on the watch, as a tap on its icon does. The start mode 0 is a plain
+    /// `startActivity`. The mode of the stock phone, 4, reads the scheme of a link that this has not.
+    pub fn open_store(&self, conn: &Conn) -> Result<(), Closed> {
+        let body = Writer::new()
+            .string("action", "android.intent.action.MAIN")
+            .bundle(
+                "activity_options",
+                Writer::new().boolean("activity_options_wake_phone", true).build(),
+            )
+            .strings("categories", vec!["android.intent.category.LAUNCHER".into()])
+            .string("package_name", GALAXY_STORE)
+            .int("start_mode", 0);
+        conn.send_rpc(OPEN, &body.encode(), &apps::plugin(), None).map(drop)
+    }
+
     /// Writes a setting in the watch's own item, as the stock phone does.
     pub fn set(&self, conn: &Conn, path: &str, form: &SettingForm, value: &Value) -> Result<(), Closed> {
         let (node, now) = (conn.local_node_id(), (self.clock)());
@@ -194,6 +216,15 @@ impl Listener for WatchControl {
                     _ => Err("The watch refused"),
                 };
                 (self.heard)(Answer::Face(answer.request.unwrap_or_default().value, result));
+                true
+            }
+            OPENED => {
+                let result = DataBundle::decode(request.raw_data())
+                    .ok()
+                    .and_then(|b| b.bundle(&format!("{CALLBACK}.result")));
+                if let Some(result) = result {
+                    (self.heard)(Answer::Opened(result.boolean(&format!("{CALLBACK}.successful")).unwrap_or(false)));
+                }
                 true
             }
             FIND_WATCH => {
@@ -257,7 +288,6 @@ mod tests {
                 .step_by(2)
                 .map(|i| u8::from_str_radix(&S21[i..i + 2], 16).unwrap())
                 .collect();
-            use crate::bundle::Read;
             DataBundle::decode(&bytes[..]).unwrap().long("time").unwrap()
         };
         assert_eq!(hex(&setting(&form, &json!(false), time).unwrap()), S21);
@@ -314,6 +344,22 @@ mod tests {
         );
         conn.close();
         assert_eq!(control.change_face(&conn.conn(), 3), Err(Closed));
+    }
+
+    #[test]
+    fn the_store_opens_on_the_watch() {
+        let (control, heard) = control();
+        let conn = FakeConnection::new();
+        control.open_store(&conn.conn()).unwrap();
+        let sent = DataBundle::decode(conn.rpcs()[0].raw_data()).unwrap();
+        assert_eq!((sent.string("package_name"), sent.int("start_mode")), (Some(GALAXY_STORE), Some(0)));
+        assert_eq!(sent.string("uri_data"), None);
+        for successful in [true, false] {
+            let result = Writer::new().boolean(&format!("{CALLBACK}.successful"), successful);
+            let body = Writer::new().bundle(&format!("{CALLBACK}.result"), result.build()).encode();
+            assert!(control.on_rpc(&conn.conn(), &rpc(OPENED, &body)));
+        }
+        assert_eq!(heard.lock().unwrap()[..], [Answer::Opened(true), Answer::Opened(false)]);
     }
 
     #[test]

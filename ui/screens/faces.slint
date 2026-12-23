@@ -113,4 +113,14 @@ export component FacesPage inherits ScrollPage {
         mark: @image-url("../icons/add.svg");
         picked(face) => { App.add-face(face.component); }
     }
+    if App.faces.length > 0: HorizontalLayout {
+        alignment: center;
+        padding-top: Spacing.l;
+        Button {
+            label: "Galaxy Store on the watch";
+            style: ButtonStyle.tonal;
+            interactive: root.connected;
+            activated => { App.open-store(); }
+        }
+    }
 }

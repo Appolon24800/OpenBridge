@@ -189,6 +189,7 @@ pub enum Event {
     SetApp(String, bool),
     Face(FaceChange),
     Ring(bool),
+    OpenStore,
     /// A setting of the watch by its path, and the index of the choice: 1 and 0 for a switch.
     ChangeSetting(String, usize),
     Media(Action),
@@ -1103,6 +1104,7 @@ impl Core {
             }
             Event::Face(change) => self.change_face(change),
             Event::Ring(on) => self.ring_watch(on),
+            Event::OpenStore => self.open_store(),
             Event::ChangeSetting(path, choice) => self.change_setting(&path, choice),
             Event::Media(action) => {
                 let media = self.media.clone();
@@ -1427,6 +1429,15 @@ impl Core {
         }
     }
 
+    fn open_store(&mut self) {
+        let Some(conn) = self.session.connection() else {
+            return self.say("Connect the watch first");
+        };
+        if self.control.open_store(&conn).is_ok() {
+            self.say("Look at the watch");
+        }
+    }
+
     fn change_setting(&mut self, path: &str, choice: usize) {
         let Some(conn) = self.session.connection() else {
             return self.say("Connect the watch first");
@@ -1465,6 +1476,8 @@ impl Core {
                 self.timers.remove(&Timer::RingEnd);
                 self.say(reason);
             }
+            Answer::Opened(true) => {}
+            Answer::Opened(false) => self.say("The watch could not open the Galaxy Store"),
             Answer::RingEnded => {
                 self.ring = Ring::Off;
                 self.timers.remove(&Timer::RingEnd);

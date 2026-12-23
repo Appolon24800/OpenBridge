@@ -245,6 +245,7 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
     on!(on_set_notifications, |on| Event::Set(Switch::Notifications, on));
     on!(on_set_alarms, |on| Event::Set(Switch::Alarms, on));
     on!(on_set_app, |package, on| Event::SetApp(package.into(), on));
+    on!(on_open_store, || Event::OpenStore);
     on!(on_ring_watch, |on| Event::Ring(on));
     on!(on_change_setting, |path, choice| Event::ChangeSetting(
         path.into(),
