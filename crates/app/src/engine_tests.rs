@@ -5,9 +5,13 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use openbridge_datalayer::alarm::{self, DISMISS, SNOOZE};
+use openbridge_datalayer::bundle::Read;
 use openbridge_transport::api::apps;
 use openbridge_transport::fakewatch::{link, FakeWatch};
+use openbridge_transport::proto::{DataBundle, RootMessage, SetDataItem};
 use openbridge_transport::Stream;
+use prost::Message as _;
 use serde_json::{json, Value};
 
 use crate::engine::{Engine, Event, Page, Switch};
@@ -189,7 +193,8 @@ impl Platform for FakePhone {
 struct Rig {
     phone: Arc<FakePhone>,
     engine: Arc<Engine>,
-    _dir: tempfile::TempDir,
+    /// The files of the engine, removed with the rig unless the test brought its own.
+    _dir: Option<tempfile::TempDir>,
 }
 
 const SAVED: &str = r#"{"openbridge":{"target_address":"AA:BB:CC:DD:EE:FF","target_label":"Galaxy Watch6","connection_enabled":true},
@@ -201,14 +206,21 @@ fn rig(legacy: &str) -> Rig {
 
 fn start(phone: Arc<FakePhone>, legacy: &str) -> Rig {
     let dir = tempfile::tempdir().unwrap();
+    let mut rig = start_in(phone, dir.path(), legacy);
+    rig._dir = Some(dir);
+    rig
+}
+
+/// An engine on files that exist already: a restart keeps its settings.
+fn start_in(phone: Arc<FakePhone>, files: &std::path::Path, legacy: &str) -> Rig {
     let info = serde_json::from_value(json!({"model": "Pixel", "ownPackage": "dev.appolon.openbridge", "version": "0.4.0"})).unwrap();
     // Held during the start: the engine may ask for the service at once, and the answer must find it.
     let mut known = phone.engine.lock().unwrap();
-    let engine = Engine::start(phone.clone(), dir.path(), &dir.path().join("databases"), legacy, info).unwrap();
+    let engine = Engine::start(phone.clone(), files, &files.join("databases"), legacy, info).unwrap();
     *known = Some(engine.clone());
     drop(known);
     engine.send(Event::Window(true));
-    Rig { phone, engine, _dir: dir }
+    Rig { phone, engine, _dir: None }
 }
 
 impl Rig {
@@ -225,6 +237,19 @@ impl Rig {
     }
     fn see_link(&self, link: LinkView) -> Arc<View> {
         self.see(&format!("{link:?}"), |v| v.watch.link == link)
+    }
+    /// Reads what the watch gets until `done` holds of it.
+    fn until(&self, watch: &FakeWatch, done: impl Fn(&Wire) -> bool) -> Wire {
+        let mut wire = Wire::default();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done(&wire) {
+            let left = end.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "waited for the watch, which got {wire:?}");
+            if let Some(message) = watch.try_read(left) {
+                wire.take(&message);
+            }
+        }
+        wire
     }
 }
 
@@ -288,13 +313,21 @@ fn the_watch_hears_of_the_phone_its_features_and_its_notifications() {
     r.phone.called("forgetActions [Text(\"[\\\"0|chat|7\\\"]\")]");
     let mut watch = r.phone.watch();
     watch.handshake();
-    let uris: Vec<String> = (0..6).map(|_| watch.read_until(|m| m.set_data_item.clone()).uri.unwrap()).collect();
+    // Five capabilities, the trusted packages, the two records of the alarms, then the notification.
+    let items: Vec<SetDataItem> = (0..9).map(|_| watch.read_until(|m| m.set_data_item.clone())).collect();
+    let uris: Vec<&str> = items.iter().map(SetDataItem::uri).collect();
     assert!(uris[0].contains("/capabilities/com.samsung.wearable.watch6plugin/"), "{uris:?}");
     assert!(uris.iter().any(|u| u.contains("com.sec.android.app.shealth")), "{uris:?}");
-    assert!(uris[4].ends_with("/trusted_packages"), "{uris:?}");
-    assert!(uris[5].contains("/bridger/stream_item:0b1d9e00:chat:7"), "{uris:?}");
+    assert!(uris[4].ends_with("%252Fc_alarm%252Fcapability"), "{uris:?}");
+    assert!(uris[5].ends_with("/trusted_packages"), "{uris:?}");
+    assert!(uris[6].ends_with("/c_alarm/clockpackage_info"), "{uris:?}");
+    // Without a clock app the record says so; `noti_map` is the stock one for this watch.
+    let info = DataBundle::decode(items[6].data()).unwrap();
+    assert_eq!((info.boolean("install"), info.int("v")), (Some(false), Some(-1)));
+    assert_eq!(items[7].data(), alarm::noti_map("73be8fe4", true));
+    assert!(uris[8].contains("/bridger/stream_item:0b1d9e00:chat:7"), "{uris:?}");
     // Dismissed on the watch, it goes on the phone.
-    let uri = uris[5].clone();
+    let uri = uris[8].to_string();
     watch.data_item(openbridge_transport::proto::SetDataItem {
         uri: Some(uri),
         deleted: Some(true),
@@ -306,7 +339,7 @@ fn the_watch_hears_of_the_phone_its_features_and_its_notifications() {
 #[test]
 fn an_app_that_is_switched_off_sends_nothing() {
     let r = rig(SAVED);
-    assert!(r.engine.wants_notification("chat", 0, None));
+    assert!(r.engine.wants_notification("chat", 0, None, None));
     r.engine.send(Event::Page(Page::Notifications));
     // The system app without an icon is not offered until it posts.
     let view = r.see("the apps", |v| v.apps.len() == 1);
@@ -314,10 +347,10 @@ fn an_app_that_is_switched_off_sends_nothing() {
     r.engine.send(Event::SetApp("chat".into(), false));
     r.see("the switch", |v| !v.apps[0].allowed);
     r.phone.called("refreshNotifications");
-    assert!(!r.engine.wants_notification("chat", 0, None));
+    assert!(!r.engine.wants_notification("chat", 0, None, None));
     r.engine.send(Event::Set(Switch::Notifications, false));
     r.see("the switch of all", |v| !v.notifications.enabled);
-    assert!(!r.engine.wants_notification("other", 0, None));
+    assert!(!r.engine.wants_notification("other", 0, None, None));
 }
 
 #[test]
@@ -498,6 +531,419 @@ fn seven_taps_open_the_developer_page_and_wrong_input_is_refused() {
     r.see("the new id", |v| {
         v.developer.identity.node_id == "abcd" && v.developer.error.is_empty()
     });
+}
+
+// ---- alarms
+
+const CLOCK: &str = "com.bnyro.clock";
+/// Every alarm of Clock You posts with the id 5.
+const ALARM_KEY: &str = "0|com.bnyro.clock|5|null";
+
+/// A ringing alarm of Clock You, as the shell reports it: the notification of a foreground service,
+/// with Snooze when the alarm has one, then Dismiss.
+fn alarm(label: &str, time: u32, posted: i64, snooze: bool) -> Value {
+    let mut actions = Vec::new();
+    if snooze {
+        actions.push(json!({"title": {"plain": "Snooze"}}));
+    }
+    actions.push(json!({"title": {"plain": "Dismiss"}}));
+    json!({
+        "package": CLOCK, "id": 5, "key": ALARM_KEY, "postTime": posted, "category": "alarm",
+        "flags": 0x40, "priority": 2, "template": "android.app.Notification$BigTextStyle",
+        "channel": {"id": "alarm_silent", "importance": 4, "vibrates": false, "sound": false},
+        "title": {"plain": format!("{label} alarm at {}:{:02} is ringing", time / 100, time % 100)},
+        "text": {"plain": "Tap to dismiss"}, "bigText": {"plain": "Tap to dismiss"},
+        "actions": actions,
+    })
+}
+
+fn removed() -> String {
+    json!({"package": CLOCK, "id": 5, "key": ALARM_KEY}).to_string()
+}
+
+/// What the watch got about the alarms.
+#[derive(Default, Debug)]
+struct Wire {
+    started: Vec<Value>,
+    stopped: usize,
+    /// The card of the alarm each time it went out (`true`) or went from the watch (`false`).
+    cards: Vec<bool>,
+    card_uri: Option<String>,
+    /// The records under `/c_alarm/`, and what `noti_map` says.
+    records: Vec<(&'static str, Option<bool>)>,
+    /// `install` and `v` of `clockpackage_info`.
+    clock: Option<(bool, i32)>,
+    capabilities: usize,
+}
+
+impl Wire {
+    fn take(&mut self, message: &RootMessage) {
+        if let Some(rpc) = &message.rpc_request {
+            match rpc.path() {
+                alarm::STARTED => self.started.push(serde_json::from_slice(rpc.raw_data()).unwrap()),
+                alarm::STOPPED => self.stopped += 1,
+                _ => {}
+            }
+        }
+        let Some(item) = &message.set_data_item else { return };
+        let uri = item.uri();
+        if uri.contains("/bridger/") {
+            self.card_uri = Some(uri.to_string());
+            self.cards.push(!item.deleted());
+        } else if uri.ends_with("%252Fc_alarm%252Fcapability") {
+            self.capabilities += 1;
+        } else if let Some(name) = uri.strip_prefix("wear://0b1d9e00/c_alarm/") {
+            let bundle = DataBundle::decode(item.data()).unwrap();
+            if name == "noti_map" {
+                let data: Value = serde_json::from_str(bundle.string("noti_data").unwrap()).unwrap();
+                self.records.push(("noti_map", data["noti_map"]["73be8fe4"].as_bool()));
+            } else {
+                self.clock = Some((bundle.boolean("install") == Some(true), bundle.int("v").unwrap_or(-1)));
+                self.records.push(("clockpackage_info", None));
+            }
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.started.len() + self.stopped + self.cards.len() + self.records.len() + self.capabilities
+    }
+
+    fn is_empty(&self) -> bool {
+        self.count() == 0
+    }
+}
+
+/// What the watch gets from now on, until 400 ms pass without a message.
+fn quiet(watch: &FakeWatch) -> Wire {
+    let mut wire = Wire::default();
+    while let Some(message) = watch.try_read(Duration::from_millis(400)) {
+        wire.take(&message);
+    }
+    wire
+}
+
+/// A rig with an alarm that rings and a watch that was told of it.
+fn ringing(label: &str, time: u32, snooze: bool) -> (Rig, FakeWatch, Wire) {
+    let r = rig(SAVED);
+    r.phone
+        .answer("appInfo", json!({"label": "Clock You", "version": "13.0", "versionCode": 26}));
+    r.engine.send(Event::ListenerConnected(
+        json!([alarm(label, time, 1_000, snooze)]).to_string(),
+        vec![],
+    ));
+    let line = format!("Ringing: {label} at {}:{:02}", time / 100, time % 100);
+    let view = r.see("the ring", |v| v.alarms.line == line);
+    assert!(view.alarms.enabled && !view.alarms.attention);
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    let wire = r.until(&watch, |w| w.started.len() == 1 && w.cards == [true] && w.records.len() == 2);
+    (r, watch, wire)
+}
+
+fn dismiss_call() -> String {
+    format!("runAction [Text(\"{ALARM_KEY}\"), Int(1), Text(\"{{}}\")]")
+}
+
+#[test]
+fn an_alarm_rings_on_the_watch_and_its_end_is_heard() {
+    let (r, watch, wire) = ringing("Work", 705, true);
+    let [started] = wire.started.as_slice() else {
+        panic!("{:?}", wire.started)
+    };
+    let item = &started["alarmItem"];
+    assert_eq!(
+        (item["alarmName"].as_str(), item["alarmTime"].as_i64(), item["alertTime"].as_i64()),
+        (Some("Work"), Some(705), Some(1_000))
+    );
+    assert_eq!((item["snz"].as_i64(), started["wearingState"].as_bool()), (Some(1), Some(true)));
+    assert!(
+        wire.card_uri
+            .as_deref()
+            .unwrap()
+            .starts_with("wear://0b1d9e00/bridger/stream_item:0b1d9e00:com.bnyro.clock:5"),
+        "{:?}",
+        wire.card_uri
+    );
+    assert_eq!(wire.cards, [true]);
+    assert_eq!(wire.capabilities, 1);
+    // The records say that Clock You is installed, and that the alarms alert on this watch.
+    assert_eq!(wire.clock, Some((true, 26)));
+    assert_eq!(wire.records, [("clockpackage_info", None), ("noti_map", Some(true))]);
+
+    // The alarm is dismissed on the phone.
+    r.engine.send(Event::NotificationRemoved(removed()));
+    let wire = r.until(&watch, |w| w.stopped == 1 && w.cards == [false]);
+    assert!(wire.started.is_empty());
+    assert!(r.see("the end", |v| v.alarms.line == "On").alarms.enabled);
+    let cancels = (r.phone.count("runAction"), r.phone.count("cancelNotification ["));
+    assert_eq!(cancels, (0, 0), "the phone ended it by itself");
+}
+
+#[test]
+fn the_watch_ends_the_alarm_with_its_dismiss() {
+    let (r, mut watch, _) = ringing("Work", 705, true);
+    watch.rpc(DISMISS, b"", &apps::plugin());
+    r.phone.called(&dismiss_call());
+    // Nothing goes out before the phone says that the alarm ended.
+    r.engine.send(Event::NotificationRemoved(removed()));
+    let wire = r.until(&watch, |w| w.stopped == 1 && w.cards == [false]);
+    assert!(wire.started.is_empty());
+    // The look that comes later finds no alarm to cancel.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        (r.phone.count("cancelNotification ["), r.phone.count("cancelNotificationNow [")),
+        (0, 0)
+    );
+}
+
+#[test]
+fn a_dismiss_from_the_watch_that_changes_nothing_cancels_the_notification() {
+    let (r, mut watch, _) = ringing("Work", 705, true);
+    watch.rpc(DISMISS, b"", &apps::plugin());
+    r.phone.called(&dismiss_call());
+    r.phone.called(&format!("cancelNotificationNow [Text(\"{ALARM_KEY}\")]"));
+    // The alert stays: the alarm may ring still.
+    assert!(quiet(&watch).is_empty());
+    assert_eq!(
+        r.phone.count("cancelNotification [Text"),
+        0,
+        "a cancel could be kept for a listener that is not bound"
+    );
+}
+
+#[test]
+fn a_swipe_on_the_card_dismisses_the_alarm() {
+    let (r, mut watch, wire) = ringing("Work", 705, true);
+    watch.data_item(SetDataItem {
+        uri: wire.card_uri,
+        deleted: Some(true),
+        ..Default::default()
+    });
+    r.phone.called(&dismiss_call());
+    // The watch dropped the card itself: the phone sends no deletion.
+    r.engine.send(Event::NotificationRemoved(removed()));
+    r.until(&watch, |w| w.stopped == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    // A cancel would only hide the notification.
+    assert_eq!(r.phone.count("cancelNotification ["), 0);
+}
+
+#[test]
+fn the_watch_snoozes_the_alarm_and_the_next_ring_is_a_new_alert() {
+    let (r, mut watch, _) = ringing("Work", 705, true);
+    watch.rpc(SNOOZE, b"", &apps::plugin());
+    r.phone
+        .called(&format!("runAction [Text(\"{ALARM_KEY}\"), Int(0), Text(\"{{}}\")]"));
+    assert!(quiet(&watch).is_empty());
+    // The app ends this ring, then rings again: the same key, another time.
+    r.engine.send(Event::NotificationRemoved(removed()));
+    r.until(&watch, |w| w.stopped == 1 && w.cards == [false]);
+    r.engine
+        .send(Event::NotificationPosted(alarm("Work", 755, 2_000, true).to_string(), vec![]));
+    let wire = r.until(&watch, |w| w.started.len() == 1 && w.cards == [true]);
+    assert_eq!(
+        (
+            wire.started[0]["alarmItem"]["alarmTime"].as_i64(),
+            wire.started[0]["alarmItem"]["alertTime"].as_i64()
+        ),
+        (Some(755), Some(2_000))
+    );
+}
+
+#[test]
+fn an_alarm_without_snooze_is_dismissed_by_its_only_action() {
+    let (r, mut watch, wire) = ringing("Gym", 630, false);
+    assert_eq!(
+        (
+            wire.started[0]["alarmItem"]["alarmName"].as_str(),
+            wire.started[0]["alarmItem"]["snz"].as_i64()
+        ),
+        (Some("Gym"), Some(0))
+    );
+    watch.rpc(DISMISS, b"", &apps::plugin());
+    r.phone
+        .called(&format!("runAction [Text(\"{ALARM_KEY}\"), Int(0), Text(\"{{}}\")]"));
+    watch.rpc(SNOOZE, b"", &apps::plugin());
+    assert!(quiet(&watch).is_empty());
+    assert_eq!(r.phone.count("runAction"), 0, "the alarm has no snooze");
+}
+
+#[test]
+fn a_repost_of_the_alarm_says_nothing_again() {
+    let (r, watch, _) = ringing("Work", 705, true);
+    // The alert screen of the app shows: the same alarm, posted again without sound.
+    let mut again = alarm("Work", 705, 1_500, true);
+    again["flags"] = json!(0x40 | 0x8);
+    again["group"] = json!("silent");
+    again["groupAlertBehavior"] = json!(1);
+    r.engine.send(Event::NotificationPosted(again.to_string(), vec![]));
+    assert!(quiet(&watch).is_empty());
+    assert_eq!(r.engine.view().alarms.line, "Ringing: Work at 7:05");
+    // Another alarm that reuses the notification is a new ring, and the watch hears of it.
+    r.engine
+        .send(Event::NotificationPosted(alarm("Gym", 630, 1_600, true).to_string(), vec![]));
+    let wire = r.until(&watch, |w| w.started.len() == 1 && w.cards == [true]);
+    assert_eq!(wire.started[0]["alarmItem"]["alarmName"], "Gym");
+    assert_eq!(
+        r.see("the other alarm", |v| v.alarms.line == "Ringing: Gym at 6:30").alarms.line,
+        "Ringing: Gym at 6:30"
+    );
+}
+
+#[test]
+fn the_alarms_go_on_while_the_notifications_are_off() {
+    let (r, watch, _) = ringing("Work", 705, true);
+    r.engine.send(Event::Set(Switch::Notifications, false));
+    let view = r.see("the bridge off", |v| !v.notifications.enabled);
+    assert!(view.alarms.enabled);
+    // The shell lists again: the card of the alarm stays, and nothing else moves.
+    r.engine.send(Event::ListenerConnected(
+        json!([alarm("Work", 705, 1_000, true)]).to_string(),
+        vec![],
+    ));
+    let wire = quiet(&watch);
+    assert!(wire.is_empty(), "the card stays: {wire:?}");
+    assert!(r.engine.wants_notification(CLOCK, 0x40, None, Some("alarm")));
+    assert!(!r.engine.wants_notification("chat", 0, None, None));
+    // The end still reaches the watch, and so does a ring that starts now.
+    r.engine.send(Event::NotificationRemoved(removed()));
+    r.until(&watch, |w| w.stopped == 1 && w.cards == [false]);
+    r.engine
+        .send(Event::NotificationPosted(alarm("Gym", 630, 2_000, true).to_string(), vec![]));
+    r.until(&watch, |w| w.started.len() == 1 && w.cards == [true]);
+}
+
+#[test]
+fn the_switches_change_what_the_watch_gets_while_an_alarm_rings() {
+    let (r, watch, _) = ringing("Work", 705, true);
+    // The stock alert off: the alert ends, the card stays.
+    r.engine.send(Event::Set(Switch::AlarmAlert, false));
+    let wire = r.until(&watch, |w| w.stopped == 1);
+    assert!(wire.cards.is_empty() && wire.started.is_empty());
+    // On again: the watch hears of the ring again.
+    r.engine.send(Event::Set(Switch::AlarmAlert, true));
+    r.until(&watch, |w| w.started.len() == 1);
+    // The card off: it goes from the watch, the alert stays.
+    r.engine.send(Event::Set(Switch::AlarmCard, false));
+    let wire = r.until(&watch, |w| w.cards == [false]);
+    assert_eq!(wire.stopped, 0);
+    r.engine.send(Event::Set(Switch::AlarmCard, true));
+    r.until(&watch, |w| w.cards == [true]);
+
+    // Alarms off: the alert ends, the card goes, and the watch hears that nothing alerts on it.
+    let listings = r.phone.count("refreshNotifications");
+    r.engine.send(Event::Set(Switch::Alarms, false));
+    let wire = r.until(&watch, |w| {
+        w.stopped == 1 && w.cards == [false] && w.records == [("noti_map", Some(false))]
+    });
+    assert!(wire.capabilities == 0 && wire.started.is_empty());
+    assert_eq!(
+        r.phone.count("refreshNotifications"),
+        listings,
+        "the shell has nothing to list again"
+    );
+    assert!(!r.see("the alarms off", |v| v.alarms.line == "Off").alarms.enabled);
+
+    // Alarms on: the capability and the two records, then the shell lists, which brings the alarm.
+    r.engine.send(Event::Set(Switch::Alarms, true));
+    let wire = r.until(&watch, |w| w.capabilities == 1 && w.records.len() == 2);
+    assert_eq!(wire.records, [("clockpackage_info", None), ("noti_map", Some(true))]);
+    assert_eq!(wire.clock, Some((true, 26)));
+    r.phone.called("refreshNotifications");
+    r.engine.send(Event::ListenerConnected(
+        json!([alarm("Work", 705, 1_000, true)]).to_string(),
+        vec![],
+    ));
+    r.until(&watch, |w| w.started.len() == 1 && w.cards == [true]);
+    assert_eq!(
+        r.see("the alarm again", |v| v.alarms.line == "Ringing: Work at 7:05").alarms.line,
+        "Ringing: Work at 7:05"
+    );
+    assert!(quiet(&watch).is_empty());
+}
+
+#[test]
+fn an_alert_that_waits_for_a_link_goes_out_on_the_next_one() {
+    let r = rig(SAVED);
+    // The alarm rings before the watch is connected.
+    r.engine.send(Event::ListenerConnected(
+        json!([alarm("Work", 705, 1_000, true)]).to_string(),
+        vec![],
+    ));
+    r.see("the ring", |v| v.alarms.line == "Ringing: Work at 7:05");
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    let wire = r.until(&watch, |w| w.started.len() == 1 && w.cards == [true] && w.records.len() == 2);
+    assert_eq!(wire.records, [("clockpackage_info", None), ("noti_map", Some(true))]);
+
+    // The link drops, and the alarm ends before the watch is back.
+    watch.close();
+    r.see("the lost link", |v| v.watch.link != LinkView::Connected);
+    r.engine.send(Event::NotificationRemoved(removed()));
+    r.see("the end", |v| v.alarms.line == "On");
+    let mut next = r.phone.watch();
+    next.handshake();
+    let wire = r.until(&next, |w| w.stopped == 1 && w.cards == [false] && w.records.len() == 2);
+    assert!(wire.started.is_empty(), "{wire:?}");
+}
+
+#[test]
+fn a_ring_that_goes_on_through_a_dropped_link_is_told_again_on_the_next_one() {
+    let (r, watch, _) = ringing("Work", 705, true);
+    watch.close();
+    r.see("the lost link", |v| v.watch.link != LinkView::Connected);
+    let mut next = r.phone.watch();
+    next.handshake();
+    // The records again, and the alert of the ring that goes on. The card comes again like any
+    // notification: the watch said it has nothing of this phone.
+    let wire = r.until(&next, |w| w.started.len() == 1 && w.records.len() == 2);
+    assert_eq!(wire.stopped, 0);
+    assert_eq!(wire.started[0]["alarmItem"]["alarmName"], "Work");
+}
+
+#[test]
+fn a_restart_after_the_alert_sends_stopped_once_the_listener_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = FakePhone::new();
+    // OpenBridge was killed after `started` went out.
+    {
+        let r = start_in(phone.clone(), dir.path(), SAVED);
+        let mut watch = r.phone.watch();
+        watch.handshake();
+        r.engine.send(Event::ListenerConnected(
+            json!([alarm("Work", 705, 1_000, true)]).to_string(),
+            vec![],
+        ));
+        r.until(&watch, |w| w.started.len() == 1);
+    }
+    let r = start_in(phone, dir.path(), SAVED);
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    let wire = quiet(&watch);
+    assert_eq!((wire.started.len(), wire.stopped), (0, 0), "nobody knows what rings: {wire:?}");
+    assert_eq!(wire.records.len(), 2);
+    // The alarm ended while OpenBridge was away.
+    r.engine.send(Event::ListenerConnected("[]".into(), vec![]));
+    let wire = r.until(&watch, |w| w.stopped == 1);
+    assert!(wire.started.is_empty());
+    assert_eq!(r.engine.view().alarms.line, "On");
+}
+
+#[test]
+fn the_alarms_need_notification_access() {
+    let phone = FakePhone::new();
+    phone.answer(
+        "permissions",
+        json!({"nearby": true, "scan": true, "postNotifications": true, "notificationAccess": false, "bluetoothOn": true}),
+    );
+    let r = start(phone, SAVED);
+    let view = r.see("the access", |v| v.alarms.attention);
+    assert_eq!(
+        (view.alarms.enabled, view.alarms.line.as_str()),
+        (true, "Needs notification access")
+    );
+    r.engine.send(Event::ListenerConnected("[]".into(), vec![]));
+    assert_eq!(r.see("the access given", |v| !v.alarms.attention).alarms.line, "On");
 }
 
 /// The watch's side of a whole phone transfer.

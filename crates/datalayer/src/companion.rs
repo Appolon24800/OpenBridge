@@ -63,6 +63,18 @@ impl Profile {
         }
     }
 
+    /// What makes this phone the one whose alarms alert on the watch. It goes with the code that tells
+    /// the watch. Record: docs/samsung/alarm-bridge.md.
+    pub fn alarm() -> Self {
+        Self {
+            capabilities: vec![Capability {
+                app: apps::plugin(),
+                name: crate::alarm::CAPABILITY.into(),
+            }],
+            trust: Vec::new(),
+        }
+    }
+
     /// What makes this phone the phone of the watch's Samsung Health. It goes with the code that answers
     /// what the watch then sends. Record: docs/health/samsung-health-sync.md.
     pub fn health() -> Self {
@@ -262,6 +274,26 @@ impl CompanionAdvertiser {
         }
     }
 
+    /// Publishes one capability now, on `conn`: for a feature that was switched on while the watch is
+    /// connected. Nothing goes out on a closed link.
+    pub fn advertise(&self, conn: &Conn, capability: &Capability) {
+        if !conn.is_open() {
+            return;
+        }
+        let node = conn.local_node_id();
+        let seq = (self.seq_ids)(&node, conn.advertised_seq_id(&node));
+        if conn
+            .send_data_item(capability_record(&node, capability, seq, (self.clock)()))
+            .is_ok()
+        {
+            self.info(&format!(
+                "capability {} as {} (seq {seq})",
+                capability.name,
+                capability.app.package_name()
+            ));
+        }
+    }
+
     fn info(&self, record: &str) {
         (self.log)(LogLevel::Info, &format!("Companion record published: {record}"));
     }
@@ -436,6 +468,55 @@ mod tests {
         let second = FakeConnection::new();
         *second.advertised.lock().unwrap() = 44;
         assert_eq!(ids(publish(&advertiser, &second)), [45, 46, 47, 48]);
+    }
+
+    #[test]
+    fn the_alarms_add_their_capability_to_the_companion_records() {
+        let advertiser = plain(seq_ids(Arc::new(MemoryStore::default())), Profile::alarm, log().0);
+        let items = publish(&advertiser, &FakeConnection::new());
+        assert_eq!(items.iter().map(|i| i.seq_id()).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+        assert_eq!(
+            items[3].uri(),
+            "wear://a1b2c3d4/capabilities/com.samsung.wearable.watch6plugin/9ca5170f381919dfe0446fcdab18b19a143b3163/%252Fc_alarm%252Fcapability"
+        );
+        assert_eq!(items[3].data(), b"s");
+        // Without the alarm feature: the trust record is that of the plugin alone.
+        assert_eq!(
+            trust_lines(&items[4]),
+            ["com.samsung.wearable.watch6plugin trusts com.samsung.android.wcs.extension"]
+        );
+    }
+
+    #[test]
+    fn one_capability_goes_out_on_the_current_connection() {
+        let (log, lines) = log();
+        let advertiser = plain(seq_ids(Arc::new(MemoryStore::default())), Profile::default, log);
+        let conn = FakeConnection::new();
+        *conn.advertised.lock().unwrap() = 40;
+        let capability = Capability {
+            app: apps::plugin(),
+            name: crate::alarm::CAPABILITY.into(),
+        };
+        advertiser.advertise(&conn.conn(), &capability);
+        advertiser.advertise(&conn.conn(), &capability);
+        let items = conn.items();
+        assert_eq!(
+            items.iter().map(|i| i.seq_id()).collect::<Vec<_>>(),
+            [41, 42],
+            "above what the watch holds, once a call"
+        );
+        assert!(items[1].uri().ends_with("%252Fc_alarm%252Fcapability"));
+        assert_eq!(
+            lines.lock().unwrap()[..],
+            [
+                "Companion record published: capability /c_alarm/capability as com.samsung.wearable.watch6plugin (seq 41)",
+                "Companion record published: capability /c_alarm/capability as com.samsung.wearable.watch6plugin (seq 42)",
+            ]
+        );
+        let closed = FakeConnection::new();
+        closed.close();
+        advertiser.advertise(&closed.conn(), &capability);
+        assert!(closed.items().is_empty());
     }
 
     #[test]

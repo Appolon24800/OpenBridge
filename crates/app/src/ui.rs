@@ -238,6 +238,7 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
     app.on_open_bluetooth_settings(|| engine.phone().act("openBluetoothSettings", &[]));
     app.on_open_health_settings(|| engine.phone().act("openHealthSettings", &[]));
     on!(on_set_notifications, |on| Event::Set(Switch::Notifications, on));
+    on!(on_set_alarms, |on| Event::Set(Switch::Alarms, on));
     on!(on_set_app, |package, on| Event::SetApp(package.into(), on));
     on!(on_set_media, |on| Event::Set(Switch::Media, on));
     app.on_media_command(|command| {
@@ -298,6 +299,8 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
     on!(on_set_plugin_handshake, |on| Event::Set(Switch::PluginHandshake, on));
     on!(on_save_phone_name, |name| Event::SavePhoneName(name.into()));
     on!(on_set_frame_log, |on| Event::Set(Switch::FrameLog, on));
+    on!(on_set_alarm_alert, |on| Event::Set(Switch::AlarmAlert, on));
+    on!(on_set_alarm_notification, |on| Event::Set(Switch::AlarmCard, on));
     on!(on_clear_log, || Event::ClearLog);
     on!(on_scan, |on| Event::Scan(on));
     on!(on_set_scan_all, |all| Event::ScanAll(all));
@@ -351,6 +354,7 @@ fn show(window: &AppWindow, new: Arc<View>) {
     part!(scanned, set_scanned, devices);
     part!(scan_all, set_scan_all, |b: &bool| *b);
     part!(notifications, set_notifications, service);
+    part!(alarms, set_alarms, service);
     part!(apps_loading, set_apps_loading, |b: &bool| *b);
     part!(media, set_media, service);
     part!(internet, set_internet, service);
@@ -488,6 +492,8 @@ fn developer(d: &DeveloperView) -> Developer {
         },
         companion_identity: d.companion_identity,
         plugin_handshake: d.plugin_handshake,
+        alarm_alert: d.alarm_alert,
+        alarm_card: d.alarm_card,
         phone_name: (&d.phone_name).into(),
         frame_log: d.frame_log,
         dump_file: (&d.dump_file).into(),

@@ -78,6 +78,8 @@ pub struct DeveloperView {
     pub handshake: HandshakeText,
     pub companion_identity: bool,
     pub plugin_handshake: bool,
+    pub alarm_alert: bool,
+    pub alarm_card: bool,
     pub phone_name: String,
     pub frame_log: bool,
     pub dump_file: String,
@@ -102,6 +104,7 @@ pub struct View {
     pub scanned: Vec<DeviceView>,
     pub scan_all: bool,
     pub notifications: ServiceView,
+    pub alarms: ServiceView,
     pub apps_loading: bool,
     pub apps: Arc<Vec<AppView>>,
     /// PNG images by package.

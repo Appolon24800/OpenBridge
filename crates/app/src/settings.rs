@@ -16,6 +16,7 @@ pub const APP: &str = "openbridge";
 pub const NODE: &str = "cw_node";
 pub const SEQUENCES: &str = "openbridge_seq";
 pub const NOTIFICATIONS: &str = "openbridge_bridger";
+pub const ALARMS: &str = "openbridge_alarms";
 
 pub struct Settings {
     db: Mutex<Connection>,

@@ -41,6 +41,12 @@ fn controls_and_contrast() {
     let log = note(&calls);
     app.on_open(move |s| log(format!("open {s:?}")));
     let log = note(&calls);
+    app.on_set_alarms(move |on| log(format!("alarms {on}")));
+    let log = note(&calls);
+    app.on_set_alarm_alert(move |on| log(format!("alert {on}")));
+    let log = note(&calls);
+    app.on_set_alarm_notification(move |on| log(format!("card {on}")));
+    let log = note(&calls);
     app.on_set_media(move |on| log(format!("media {on}")));
     let log = note(&calls);
     app.on_disconnect(move || log("disconnect".into()));
@@ -66,16 +72,33 @@ fn controls_and_contrast() {
     };
 
     show(&p, Screen::Watch);
-    // The row opens, the switch toggles.
-    press(150.0, 562.0);
-    press(370.0, 562.0);
+    // A feature without a page is a switch as a whole: the row turns it off, the switch on again.
+    press(150.0, 578.0);
+    // What the engine answers.
+    app.set_alarms(service(false, "Off"));
+    p.advance(64);
+    press(370.0, 578.0);
+    // The row opens, only the switch toggles.
+    press(150.0, 642.0);
+    press(370.0, 642.0);
     press(206.0, 398.0);
     // The end of the page is under the window.
     wheel(&p, 1000.0);
     p.advance(300);
     press(150.0, 797.0);
     press(206.0, 860.0);
-    assert_eq!(took(), ["open Media", "media false", "disconnect", "log", "version"]);
+    assert_eq!(
+        took(),
+        [
+            "alarms false",
+            "alarms true",
+            "open Media",
+            "media false",
+            "disconnect",
+            "log",
+            "version"
+        ]
+    );
 
     show(&p, Screen::Notifications);
     press(28.0, 64.0);
@@ -107,6 +130,15 @@ fn controls_and_contrast() {
         y += 30.0;
     }
     assert!(took()[0].contains('9'));
+
+    // The two ways of an alarm to the watch have a switch each.
+    show(&p, Screen::Watch);
+    show(&p, Screen::Developer);
+    wheel(&p, 760.0);
+    p.advance(300);
+    press(370.0, 698.0);
+    press(150.0, 755.0);
+    assert_eq!(took(), ["alert false", "card false"]);
 
     // Nothing under a dialog reacts, and Escape closes the dialog before the page.
     show(&p, Screen::Health);

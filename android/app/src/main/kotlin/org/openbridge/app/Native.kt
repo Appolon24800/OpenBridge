@@ -23,7 +23,7 @@ object Native {
     external fun back(): Boolean
     external fun framesDrawn(): Boolean
 
-    external fun wantsNotification(packageName: String, flags: Int, template: String?): Boolean
+    external fun wantsNotification(packageName: String, flags: Int, template: String?, category: String?): Boolean
     external fun listenerConnected(notifications: String, images: Array<ByteArray>)
     external fun listenerGone()
     external fun notificationPosted(notification: String, images: Array<ByteArray>)

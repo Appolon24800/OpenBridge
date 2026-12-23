@@ -8,7 +8,7 @@ foreground service.
 | Part | Content |
 | --- | --- |
 | `crates/transport` | Frames, message pieces, the connection, channels, and the session that reconnects |
-| `crates/datalayer` | Companion records, opening messages, notifications, and what the watch says about itself |
+| `crates/datalayer` | Companion records, opening messages, notifications, alarms, and what the watch says about itself |
 | `crates/media` | The two media protocols of the watch, the choice of the session, the volume scale |
 | `crates/health` | The Samsung Health sync, the inbox, the store, and the Health Connect records |
 | `crates/proxy` | Flow15 and the relay |
@@ -17,8 +17,8 @@ foreground service.
 | `android` | The shell |
 
 `crates/transport/src/api.rs` is what the feature crates build on. A feature implements `Listener`. The
-`Router` calls the features in wire order: companion records, opening messages, notifications, the
-two media protocols, health, watch info.
+`Router` calls the features in wire order: companion records, opening messages, alarms, notifications,
+the two media protocols, health, watch info.
 
 ## The calls between Rust and Kotlin
 
@@ -44,7 +44,7 @@ external fun themeChanged()
 external fun back(): Boolean                // false: at the home screen, let the system leave
 external fun framesDrawn(): Boolean
 
-external fun wantsNotification(packageName: String, flags: Int, template: String?): Boolean // before images are drawn
+external fun wantsNotification(packageName: String, flags: Int, template: String?, category: String?): Boolean // before images are drawn
 external fun listenerConnected(notifications: String, images: Array<ByteArray>) // JSON array, all of them
 external fun listenerGone()
 external fun notificationPosted(notification: String, images: Array<ByteArray>)
@@ -99,6 +99,7 @@ fun associate(address: String?); fun associations(): String // [address]
 fun requestNearby(); fun requestPostNotifications(); fun openNotificationAccess(); fun openBluetoothSettings()
 
 fun cancelNotification(key: String)
+fun cancelNotificationNow(key: String) // at once: the notification of a ringing alarm
 fun refreshNotifications()  // Kotlin answers with Native.listenerConnected when a listener is bound
 fun runAction(path: String, action: Int, inputs: String): Boolean // action -1: the content intent; inputs {resultKey: text}
 fun forgetActions(paths: String) // keep only these: [path]
@@ -108,7 +109,7 @@ fun mediaSessions(): String // see below
 fun audio(): String         // {volume, max, muted, dndBlocksMedia, outputs:[{id,type,address,name}]}
 fun mediaCommand(token: Long, command: String, value: String?): Boolean
 fun setVolume(volume: Int); fun adjustVolume(direction: Int) // -1, 1; 100 mute; -100 unmute
-fun appInfo(packageName: String): String // {label, version}
+fun appInfo(packageName: String): String // {label, version, versionCode: long|null}
 fun appIcon(packageName: String, pixels: Int, format: String): ByteArray? // "png" or "webp"
 fun installedApps(): String // [{package, label, launcher}]
 
@@ -120,7 +121,7 @@ fun requestHealthPermissions(); fun openHealthSettings()
 ```
 
 A notification: `{package, id, tag, key, path, postTime, userId, workProfile, flags, template, groupKey, group,
-category, color, priority, groupAlertBehavior, when, vibrate:[long]|null, channel:{importance, vibrates,
+category, color, priority, groupAlertBehavior, when, vibrate:[long]|null, channel:{id, importance, vibrates,
 sound:bool, vibration:[long]|null}|null, title, text, subText, bigText, summary, lines:[text],
 conversationTitle, isGroupConversation, showWhen, chronometer, chronometerDown, progress, progressMax,
 progressIndeterminate, contentIntent:bool, actions:[{title, intent:bool, allowGeneratedReplies,

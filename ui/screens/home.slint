@@ -69,22 +69,42 @@ component WatchGlyph inherits Rectangle {
     }
 }
 
-// The row opens the page, only the switch toggles.
+// The text of a feature row: its icon, its name and the line under it.
+component FeatureLine inherits ListRow {
+    in property <Service> service;
+    line: root.service.line;
+    line-ink: root.service.attention ? Palette.error : Palette.on-surface-variant;
+    wrap-line: root.service.attention;
+    horizontal-stretch: 1;
+}
+
+// The row opens the page, only the switch toggles. A feature without a page (`toggles`) is a switch
+// as a whole: the row turns it on and off too. Its role is set on a branch of its own, since the role
+// of an element has to be a constant.
 component FeatureRow inherits HorizontalLayout {
     in property <image> glyph;
     in property <string> title;
     in property <Service> service;
+    in property <bool> toggles: false;
     callback opened();
     callback toggled(bool);
     padding-right: Spacing.s;
     spacing: Spacing.m;
-    ListRow {
+    // The line may be the name of an alarm: it wraps rather than lose its time.
+    if root.toggles: FeatureLine {
+        accessible-role: switch;
+        accessible-checkable: true;
+        accessible-checked: root.service.enabled;
+        wrap-line: true;
         glyph: root.glyph;
         title: root.title;
-        line: root.service.line;
-        line-ink: root.service.attention ? Palette.error : Palette.on-surface-variant;
-        wrap-line: root.service.attention;
-        horizontal-stretch: 1;
+        service: root.service;
+        activated => { root.opened(); }
+    }
+    if !root.toggles: FeatureLine {
+        glyph: root.glyph;
+        title: root.title;
+        service: root.service;
         activated => { root.opened(); }
     }
     VerticalLayout {
@@ -167,6 +187,15 @@ export component HomePage inherits Rectangle {
                     service: App.notifications;
                     opened => { App.open(Screen.notifications); }
                     toggled(on) => { App.set-notifications(on); }
+                }
+                // No page of its own: the row is the switch. Its two ways to the watch are on the Developer page.
+                FeatureRow {
+                    glyph: @image-url("../icons/alarm.svg");
+                    title: "Alarms";
+                    service: App.alarms;
+                    toggles: true;
+                    opened => { App.set-alarms(!App.alarms.enabled); }
+                    toggled(on) => { App.set-alarms(on); }
                 }
                 FeatureRow {
                     glyph: @image-url("../icons/music.svg");

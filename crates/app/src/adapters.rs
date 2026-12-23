@@ -2,8 +2,10 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+use openbridge_datalayer::alarm::Alarms;
+use openbridge_datalayer::alarm::{Executor, Host as AlarmHost};
 use openbridge_datalayer::notifications::Host as NotificationHost;
 use openbridge_health::{Provider, ProviderStatus, Record};
 use openbridge_media::player::from_json;
@@ -116,18 +118,55 @@ impl LinkFactory for WatchLink {
     }
 }
 
-pub struct Notifications(pub Phone);
+/// What the notification bridge asks of the phone. A ringing alarm is left to the alarms: a swipe on
+/// its card dismisses the alarm, and a cancel would only hide the notification.
+pub struct Notifications {
+    phone: Phone,
+    alarms: OnceLock<Weak<Alarms>>,
+}
+
+impl Notifications {
+    pub fn new(phone: Phone) -> Self {
+        Self {
+            phone,
+            alarms: OnceLock::new(),
+        }
+    }
+
+    /// The alarms, once they exist. They hold the publisher, which holds this, so the link is weak.
+    pub fn follow(&self, alarms: &Arc<Alarms>) {
+        let _ = self.alarms.set(Arc::downgrade(alarms));
+    }
+}
 
 impl NotificationHost for Notifications {
     fn dismiss(&self, key: &str) {
-        self.0.act("cancelNotification", &[Arg::Text(key)]);
+        if let Some(alarms) = self.alarms.get().and_then(Weak::upgrade).filter(|alarms| alarms.holds(key)) {
+            // The Dismiss action runs on the worker of the notifications, which owns the rings.
+            let job = alarms.clone();
+            return alarms.queue(move || job.dismiss("the card"));
+        }
+        self.phone.act("cancelNotification", &[Arg::Text(key)]);
     }
     fn run_action(&self, key: &str, index: i32, inputs: &[(String, String)]) -> bool {
         let inputs: serde_json::Map<String, Value> = inputs.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        self.0.ask(
+        self.phone.ask(
             "runAction",
             &[Arg::Text(key), Arg::Int(index), Arg::Text(&Value::Object(inputs).to_string())],
         )
+    }
+}
+
+/// What the alarms ask of the phone. Called on the worker of the notifications, one call at a time.
+pub struct AlarmPhone(pub Phone);
+
+impl AlarmHost for AlarmPhone {
+    fn run_action(&self, key: &str, index: i32) -> bool {
+        self.0.ask("runAction", &[Arg::Text(key), Arg::Int(index), Arg::Text("{}")])
+    }
+    /// Now, and never kept for a listener that is not bound: the next alarm of the app has the same key.
+    fn cancel(&self, key: &str) {
+        self.0.act("cancelNotificationNow", &[Arg::Text(key)])
     }
 }
 
@@ -246,5 +285,12 @@ impl Worker {
     }
     pub fn run(&self, job: impl FnOnce() + Send + 'static) {
         let _ = self.0.lock().unwrap().send(Box::new(job));
+    }
+}
+
+/// The worker of the notifications owns the rings of the alarms (docs/samsung/alarm-bridge.md, 10).
+impl Executor for Worker {
+    fn run(&self, job: openbridge_datalayer::alarm::Job) {
+        Worker::run(self, job);
     }
 }

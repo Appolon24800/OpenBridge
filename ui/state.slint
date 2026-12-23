@@ -105,6 +105,8 @@ export struct Developer {
     handshake: Handshake,
     companion-identity: bool,
     plugin-handshake: bool,
+    alarm-alert: bool,
+    alarm-card: bool,
     phone-name: string,
     frame-log: bool,
     dump-file: string,
@@ -129,6 +131,7 @@ export global App {
     in property <[DeviceRow]> bonded;
 
     in property <Service> notifications;
+    in property <Service> alarms;
     in property <bool> apps-loading;
     in property <[AppRow]> apps;
     in-out property <string> app-filter;
@@ -175,6 +178,7 @@ export global App {
     callback open-bluetooth-settings();
 
     callback set-notifications(bool);
+    callback set-alarms(bool);
     callback set-app(string, bool);
     callback filter-apps(string);
     callback set-media(bool);
@@ -197,6 +201,8 @@ export global App {
     callback set-plugin-handshake(bool);
     callback save-phone-name(string);
     callback set-frame-log(bool);
+    callback set-alarm-alert(bool);
+    callback set-alarm-notification(bool);
     callback clear-log();
     callback scan(bool);
     callback set-scan-all(bool);

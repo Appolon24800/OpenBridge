@@ -16,4 +16,4 @@ pub use paths::{decode, encode, item_path, parse_path, path_of_uri, percent_deco
 pub use payload::{action_result, assets, item_payload, parse_action, ActionRequest};
 pub use publisher::{ActionTarget, Host, Item, Publisher, Targets, RESULT_PATH, RPC_PATH};
 pub use rules::AppRules;
-pub use source::{dominant_color, item, parse, parse_all, wanted, AppName, Notification, Source};
+pub use source::{alarm_item, dominant_color, item, parse, parse_all, wanted, AppName, Notification, Source};

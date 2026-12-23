@@ -12,6 +12,8 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use openbridge_datalayer::alarm::rule;
+use openbridge_datalayer::alarm::{Alarms, Bridge, Change, Config};
 use openbridge_datalayer::companion::{CompanionAdvertiser, Profile};
 use openbridge_datalayer::notifications::{wanted, AppRules, Publisher, Source};
 use openbridge_datalayer::opening::{
@@ -28,7 +30,7 @@ use openbridge_transport::{
     Router, RpcSequence, SeqIdStore, Session, SessionConfig, SessionState,
 };
 
-use crate::adapters::{HealthConnect, Notifications, Players, WatchLink, Worker, GETTING_READY};
+use crate::adapters::{AlarmPhone, HealthConnect, Notifications, Players, WatchLink, Worker, GETTING_READY};
 use crate::advert::Transfer;
 use crate::applog::{now_ms, AppLog};
 use crate::developer::{load_handshake, save_handshake, HandshakeText, IdentityText};
@@ -37,7 +39,7 @@ use crate::diagnostics::{self, Logged};
 use crate::internet::Internet;
 use crate::link::{Link, Service, Session as SessionPhase, Step};
 use crate::platform::{Arg, Bonded, InstalledApp, Permissions, Phone, PhoneInfo, Platform, PlatformError};
-use crate::settings::{Settings, APP, NODE, NOTIFICATIONS, SEQUENCES};
+use crate::settings::{Settings, ALARMS, APP, NODE, NOTIFICATIONS, SEQUENCES};
 use crate::view::*;
 use crate::{text, transfer};
 
@@ -59,6 +61,9 @@ const SILENCES: u32 = 2;
 const LOOK_AGAIN: Duration = Duration::from_secs(120);
 const PAIR_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 const NEAR_AGAIN: Duration = Duration::from_secs(30);
+/// After the Dismiss action of an alarm ran for the watch. The alarm rings still, so its notification
+/// is cancelled (docs/samsung/alarm-bridge.md, section 10).
+const ALARM_FALLBACK: Duration = Duration::from_millis(if cfg!(test) { 150 } else { 1_500 });
 const KEEP_DUMPS: usize = 30;
 const UNLOCK_TAPS: u32 = 7;
 
@@ -72,6 +77,11 @@ pub enum Switch {
     CompanionIdentity,
     PluginHandshake,
     FrameLog,
+    Alarms,
+    /// Developer: the stock alert of the watch's Clock.
+    AlarmAlert,
+    /// Developer: the alarm's notification as a card.
+    AlarmCard,
 }
 
 /// The pages whose content costs something to keep up.
@@ -123,6 +133,10 @@ pub enum Event {
     Listening(Option<PlatformError>),
     WatchInfo,
     HealthChanged,
+    /// An alarm started to ring or ended on the phone.
+    AlarmsChanged,
+    /// The Dismiss action of the first alarm ran, asked by the watch.
+    AlarmDismiss,
     Playing(Vec<Player>, Audio),
     Apps(Vec<InstalledApp>),
     Icons(Vec<(String, Vec<u8>)>),
@@ -174,6 +188,7 @@ enum Timer {
     SetupComplete,
     Returned,
     PairAgain,
+    AlarmDismiss,
 }
 
 /// The switches, read by the features on their own threads.
@@ -182,7 +197,7 @@ struct Switches {
     on: HashMap<&'static str, AtomicBool>,
 }
 
-const ALL_SWITCHES: [Switch; 8] = {
+const ALL_SWITCHES: [Switch; 11] = {
     use Switch::*;
     [
         Notifications,
@@ -193,6 +208,9 @@ const ALL_SWITCHES: [Switch; 8] = {
         CompanionIdentity,
         PluginHandshake,
         FrameLog,
+        Alarms,
+        AlarmAlert,
+        AlarmCard,
     ]
 };
 
@@ -207,6 +225,9 @@ fn switch_key(switch: Switch) -> (&'static str, bool) {
         Switch::PluginHandshake => ("plugin_handshake", true),
         // Off: it decodes every frame and writes private data to disk.
         Switch::FrameLog => ("frame_log", false),
+        Switch::Alarms => ("alarms_enabled", true),
+        Switch::AlarmAlert => ("alarm_alert", true),
+        Switch::AlarmCard => ("alarm_notification", true),
     }
 }
 
@@ -324,11 +345,14 @@ impl Engine {
 
     /// Android asks before it draws the images of a notification.
     /// Every app that posts is remembered here, because one that is refused is not reported again.
-    pub fn wants_notification(&self, package: &str, flags: i32, template: Option<&str>) -> bool {
+    /// The notification of a ringing alarm is read while Alarms is on, whatever the switch of the
+    /// bridge says: the worker applies the rule of the alarms.
+    pub fn wants_notification(&self, package: &str, flags: i32, template: Option<&str>, category: Option<&str>) -> bool {
         if package != self.own_package {
             self.rules.note_seen([package]);
         }
-        self.switches.get(Switch::Notifications) && wanted(package, flags, template, &self.own_package, &self.rules)
+        let bridged = self.switches.get(Switch::Notifications) && wanted(package, flags, template, &self.own_package, &self.rules);
+        bridged || (self.switches.get(Switch::Alarms) && rule::gate(package, &self.own_package, category, template))
     }
 }
 
@@ -358,6 +382,8 @@ struct Core {
     session: Arc<Session>,
     publisher: Arc<Publisher>,
     source: Arc<Source>,
+    alarms: Arc<Alarms>,
+    bridge: Arc<Bridge>,
     media: Arc<Media>,
     health: Arc<HealthSync>,
     importer: Arc<Importer>,
@@ -477,17 +503,63 @@ impl Core {
             Arc::new(move |node, floor| sequence.next(node, floor))
         };
 
+        let notify = Worker::new("notifications");
+        let host = Arc::new(Notifications::new(phone.clone()));
         let publisher = Publisher::new(
-            Arc::new(Notifications(phone.clone())),
+            host.clone(),
             node.clone(),
             next_id.clone(),
             settings.group(NOTIFICATIONS),
             clock.clone(),
             say.clone(),
         );
+        // The version of the clock app, read each time the watch is told of it: it may be installed since.
+        let version_of = {
+            let phone = phone.clone();
+            move || {
+                phone
+                    .0
+                    .text("appInfo", &[Arg::Text(rule::clock_app())])
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .and_then(|info| info["versionCode"].as_i64())
+            }
+        };
+        // The alarms and their listener need the session, which needs the listener: they find it here.
+        let slot: Arc<OnceLock<Arc<Session>>> = Arc::default();
+        let connection = {
+            let slot = slot.clone();
+            move || slot.get().and_then(|session| session.connection())
+        };
+        let alarm_events = Mutex::new(events.clone());
+        let alarm_zone = phone.clone();
+        let alarms = Alarms::new(Config {
+            publisher: publisher.clone(),
+            host: Arc::new(AlarmPhone(phone.clone())),
+            executor: Arc::new(notify.clone()),
+            connection: Box::new(connection.clone()),
+            store: settings.group(ALARMS),
+            clock: clock.clone(),
+            offset: Box::new(move || alarm_zone.zone().offset_now / 1000),
+            on: Box::new(on(Switch::Alarms)),
+            alert: Box::new(on(Switch::AlarmAlert)),
+            card: Box::new(on(Switch::AlarmCard)),
+            node: Box::new(node.clone()),
+            log: say.clone(),
+            changed: Box::new(move |change| {
+                let event = match change {
+                    Change::Rings => Event::AlarmsChanged,
+                    Change::Dismiss => Event::AlarmDismiss,
+                };
+                let _ = alarm_events.lock().unwrap().send(event);
+            }),
+        });
+        // A swipe on the card of a ringing alarm dismisses the alarm.
+        host.follow(&alarms);
         let labels = phone.clone();
         let source = Arc::new(Source {
             publisher: publisher.clone(),
+            alarms: alarms.clone(),
             rules: rules.clone(),
             own_package: info.own_package.clone(),
             enabled: Box::new(on(Switch::Notifications)),
@@ -520,12 +592,21 @@ impl Core {
             .unwrap_or_default();
         let observer = WatchObserver::new(saved, clock.clone(), tell(|| Event::WatchInfo));
 
-        let health_on = on(Switch::Health);
+        let (health_on, alarms_on) = (on(Switch::Health), on(Switch::Alarms));
         let advertiser = CompanionAdvertiser::new(
             Profile::plugin(),
-            next_id,
+            next_id.clone(),
             on(Switch::CompanionIdentity),
-            move || if health_on() { Profile::health() } else { Profile::default() },
+            move || {
+                let mut extra = Profile::default();
+                for (on, profile) in [(health_on(), Profile::health()), (alarms_on(), Profile::alarm())] {
+                    if on {
+                        extra.capabilities.extend(profile.capabilities);
+                        extra.trust.extend(profile.trust);
+                    }
+                }
+                extra
+            },
             clock.clone(),
             say.clone(),
         );
@@ -537,15 +618,26 @@ impl Core {
                 move || opening_phone(&phone, &name.lock().unwrap()),
                 move || address.lock().unwrap().clone(),
                 on(Switch::PluginHandshake),
-                clock,
+                clock.clone(),
                 say.clone(),
             )
         };
 
-        // The order on the wire after a handshake.
+        let bridge = Bridge::new(
+            alarms.clone(),
+            advertiser.clone(),
+            next_id.clone(),
+            version_of,
+            connection,
+            clock.clone(),
+            say.clone(),
+        );
+        // The order on the wire after a handshake. The alarm records go out on the reader thread,
+        // before the cards of the notifications, which take their ids from the same counter.
         let router = Router::new(vec![
             advertiser,
             opening,
+            bridge.clone(),
             publisher.clone(),
             media.clone(),
             health.clone(),
@@ -568,6 +660,7 @@ impl Core {
             }),
             log: say,
         }));
+        let _ = slot.set(session.clone());
 
         let frames = log.clone();
         session.add_frame_listener(Arc::new(move |event| {
@@ -608,8 +701,6 @@ impl Core {
             dumps: files.join("sessions"),
             version: info.version,
             session,
-            publisher,
-            source,
             media,
             health,
             importer,
@@ -617,7 +708,11 @@ impl Core {
             identities,
             identity,
             phone_name,
-            notify: Worker::new("notifications"),
+            publisher,
+            source,
+            alarms,
+            bridge,
+            notify,
             media_worker: Worker::new("media"),
             slow: Worker::new("lists"),
             link,
@@ -725,6 +820,10 @@ impl Core {
                 Timer::Toast => self.toast.clear(),
                 Timer::Taps => self.taps = 0,
                 Timer::SetupComplete => self.send_setup_complete(),
+                Timer::AlarmDismiss => {
+                    let alarms = self.alarms.clone();
+                    self.notify.run(move || alarms.fallback());
+                }
                 // Nothing happens when the first request already asks the user.
                 Timer::PairAgain => {
                     if let Some(watch) = self.watch.as_ref().filter(|_| self.paired == Some(false)) {
@@ -802,7 +901,11 @@ impl Core {
                     Err(e) => log.error(&format!("Notifications: {e}")),
                 });
             }
-            Event::ListenerGone => {}
+            Event::ListenerGone => {
+                // What rings is not known any more until the listener is back.
+                let alarms = self.alarms.clone();
+                self.notify.run(move || alarms.listener_gone());
+            }
             Event::NotificationPosted(json, images) => {
                 let (source, log) = (self.source.clone(), self.log.clone());
                 self.notify.run(move || {
@@ -868,6 +971,9 @@ impl Core {
                 }
             }
             Event::HealthChanged => {}
+            // The rings are read for each view; the event wakes the engine.
+            Event::AlarmsChanged => {}
+            Event::AlarmDismiss => self.after(Timer::AlarmDismiss, ALARM_FALLBACK),
             Event::Playing(players, audio) => {
                 self.players = Arc::new(players);
                 self.audio = audio;
@@ -1383,6 +1489,28 @@ impl Core {
             Switch::Health | Switch::HealthWrite => self.importer.refresh(),
             Switch::FrameLog => self.update_frame_log(),
             Switch::Internet | Switch::CompanionIdentity | Switch::PluginHandshake => {}
+            // Both on the worker, in the order of the switches. Off: the rings end first, so `stopped`
+            // goes before `noti_map` false. On: the capability and the records, then the shell lists
+            // the notifications again, which brings the alarms after both.
+            Switch::Alarms => {
+                let (alarms, bridge) = (self.alarms.clone(), self.bridge.clone());
+                self.notify.run(move || {
+                    alarms.switched(on);
+                    bridge.switched(on);
+                });
+                if on {
+                    self.phone.act("refreshNotifications", &[]);
+                }
+            }
+            // Both on the worker, in the order of the rings.
+            Switch::AlarmAlert => {
+                let alarms = self.alarms.clone();
+                self.notify.run(move || alarms.alert_switched());
+            }
+            Switch::AlarmCard => {
+                let alarms = self.alarms.clone();
+                self.notify.run(move || alarms.card_switched());
+            }
         }
     }
 
@@ -1801,6 +1929,7 @@ impl Core {
             scanned: if developer { self.scanned() } else { Vec::new() },
             scan_all: self.scan_all,
             notifications: self.notifications_view(),
+            alarms: self.alarms_view(),
             apps_loading: self.loading_apps && self.installed.is_none(),
             apps,
             icons: self.icons.clone(),
@@ -1896,6 +2025,18 @@ impl Core {
             (.., 0) => "All apps".into(),
             (.., 1) => "All apps but one".into(),
             (.., n) => format!("All apps but {n}"),
+        };
+        ServiceView { enabled, line, attention }
+    }
+
+    fn alarms_view(&self) -> ServiceView {
+        let enabled = self.switches.get(Switch::Alarms);
+        let attention = enabled && !self.permissions.notification_access;
+        let line = match (enabled, attention, self.alarms.ringing()) {
+            (false, ..) => "Off".into(),
+            (_, true, _) => "Needs notification access".into(),
+            (_, _, Some(ringing)) => format!("Ringing: {ringing}"),
+            _ => "On".into(),
         };
         ServiceView { enabled, line, attention }
     }
@@ -2037,6 +2178,8 @@ impl Core {
             handshake: HandshakeText::of(&self.handshake, self.single_attempt),
             companion_identity: self.switches.get(Switch::CompanionIdentity),
             plugin_handshake: self.switches.get(Switch::PluginHandshake),
+            alarm_alert: self.switches.get(Switch::AlarmAlert),
+            alarm_card: self.switches.get(Switch::AlarmCard),
             phone_name: self.phone_name.lock().unwrap().clone(),
             frame_log: self.switches.get(Switch::FrameLog),
             dump_file: file

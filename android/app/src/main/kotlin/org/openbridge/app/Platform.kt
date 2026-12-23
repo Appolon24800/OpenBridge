@@ -74,6 +74,7 @@ object Platform {
     @JvmStatic fun openBluetoothSettings() = WindowRequests.openBluetoothSettings()
 
     @JvmStatic fun cancelNotification(key: String) = Notifications.cancel(key)
+    @JvmStatic fun cancelNotificationNow(key: String) = Notifications.cancelNow(key)
     @JvmStatic fun refreshNotifications() = Notifications.refresh()
 
     @JvmStatic

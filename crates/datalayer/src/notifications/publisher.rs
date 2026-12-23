@@ -40,6 +40,8 @@ pub struct Item {
     /// The images the payload refers to by index.
     pub assets: Vec<Image>,
     pub targets: Targets,
+    /// A ringing alarm. The Alarms switch decides over it, not the switch of the bridge.
+    pub alarm: bool,
 }
 
 /// What a tap on the watch can start on the phone.
@@ -72,6 +74,8 @@ struct Entry {
     seq: i64,
     /// Unknown after a restart, until the notification listener is back.
     item: Option<Item>,
+    /// An alarm, which the switch of the bridge does not touch.
+    alarm: bool,
 }
 
 #[derive(Default)]
@@ -103,14 +107,19 @@ impl State {
                     entry.seq = 0;
                 }
                 entry.deleted = false;
+                entry.alarm = item.alarm;
                 entry.item = Some(item);
             }
-            None => self.entries.push(Entry {
-                path: item.path.clone(),
-                deleted: false,
-                seq: 0,
-                item: Some(item),
-            }),
+            None => {
+                let alarm = item.alarm;
+                self.entries.push(Entry {
+                    path: item.path.clone(),
+                    deleted: false,
+                    seq: 0,
+                    item: Some(item),
+                    alarm,
+                })
+            }
         }
     }
 
@@ -238,11 +247,41 @@ impl Publisher {
         }
     }
 
-    /// Forgets every notification without touching the watch.
+    /// Forgets every notification without touching the watch. The alarms stay: the switch of the bridge
+    /// does not decide over them.
     pub fn clear(&self) {
         let mut state = self.loaded();
-        state.entries.clear();
+        state.entries.retain(|e| e.alarm);
         self.persist(&mut state);
+    }
+
+    /// The alarms that ring now, and only they: an alarm that is not among `items` goes from the watch,
+    /// and nothing else moves. For the switch of the bridge that is off.
+    pub fn alarms_ready(&self, items: Vec<Item>) {
+        let mut state = self.loaded();
+        let live: HashSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
+        let alarms: Vec<String> = state.entries.iter().filter(|e| e.alarm).map(|e| e.path.clone()).collect();
+        state
+            .targets
+            .retain(|path, _| live.contains(path.as_str()) || !alarms.contains(path));
+        for entry in state
+            .entries
+            .iter_mut()
+            .filter(|e| e.alarm && !e.deleted && !live.contains(e.path.as_str()))
+        {
+            remove(entry);
+        }
+        items.into_iter().for_each(|item| state.put(item));
+        drop(state);
+        self.flush();
+    }
+
+    /// Runs `send` while no record of this publisher is on its way out. The alarm module writes records
+    /// with ids of the same counter from another thread, and the watch drops an id lower than the last
+    /// it saw.
+    pub fn in_order(&self, send: impl FnOnce()) {
+        let _sending = lock(&self.sending);
+        send();
     }
 
     /// The state, with the entries of the current node.
@@ -265,7 +304,15 @@ impl Publisher {
             excess -= usize::from(drop);
             !drop
         });
-        let line = |e: &Entry| format!("{}\t{}\t{}", if e.deleted { 'D' } else { 'L' }, e.seq, e.path);
+        let line = |e: &Entry| {
+            format!(
+                "{}\t{}\t{}{}",
+                if e.deleted { 'D' } else { 'L' },
+                e.seq,
+                e.path,
+                if e.alarm { "\tA" } else { "" }
+            )
+        };
         let text = state.entries.iter().map(line).collect::<Vec<_>>().join("\n");
         if let Some(node) = state.loaded_for.as_ref().filter(|_| state.saved.as_ref() != Some(&text)) {
             self.store.put(&record_key(node), Some(&text));
@@ -357,16 +404,28 @@ fn record_key(node: &str) -> String {
     format!("bridger:{node}")
 }
 
+/// `L|D <tab> seq <tab> path [<tab> A]`. The last column marks an alarm; lines of versions before 0.4.5
+/// have none.
 fn parse_line(line: &str) -> Option<Entry> {
     let columns: Vec<_> = line.split('\t').collect();
-    let [kind @ ("L" | "D"), seq, path] = columns[..] else {
-        return None;
+    let [kind @ ("L" | "D"), seq, path, alarm @ ("A" | "")] = columns[..] else {
+        let [kind @ ("L" | "D"), seq, path] = columns[..] else {
+            return None;
+        };
+        return Some(Entry {
+            path: path.into(),
+            deleted: kind == "D",
+            seq: seq.parse().ok()?,
+            item: None,
+            alarm: false,
+        });
     };
     Some(Entry {
         path: path.into(),
         deleted: kind == "D",
         seq: seq.parse().ok()?,
         item: None,
+        alarm: alarm == "A",
     })
 }
 
@@ -595,6 +654,7 @@ mod tests {
             payload,
             assets: vec![],
             targets: Targets::default(),
+            alarm: false,
         }
     }
 
@@ -737,6 +797,85 @@ mod tests {
         phone.publisher.clear();
         assert_eq!(conn.items().len(), 1);
         assert_eq!(store.get(RECORD).as_deref(), Some(""));
+    }
+
+    fn alarm(key: &str) -> Item {
+        Item { alarm: true, ..item(key) }
+    }
+
+    #[test]
+    fn a_record_sent_in_order_takes_its_id_between_two_notifications() {
+        let store = Arc::new(MemoryStore::default());
+        let phone = start(&store);
+        let conn = phone.connect(0);
+        let seq = seq_ids(store);
+        // What the alarm module writes from another thread: an id of the same counter, on the same link.
+        let record = |conn: &Arc<FakeConnection>| {
+            let link = conn.conn();
+            let floor = link.advertised_seq_id(PHONE);
+            let item = crate::alarm::record(PHONE, "/c_alarm/noti_map", Vec::new(), seq(PHONE, floor), 0);
+            link.send_data_item(item).unwrap();
+        };
+        phone.publisher.posted(item("a"));
+        phone.publisher.in_order(|| record(&conn));
+        phone.publisher.posted(item("b"));
+        assert_eq!(seqs(&conn), [1, 2, 3]);
+        assert!(conn.items()[1].uri().ends_with("/c_alarm/noti_map"));
+    }
+
+    #[test]
+    fn forgetting_everything_keeps_the_alarms() {
+        let store = Arc::new(MemoryStore::default());
+        let phone = start(&store);
+        let conn = phone.connect(0);
+        phone.publisher.posted(item("a"));
+        phone.publisher.posted(alarm("alarm"));
+        phone.publisher.clear();
+        assert_eq!(
+            store.get(RECORD),
+            Some(format!("L\t2\t{}\tA", path("alarm"))),
+            "the alarm alone stays, marked"
+        );
+        assert_eq!(conn.items().len(), 2, "nothing is removed on the watch");
+
+        // After a restart it is still an alarm: the switch of the bridge does not touch it, and the
+        // list of the alarms alone takes it from the watch.
+        let phone = start(&store);
+        let conn = phone.connect(2);
+        phone.publisher.clear();
+        assert!(conn.items().is_empty());
+        phone.publisher.alarms_ready(vec![]);
+        let items = conn.items();
+        assert_eq!(
+            (items.len(), items[0].deleted(), items[0].uri()),
+            (1, true, &*format!("wear://{PHONE}{}", path("alarm")))
+        );
+        assert_eq!(store.get(RECORD), Some(format!("D\t3\t{}\tA", path("alarm"))));
+    }
+
+    #[test]
+    fn with_the_bridge_off_the_alarms_alone_follow_the_phone() {
+        let phone = start(&Arc::new(MemoryStore::default()));
+        let conn = phone.connect(0);
+        phone.publisher.posted(item("kept"));
+        phone.publisher.alarms_ready(vec![alarm("alarm")]);
+        assert_eq!(seqs(&conn), [1, 2]);
+        // The same list again sends nothing.
+        phone.publisher.alarms_ready(vec![alarm("alarm")]);
+        assert_eq!(conn.items().len(), 2);
+        // The alarm ended: its card goes, the other notification stays.
+        phone.publisher.alarms_ready(vec![]);
+        let items = conn.items();
+        assert_eq!((items.len(), items[2].deleted()), (3, true));
+        assert!(items[2].uri().ends_with(&path("alarm")));
+        // A normal notification that ended is not the business of this call.
+        phone.publisher.alarms_ready(vec![alarm("alarm")]);
+        assert_eq!(
+            (conn.items().len(), conn.items()[3].deleted()),
+            (4, false),
+            "the card again, and the other one untouched"
+        );
+        assert!(conn.items()[3].uri().ends_with(&path("alarm")));
     }
 
     fn deletion(uri: String) -> SetDataItem {

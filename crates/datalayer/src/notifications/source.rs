@@ -13,6 +13,7 @@ use super::paths::item_path;
 use super::payload::{assets, item_payload};
 use super::publisher::{ActionTarget, Item, Publisher, Targets};
 use super::rules::AppRules;
+use crate::alarm::{rule, Actions, Alarms};
 
 /// What the watch sends back for the content intent, and for an action before its index.
 pub(super) const CONTENT_INTENT_ID: &str = "content";
@@ -83,6 +84,7 @@ pub struct Notification {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 struct Channel {
+    id: String,
     importance: i32,
     vibrates: bool,
     sound: bool,
@@ -196,6 +198,30 @@ impl Notification {
         item_path(node, &self.package, self.id, self.tag.as_deref(), Some(&self.key))
     }
 
+    /// The category Android gives it (`Notification.category`).
+    pub fn category(&self) -> Option<&str> {
+        self.category.as_deref()
+    }
+
+    /// The id of its channel, when the listener could read one.
+    pub fn channel_id(&self) -> Option<&str> {
+        self.channel.as_ref().map(|c| c.id.as_str())
+    }
+
+    /// Its title as plain text, or its HTML when it has spans.
+    pub fn title_text(&self) -> Option<String> {
+        self.title.text().map(|t| t.raw.unwrap_or(t.html))
+    }
+
+    /// Whether an action takes a reply.
+    pub fn takes_text(&self) -> bool {
+        self.actions.iter().any(|a| !a.inputs.is_empty())
+    }
+
+    pub fn action_count(&self) -> usize {
+        self.actions.len()
+    }
+
     fn style(&self, messages: &[Message]) -> Style {
         match self.template.as_deref() {
             _ if !messages.is_empty() => Style::Messaging,
@@ -284,21 +310,58 @@ impl Notification {
 
 /// The item of a notification under this phone's node.
 pub fn item(notification: &Notification, images: &[Image], node: &str, app_name: &str) -> Item {
-    let content = notification.content(images, app_name);
+    build(notification, images, node, app_name, false, notification.post_time)
+}
+
+/// The item of a ringing alarm, as of `first_post`, the first time the phone posted it. The card must
+/// alert on the watch, whatever the clock app asked Android for: Clock You rings on a channel without
+/// sound or vibration, and posts the alarm again as silent when its alert screen shows.
+pub fn alarm_item(notification: &Notification, images: &[Image], node: &str, app_name: &str, first_post: i64) -> Item {
+    build(notification, images, node, app_name, true, first_post)
+}
+
+fn build(notification: &Notification, images: &[Image], node: &str, app_name: &str, alarm: bool, post_time: i64) -> Item {
+    let mut content = notification.content(images, app_name);
+    if alarm {
+        if !notification.show_when {
+            content.when = post_time;
+        }
+        alert_always(&mut content, post_time);
+    }
     Item {
         path: notification.path(node),
-        payload: item_payload(&content, notification.post_time),
+        payload: item_payload(&content, post_time),
         assets: assets(&content),
         targets: notification.targets(),
+        alarm,
     }
+}
+
+/// A ringing alarm as a card: no group and no alert behavior, which the watch mutes for a silent post
+/// (`GroupAlertBehaviorFilter`); no flags, so the card can be swiped away; a vibration, the one of the
+/// watch's own settings, because the pattern of the phone is ignored for a notification that vibrates
+/// (`WatchBridgedItemsController.shouldVibrate`); no sound, since the phone rings. `only_alert_once`
+/// keeps a repost from alerting again.
+fn alert_always(content: &mut Content, first_post: i64) {
+    content.group = None;
+    content.group_alert_behavior = 0;
+    content.only_alert_once = true;
+    content.is_group_summary = false;
+    content.flags = 0;
+    content.vibrate = true;
+    content.vibration.clear();
+    content.sound = false;
+    content.post_time = first_post;
 }
 
 /// Looks up the label of a package.
 pub type AppName = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// Feeds the [`Publisher`] with what the notification listener of the shell reports.
+/// Feeds the [`Publisher`] with what the notification listener of the shell reports, and the
+/// [`Alarms`](crate::alarm::Alarms) with the alarms among them.
 pub struct Source {
     pub publisher: Arc<Publisher>,
+    pub alarms: Arc<Alarms>,
     pub rules: Arc<AppRules>,
     pub own_package: String,
     /// The switch of the whole bridge. While it is off the apps that post are still remembered.
@@ -311,17 +374,33 @@ pub struct Source {
 
 impl Source {
     /// Every notification now on the phone. Returns the keys of those that went to the watch: the shell
-    /// keeps the actions of these only.
+    /// keeps the actions of these only. The rule of each one is the normal rule, or the rule of the
+    /// alarm table, which also counts while the bridge is off.
     pub fn listener_connected(&self, json: &str, images: &[Image]) -> Result<Vec<String>, serde_json::Error> {
         let all = parse_all(json)?;
         self.rules
             .note_seen(all.iter().map(|n| n.package.as_str()).filter(|p| *p != self.own_package));
-        if !(self.enabled)() {
-            return Ok(vec![]);
+        let (mut keys, mut live, mut alarms) = (Vec::new(), Vec::new(), Vec::new());
+        for notification in all {
+            match self.alarm(&notification) {
+                Some(actions) => alarms.push((notification, actions)),
+                None if (self.enabled)() && notification.wanted(&self.own_package, &self.rules) => {
+                    keys.push(notification.key.clone());
+                    live.push(self.item(&notification, images));
+                }
+                None => {}
+            }
         }
-        let live: Vec<_> = all.into_iter().filter(|n| n.wanted(&self.own_package, &self.rules)).collect();
-        self.publisher.listener_ready(live.iter().map(|n| self.item(n, images)).collect());
-        Ok(live.into_iter().map(|n| n.key).collect())
+        let now = self.alarms.listener_connected(alarms, images, &|package| self.name(package));
+        keys.extend(now.keys);
+        if (self.enabled)() {
+            live.extend(now.cards);
+            self.publisher.listener_ready(live);
+        } else {
+            // The bridge is off: what is on the watch stays there, the alarms alone follow the phone.
+            self.publisher.alarms_ready(now.cards);
+        }
+        Ok(keys)
     }
 
     /// A notification was posted or updated. One that is not bridged, or not any more, goes from the watch.
@@ -331,10 +410,14 @@ impl Source {
             return Ok(());
         }
         self.rules.note_seen([notification.package.as_str()]);
-        if !(self.enabled)() {
+        if let Some(actions) = self.alarm(&notification) {
+            self.alarms
+                .posted(&notification, actions, images, &self.name(&notification.package));
             return Ok(());
         }
-        if notification.wanted(&self.own_package, &self.rules) {
+        // One that rang is not an alarm any more.
+        self.alarms.ended(&notification.key);
+        if (self.enabled)() && notification.wanted(&self.own_package, &self.rules) {
             self.publisher.posted(self.item(&notification, images));
         } else {
             self.publisher.removed(&notification.path(&(self.node)()));
@@ -345,16 +428,24 @@ impl Source {
     /// A notification was removed on the phone.
     pub fn removed(&self, json: &str) -> Result<(), serde_json::Error> {
         let notification = parse(json)?;
+        self.alarms.ended(&notification.key);
         if (self.enabled)() {
             self.publisher.removed(&notification.path(&(self.node)()));
         }
         Ok(())
     }
 
+    /// A ringing alarm of a known app, while Alarms is on.
+    fn alarm(&self, notification: &Notification) -> Option<Actions> {
+        self.alarms.is_on().then(|| rule::alarm(notification)).flatten()
+    }
+
     fn item(&self, notification: &Notification, images: &[Image]) -> Item {
-        let package = &notification.package;
-        let app_name = (self.app_name)(package).unwrap_or_else(|| package.clone());
-        item(notification, images, &(self.node)(), &app_name)
+        item(notification, images, &(self.node)(), &self.name(&notification.package))
+    }
+
+    fn name(&self, package: &str) -> String {
+        (self.app_name)(package).unwrap_or_else(|| package.into())
     }
 }
 
@@ -600,8 +691,18 @@ mod tests {
         }
     }
 
+    struct NoAlarmHost;
+
+    impl crate::alarm::Host for NoAlarmHost {
+        fn run_action(&self, _key: &str, _index: i32) -> bool {
+            false
+        }
+        fn cancel(&self, _key: &str) {}
+    }
+
     #[test]
     fn the_reports_of_the_shell_reach_the_watch() {
+        use crate::alarm::{Alarms, Config, Job};
         use crate::testing::{log, seq_ids};
         use openbridge_transport::proto::SyncStart;
         use openbridge_transport::testkit::{FakeConnection, PHONE};
@@ -619,8 +720,24 @@ mod tests {
             Arc::new(|| 1),
             log().0,
         );
+        let alarms = Alarms::new(Config {
+            publisher: publisher.clone(),
+            host: Arc::new(NoAlarmHost),
+            executor: Arc::new(|job: Job| job()),
+            connection: Box::new(|| None),
+            store: store.clone(),
+            clock: Arc::new(|| 1),
+            offset: Box::new(|| 0),
+            on: Box::new(|| true),
+            alert: Box::new(|| true),
+            card: Box::new(|| true),
+            node: Box::new(|| PHONE.into()),
+            log: log().0,
+            changed: Box::new(|_| {}),
+        });
         let source = Source {
             publisher: publisher.clone(),
+            alarms,
             rules: Arc::new(AppRules::new(store)),
             own_package: "org.openbridge".into(),
             enabled: Box::new(move || switch.load(SeqCst)),

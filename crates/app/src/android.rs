@@ -267,9 +267,9 @@ native!(Java_org_openbridge_app_Native_themeChanged(_env) {
 native!(Java_org_openbridge_app_Native_back(_env) -> jboolean { Ok(ui::back()) });
 native!(Java_org_openbridge_app_Native_framesDrawn(_env) -> jboolean { Ok(ui::frames_drawn()) });
 
-native!(Java_org_openbridge_app_Native_wantsNotification(env, package: JString<'l>, flags: jint, template: JString<'l>) -> jboolean {
-    let (package, template) = (text(env, &package)?.unwrap_or_default(), text(env, &template)?);
-    Ok(ENGINE.get().is_some_and(|e| e.wants_notification(&package, flags, template.as_deref())))
+native!(Java_org_openbridge_app_Native_wantsNotification(env, package: JString<'l>, flags: jint, template: JString<'l>, category: JString<'l>) -> jboolean {
+    let (package, template, category) = (text(env, &package)?.unwrap_or_default(), text(env, &template)?, text(env, &category)?);
+    Ok(ENGINE.get().is_some_and(|e| e.wants_notification(&package, flags, template.as_deref(), category.as_deref())))
 });
 native!(Java_org_openbridge_app_Native_listenerConnected(env, list: JString<'l>, pictures: JObjectArray<'l, JByteArray<'l>>) {
     let (list, pictures) = (text(env, &list)?.unwrap_or_default(), images(env, &pictures)?);

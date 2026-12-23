@@ -165,6 +165,18 @@ export component DeveloperPage inherits ScrollPage {
         }
     }
 
+    GroupTitle { text: "Alarms"; }
+    SwitchRow {
+        title: "Stock alarm alert";
+        checked: App.developer.alarm-alert;
+        toggled(on) => { App.set-alarm-alert(on); }
+    }
+    SwitchRow {
+        title: "Alarm as a notification";
+        checked: App.developer.alarm-card;
+        toggled(on) => { App.set-alarm-notification(on); }
+    }
+
     GroupTitle { text: "Handshake"; }
     Inset {
         Pair {

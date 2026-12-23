@@ -12,6 +12,7 @@ internal object Apps {
     fun info(packageName: String): String = jsonObject(
         "label" to label(packageName),
         "version" to runCatching { packages.getPackageInfo(packageName, 0).versionName }.getOrNull(),
+        "versionCode" to runCatching { packages.getPackageInfo(packageName, 0).longVersionCode }.getOrNull(),
     ).toString()
 
     fun label(packageName: String): String? = runCatching {

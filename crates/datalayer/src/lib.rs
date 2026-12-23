@@ -1,9 +1,10 @@
 //! What a companion phone tells the watch, and what the watch tells about itself.
 //!
 //! Each feature is a [`Listener`](openbridge_transport::Listener) of the connection:
-//! [`companion::CompanionAdvertiser`], [`opening::OpeningMessages`], [`notifications::Publisher`] and
-//! [`watchinfo::WatchObserver`], in that order on the wire.
+//! [`companion::CompanionAdvertiser`], [`opening::OpeningMessages`], [`alarm::Bridge`],
+//! [`notifications::Publisher`] and [`watchinfo::WatchObserver`], in that order on the wire.
 
+pub mod alarm;
 pub mod bundle;
 pub mod companion;
 pub mod notifications;

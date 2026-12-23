@@ -156,6 +156,7 @@ internal class NotificationReader(
     }
 
     private fun describe(channel: NotificationChannel): JSONObject = jsonObject(
+        "id" to channel.id,
         "importance" to channel.importance,
         "vibrates" to channel.shouldVibrate(),
         "sound" to (channel.sound != null),

@@ -33,3 +33,4 @@ slint-build = "1.19.1"
 
 [dev-dependencies]
 tempfile = "3"
+prost.workspace = true

@@ -65,6 +65,11 @@ internal object Notifications {
         service?.cancelNotification(key)
     }
 
+    /** At once, and never kept for a listener that is not bound: the next alarm of the app has the same key. */
+    fun cancelNow(key: String) {
+        synchronized(deferred) { listener }?.cancelNotification(key)
+    }
+
     private fun defer(key: String) {
         if (deferred.size >= MAX_DEFERRED) deferred.remove(deferred.first())
         deferred += key
@@ -97,6 +102,7 @@ internal object Notifications {
         sbn.packageName,
         sbn.notification.flags,
         sbn.notification.extras?.getString(Notification.EXTRA_TEMPLATE),
+        sbn.notification.category,
     )
 
     /** Null when the content of the other app cannot be read: it must not stop the listener. */

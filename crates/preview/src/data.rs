@@ -177,6 +177,8 @@ pub fn developer() -> Developer {
         },
         companion_identity: true,
         plugin_handshake: true,
+        alarm_alert: true,
+        alarm_card: true,
         phone_name: "Sample phone".into(),
         frame_log: true,
         dump_file: "session-2026-01-01-120000.csv".into(),

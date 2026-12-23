@@ -56,6 +56,7 @@ fn everyday(preview: &Preview) {
         },
     ]));
     app.set_notifications(service(true, "38 apps"));
+    app.set_alarms(service(true, "On"));
     app.set_media(service(true, "Harbour Lights at Dawn"));
     app.set_internet(service(true, "Ready, 12.4 MB shared"));
     app.set_health(service(true, "Synced 5 minutes ago"));
@@ -211,6 +212,22 @@ const SCENES: &[(&str, Prepare)] = &[
             line: "Allow notification access".into(),
             attention: true,
         });
+        show(p, Screen::Watch);
+    }),
+    ("home-alarms-off", |p| {
+        p.ui.global::<App>().set_alarms(service(false, "Off"));
+        show(p, Screen::Watch);
+    }),
+    ("home-alarms-access", |p| {
+        p.ui.global::<App>().set_alarms(Service {
+            enabled: true,
+            line: "Needs notification access".into(),
+            attention: true,
+        });
+        show(p, Screen::Watch);
+    }),
+    ("home-alarms-ringing", |p| {
+        p.ui.global::<App>().set_alarms(service(true, "Ringing: Work at 7:05"));
         show(p, Screen::Watch);
     }),
     ("home-failed", |p| {
