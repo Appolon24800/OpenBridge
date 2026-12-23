@@ -2989,7 +2989,7 @@ dependencies = [
 
 [[package]]
 name = "openbridge"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "android_logger",
  "base64 0.22.1",
@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "openbridge-datalayer"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "openbridge-transport",
  "prost",
@@ -3024,7 +3024,7 @@ dependencies = [
 
 [[package]]
 name = "openbridge-health"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3037,7 +3037,7 @@ dependencies = [
 
 [[package]]
 name = "openbridge-media"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "openbridge-transport",
@@ -3049,7 +3049,7 @@ dependencies = [
 
 [[package]]
 name = "openbridge-preview"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "fontique",
  "i-slint-core",
@@ -3061,14 +3061,14 @@ dependencies = [
 
 [[package]]
 name = "openbridge-proxy"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "rustix 1.1.7",
 ]
 
 [[package]]
 name = "openbridge-transport"
-version = "0.4.6"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "prost",

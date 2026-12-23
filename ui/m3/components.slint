@@ -1,11 +1,14 @@
 import { Easing, Palette, Type, Shape, Motion, Spacing } from "tokens.slint";
 import { SafeArea } from "../state.slint";
 
-export enum DialogKind { none, transfer, remove-health }
+export enum DialogKind { none, transfer, remove-health, remove-face }
 
 // The dialog over the pages. While one is open, nothing under it reacts.
 export global Overlay {
     in-out property <DialogKind> dialog: DialogKind.none;
+    // The favorite that `remove-face` asks about.
+    in-out property <int> face;
+    in-out property <string> face-name;
     out property <bool> modal: dialog != DialogKind.none;
 }
 

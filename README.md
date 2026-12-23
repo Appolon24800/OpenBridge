@@ -8,6 +8,8 @@ It gives the watch:
 - the phone's notifications, with a switch for each app, replies and actions;
 - control of what the phone plays: the queue, several players, the volume.
 
+On the phone you see the watch's battery, change its face and its settings, and make it ring when it is lost.
+
 It puts the watch's health data into Health Connect, where other apps read it.
 
 It was written for a Galaxy Watch6 Classic with Wear OS 6 and a phone with GrapheneOS. Other watches may work and were not tried. It needs Android 10 or later.

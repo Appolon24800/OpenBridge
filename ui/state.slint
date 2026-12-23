@@ -1,7 +1,7 @@
 // What the interface shows and what it asks for. Rust writes the properties of `App` and answers its
 // callbacks (crates/app/src/ui.rs); the screens only read and call. Every text comes ready to show.
 
-export enum Screen { watch, setup, notifications, media, internet, health, watch-settings, about, developer }
+export enum Screen { watch, setup, notifications, media, internet, health, faces, watch-settings, about, developer }
 
 export enum LinkState { none, off, connecting, connected, failed }
 
@@ -17,6 +17,11 @@ export struct Watch {
     detail-is-error: bool,
     // -1 when the watch has not said it.
     battery: int,
+    charging: bool,
+    // "Charging, full in 40 min". Empty when unknown.
+    power: string,
+    // "Muted, Do not disturb". Empty most of the time.
+    states: string,
     // The button that repairs the pairing. Empty when it needs none.
     fix: string,
 }
@@ -31,6 +36,25 @@ export struct Service {
 
 export struct Row { label: string, value: string }
 export struct RowGroup { title: string, rows: [Row] }
+
+// `toggle` is on when `current` is 1. `choice` is an index into `choices`.
+export enum SettingKind { fixed, toggle, choice }
+export struct SettingRow {
+    path: string, label: string, value: string, kind: SettingKind, choices: [string], current: int,
+}
+export struct SettingGroup { title: string, rows: [SettingRow] }
+
+export struct FaceRow {
+    // -1 for an installed face that is no favorite.
+    id: int,
+    component: string,
+    name: string,
+    picture: image,
+    has-picture: bool,
+    active: bool,
+    // The watch has not answered yet.
+    busy: bool,
+}
 
 export struct AppRow { package: string, label: string, icon: image, has-icon: bool, allowed: bool, posted: bool }
 
@@ -149,8 +173,14 @@ export global App {
     in property <[Row]> health-records;
 
     // Read from the watch. Empty until it sent them once; kept for later.
-    in property <[RowGroup]> watch-settings;
+    in property <[SettingGroup]> watch-settings;
     in property <[RowGroup]> about;
+
+    in property <[FaceRow]> faces;
+    // Installed on the watch, and no favorite.
+    in property <[FaceRow]> more-faces;
+    // What the ring that finds the watch does. Empty while it is off.
+    in property <string> ring;
 
     in property <Developer> developer;
     in property <[DeviceRow]> scanned;
@@ -181,6 +211,12 @@ export global App {
     callback set-alarms(bool);
     callback set-app(string, bool);
     callback filter-apps(string);
+    callback ring-watch(bool);
+    // The path of a setting, and its new `current`.
+    callback change-setting(string, int);
+    callback show-face(int);
+    callback remove-face(int);
+    callback add-face(string);
     callback set-media(bool);
     // "play", "pause", "next", "previous", "volume-up", "volume-down"
     callback media-command(string);

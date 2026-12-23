@@ -10,6 +10,7 @@
 
 use openbridge_transport::proto::DataBundle;
 use prost::Message;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{plain_value, Group, WatchInfo};
@@ -23,10 +24,43 @@ struct Setting {
     /// The short path: `accessibility/` and `wear/` stand for the second and third place above.
     path: &'static str,
     show: Show,
+    write: Write,
 }
 
+/// How the app may change a setting. Only those the stock plugin 2.2.13 writes in the watch's own item with
+/// a plain value (`DataOwner.WATCH`). Accessibility is left out: a wrong switch there can lock the user out.
+#[derive(Clone, Copy)]
+enum Write {
+    No,
+    Switch,
+    /// One of these texts, with their names.
+    Named(&'static [(&'static str, &'static str)]),
+    /// An index into this list of the watch.
+    List(&'static str),
+}
+
+const fn toggle(label: &'static str, path: &'static str) -> Setting {
+    Setting {
+        label,
+        path,
+        show: switch,
+        write: Write::Switch,
+    }
+}
+
+const fn pick(label: &'static str, path: &'static str, show: Show, write: Write) -> Setting {
+    Setting { label, path, show, write }
+}
+
+const SOUND_MODES: &[(&str, &str)] = &[("sound", "Sound"), ("vibrate", "Vibrate"), ("mute", "Mute")];
+
 const fn row(label: &'static str, path: &'static str, show: Show) -> Setting {
-    Setting { label, path, show }
+    Setting {
+        label,
+        path,
+        show,
+        write: Write::No,
+    }
 }
 
 const GROUPS: &[(&str, &[Setting])] = &[
@@ -43,10 +77,13 @@ const GROUPS: &[(&str, &[Setting])] = &[
     (
         "Sound and vibration",
         &[
-            row("Sound mode", "sound_settings/sound_mode", |_, v| {
-                named(v, &[("sound", "Sound"), ("vibrate", "Vibrate"), ("mute", "Mute")])
-            }),
-            row("Vibrate with sound", "sound_settings/vibration_with_sound", switch),
+            pick(
+                "Sound mode",
+                "sound_settings/sound_mode",
+                |_, v| named(v, SOUND_MODES),
+                Write::Named(SOUND_MODES),
+            ),
+            toggle("Vibrate with sound", "sound_settings/vibration_with_sound"),
             row("Ringtone", "sound_settings/ringtone/selected_item", |i, v| {
                 item_of(i, "sound_settings/ringtone/name/list", v)
             }),
@@ -61,31 +98,42 @@ const GROUPS: &[(&str, &[Setting])] = &[
                 "sound_settings/notification_vibration/selected_item",
                 |i, v| item_of(i, "sound_settings/notification_vibration/list", v),
             ),
-            row("Vibration intensity", "sound_settings/vibration_intensity", |i, v| {
-                item_of(i, "sound_settings/vibration_intensity/list", v)
-            }),
-            row("Vibration duration", "sound_settings/vibration_type", |i, v| {
-                item_of(i, "sound_settings/vibration_type/list", v)
-            }),
-            row("Vibration feedback", "sound_settings/vibration_feedback", switch),
-            row("Touch sounds", "sound_settings/system_sounds/touch_sound", switch),
-            row("Ticking sound", "sound_settings/system_sounds/ticking_sound", switch),
-            row("Hourly chime", "sound_settings/system_sounds/hourly_chime", switch),
-            row("Charging sound", "sound_settings/system_sounds/charging_sound", switch),
-            row("Unlock sound", "sound_settings/system_sounds/unlock_sound", switch),
-            row("Dialing keypad tone", "sound_settings/system_sounds/dialing_keypad_tone", switch),
+            pick(
+                "Vibration intensity",
+                "sound_settings/vibration_intensity",
+                |i, v| item_of(i, "sound_settings/vibration_intensity/list", v),
+                Write::List("sound_settings/vibration_intensity/list"),
+            ),
+            pick(
+                "Vibration duration",
+                "sound_settings/vibration_type",
+                |i, v| item_of(i, "sound_settings/vibration_type/list", v),
+                Write::List("sound_settings/vibration_type/list"),
+            ),
+            toggle("Vibration feedback", "sound_settings/vibration_feedback"),
+            toggle("Touch sounds", "sound_settings/system_sounds/touch_sound"),
+            toggle("Ticking sound", "sound_settings/system_sounds/ticking_sound"),
+            toggle("Hourly chime", "sound_settings/system_sounds/hourly_chime"),
+            toggle("Charging sound", "sound_settings/system_sounds/charging_sound"),
+            toggle("Unlock sound", "sound_settings/system_sounds/unlock_sound"),
+            toggle("Dialing keypad tone", "sound_settings/system_sounds/dialing_keypad_tone"),
         ],
     ),
     (
         "Display",
         &[
             row("Brightness", "display/brightness", brightness),
-            row("Auto brightness", "display/auto_low_brightness", switch),
-            row("Always on display", "display/always_on_display", switch),
-            row("Raise wrist to wake", "display/wake_on_wrist_raised", switch),
-            row("Touch screen to wake", "display/wake_on_touch_screen", switch),
-            row("Turn bezel to wake", "display/wake_on_turning_bezel", switch),
-            row("Screen timeout", "display/screen_time_out/selected_item", screen_timeout),
+            toggle("Auto brightness", "display/auto_low_brightness"),
+            toggle("Always on display", "display/always_on_display"),
+            toggle("Raise wrist to wake", "display/wake_on_wrist_raised"),
+            toggle("Touch screen to wake", "display/wake_on_touch_screen"),
+            toggle("Turn bezel to wake", "display/wake_on_turning_bezel"),
+            pick(
+                "Screen timeout",
+                "display/screen_time_out/selected_item",
+                screen_timeout,
+                Write::List(TIMEOUTS),
+            ),
             row("Show last app", "display/show_last_app/selected_value", |_, v| {
                 Some(format!("Within {}", duration(v)?))
             }),
@@ -93,15 +141,15 @@ const GROUPS: &[(&str, &[Setting])] = &[
                 named(v, &[("show", "Always"), ("hide2", "Hide after 2 seconds")])
             }),
             row("Font style", "display/font_style/selected_item", text),
-            row("Bold font", "display/bold_font", switch),
-            row("Touch sensitivity", "display/touch_sensitivity", switch),
-            row("Show charging info", "display/show_charging_info", switch),
+            toggle("Bold font", "display/bold_font"),
+            toggle("Touch sensitivity", "display/touch_sensitivity"),
+            toggle("Show charging info", "display/show_charging_info"),
         ],
     ),
     (
         "Notifications",
         &[
-            row("Sync Do not disturb with phone", "phone/dnd/sync_do_not_disturb/enabled", switch),
+            toggle("Sync Do not disturb with phone", "phone/dnd/sync_do_not_disturb/enabled"),
             row("Notification indicator", "wear/unread_dot/show_unread_dot", switch),
             row(
                 "Notification cooldown",
@@ -113,9 +161,9 @@ const GROUPS: &[(&str, &[Setting])] = &[
     (
         "Gestures and buttons",
         &[
-            row("Double pinch", "advanced/gestures/quick_action", switch),
-            row("Shake to dismiss", "advanced/gestures/dismiss_alerts_and_reject_calls", switch),
-            row("Answer calls", "advanced/gestures/answer_calls", switch),
+            toggle("Double pinch", "advanced/gestures/quick_action"),
+            toggle("Shake to dismiss", "advanced/gestures/dismiss_alerts_and_reject_calls"),
+            toggle("Answer calls", "advanced/gestures/answer_calls"),
             row("Raise to talk", "advanced/gestures/raise_to_talk/enabled", switch),
             row("Quick launch", "advanced/labs/quicklaunch/enabled", switch),
             row("Double press Home", "advanced/double_press/selected_package", component),
@@ -148,7 +196,7 @@ const GROUPS: &[(&str, &[Setting])] = &[
                 v.as_bool().map(|disabled| on_off(!disabled))
             }),
             row("Digital assistant", "advanced/digital_assistant/selected_name", component),
-            row("Show media controls", "advanced/media_control/auto_launch_media_controls", switch),
+            toggle("Show media controls", "advanced/media_control/auto_launch_media_controls"),
             row(
                 "Text-to-speech engine",
                 "general/languages/tts_selected_preferred_engine",
@@ -191,16 +239,124 @@ const LISTS: &[&str] = &[
 const MAX_BRIGHTNESS: &str = "display/brightness_max_level";
 const TIMEOUTS: &str = "display/screen_time_out/list";
 
-pub(super) fn groups(info: &WatchInfo) -> Vec<Group> {
-    let value = |s: &Setting| Some((s.label, (s.show)(info, info.settings.get(s.path)?)?));
+/// Read for the line of states, on no row.
+const DO_NOT_DISTURB: &str = "phone/dnd/dnd_turn_on_now";
+const THEATER: &str = "advanced/theater_mode/enabled";
+const SOUND_MODE: &str = "sound_settings/sound_mode";
+
+/// How the watch writes a setting: the member with the value, and the number under `type`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingForm {
+    pub key: String,
+    pub kind: i32,
+}
+
+/// What a row lets the user do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    Nothing,
+    Switch(bool),
+    /// The names to choose from, and the current one.
+    Choice(Vec<String>, usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingRow {
+    pub label: &'static str,
+    pub path: &'static str,
+    pub value: String,
+    pub edit: Edit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingGroup {
+    pub title: &'static str,
+    pub rows: Vec<SettingRow>,
+}
+
+pub(super) fn rows(info: &WatchInfo) -> Vec<SettingGroup> {
+    let row = |s: &Setting| {
+        let value = info.settings.get(s.path)?;
+        Some(SettingRow {
+            label: s.label,
+            path: s.path,
+            value: (s.show)(info, value)?,
+            edit: edit(info, s, value),
+        })
+    };
     GROUPS
         .iter()
-        .map(|(title, rows)| Group {
+        .map(|(title, rows)| SettingGroup {
             title,
-            rows: rows.iter().filter_map(value).collect(),
+            rows: rows.iter().filter_map(row).collect(),
         })
         .filter(|group| !group.rows.is_empty())
         .collect()
+}
+
+fn edit(info: &WatchInfo, setting: &Setting, value: &Value) -> Edit {
+    // Without the form of the watch there is nothing to write it with.
+    if !info.forms.contains_key(setting.path) {
+        return Edit::Nothing;
+    }
+    let choice = |names: Option<Vec<String>>, current: Option<usize>| match (names, current) {
+        (Some(names), Some(current)) if current < names.len() => Edit::Choice(names, current),
+        _ => Edit::Nothing,
+    };
+    match setting.write {
+        Write::No => Edit::Nothing,
+        Write::Switch => value.as_bool().map_or(Edit::Nothing, Edit::Switch),
+        Write::Named(names) => choice(
+            Some(names.iter().map(|(_, name)| name.to_string()).collect()),
+            names.iter().position(|(raw, _)| value == raw),
+        ),
+        Write::List(list) => {
+            let count = info.settings.get(list).and_then(|l| l.as_array()).map_or(0, Vec::len);
+            let names = (0..count).map(|i| (setting.show)(info, &i.into())).collect();
+            choice(names, value.as_u64().map(|v| v as usize))
+        }
+    }
+}
+
+/// `choice` is the index of a name, or 1 and 0 for a switch.
+pub(super) fn change(info: &WatchInfo, path: &str, choice: usize) -> Option<(String, SettingForm, Value)> {
+    let setting = GROUPS.iter().flat_map(|(_, rows)| rows.iter()).find(|s| s.path == path)?;
+    let value = match (edit(info, setting, info.settings.get(path)?), setting.write) {
+        (Edit::Switch(_), _) => Value::from(choice != 0),
+        (Edit::Choice(names, _), _) if choice >= names.len() => return None,
+        (Edit::Choice(..), Write::Named(names)) => names[choice].0.into(),
+        (Edit::Choice(..), _) => choice.into(),
+        (Edit::Nothing, _) => return None,
+    };
+    let form = info.forms.get(path)?.clone();
+    Some((format!("/w_module_sec_watch_setting/{path}"), form, value))
+}
+
+pub(super) fn states(info: &WatchInfo) -> Vec<&'static str> {
+    let on = |path: &str| info.settings.get(path).and_then(Value::as_bool).unwrap_or(false);
+    let sound = match info.settings.get(SOUND_MODE).and_then(Value::as_str) {
+        Some("mute") => Some("Muted"),
+        Some("vibrate") => Some("Vibrates"),
+        _ => None,
+    };
+    [
+        info.power.saving.then_some("Power saving"),
+        on(DO_NOT_DISTURB).then_some("Do not disturb"),
+        on(THEATER).then_some("Theater mode"),
+        sound,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub(super) fn groups(info: &WatchInfo) -> Vec<Group> {
+    let plain = |g: SettingGroup| Group {
+        title: g.title,
+        rows: g.rows.into_iter().map(|r| (r.label, r.value)).collect(),
+    };
+    rows(info).into_iter().map(plain).collect()
 }
 
 /// The short path of an item the table needs, or `None` for any other.
@@ -214,7 +370,7 @@ pub(super) fn short_path(path: &str, node: &str) -> Option<String> {
         format!("wear/{}", rest.strip_suffix(node).and_then(|r| r.strip_suffix('/')).unwrap_or(rest))
     };
     let shown = GROUPS.iter().any(|(_, rows)| rows.iter().any(|s| s.path == short));
-    (shown || LISTS.contains(&short.as_str())).then_some(short)
+    (shown || LISTS.contains(&short.as_str()) || [DO_NOT_DISTURB, THEATER].contains(&short.as_str())).then_some(short)
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -229,6 +385,16 @@ struct GoogleValue {
     number: Option<i64>,
     #[prost(bool, optional, tag = "2")]
     switch: Option<bool>,
+}
+
+/// The form of a Samsung setting that names its value.
+pub(super) fn form(data: &[u8]) -> Option<SettingForm> {
+    let bundle = DataBundle::decode(data).ok()?;
+    let key = bundle.string("key").filter(|key| bundle.value(key).is_some())?;
+    Some(SettingForm {
+        key: key.into(),
+        kind: bundle.int("type").unwrap_or(0),
+    })
 }
 
 /// The value of a setting item.

@@ -15,11 +15,12 @@ use std::time::{Duration, Instant};
 use openbridge_datalayer::alarm::rule;
 use openbridge_datalayer::alarm::{Alarms, Bridge, Change, Config};
 use openbridge_datalayer::companion::{CompanionAdvertiser, Profile};
+use openbridge_datalayer::control::{self, Answer, WatchControl};
 use openbridge_datalayer::notifications::{wanted, AppRules, Publisher, Source};
 use openbridge_datalayer::opening::{
     Locale, OpeningMessages, Phone as OpeningPhone, TimeZone, SETUP_COMPLETE, SETUP_COMPLETE_PAUSE, SETUP_COMPLETE_TIMES,
 };
-use openbridge_datalayer::watchinfo::{WatchInfo, WatchObserver};
+use openbridge_datalayer::watchinfo::{Face, WatchInfo, WatchObserver};
 use openbridge_datalayer::{system_clock, SeqIds};
 use openbridge_health::{Availability, CaptureLog, HealthSync, Host as HealthHost, Importer, ImporterConfig, SyncConfig};
 use openbridge_media::player::Audio;
@@ -75,6 +76,10 @@ const SAVE_BYTES: Duration = Duration::from_secs(10 * 60);
 /// After the Dismiss action of an alarm ran for the watch. The alarm rings still, so its notification
 /// is cancelled (docs/samsung/alarm-bridge.md, section 10).
 const ALARM_FALLBACK: Duration = Duration::from_millis(if cfg!(test) { 150 } else { 1_500 });
+/// While the window is open. The watch writes its battery by itself only when the level or the charger changes.
+const BATTERY_AGAIN: Duration = Duration::from_secs(60);
+const FACE_LIMIT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 15_000 });
+const RING_ANSWER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
 const KEEP_DUMPS: usize = 30;
 const UNLOCK_TAPS: u32 = 7;
 
@@ -102,7 +107,25 @@ pub enum Page {
     Other,
     Notifications,
     Media,
+    Faces,
     Developer,
+}
+
+/// What the user does with a watch face. A favorite has a number, an installed face its component.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FaceChange {
+    Show(i32),
+    Remove(i32),
+    Add(String),
+}
+
+/// The ring that finds the watch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Ring {
+    #[default]
+    Off,
+    Asked,
+    On,
 }
 
 #[derive(Debug)]
@@ -145,6 +168,7 @@ pub enum Event {
     Relay(RelayEvent),
     Listening(Option<PlatformError>),
     WatchInfo,
+    Answer(Answer),
     HealthChanged,
     /// An alarm started to ring or ended on the phone.
     AlarmsChanged,
@@ -163,6 +187,10 @@ pub enum Event {
     AllowNearby,
     Set(Switch, bool),
     SetApp(String, bool),
+    Face(FaceChange),
+    Ring(bool),
+    /// A setting of the watch by its path, and the index of the choice: 1 and 0 for a switch.
+    ChangeSetting(String, usize),
     Media(Action),
     AllowHealth,
     SyncHealth {
@@ -202,6 +230,9 @@ enum Timer {
     Returned,
     PairAgain,
     AlarmDismiss,
+    AskBattery,
+    FaceAnswer,
+    RingEnd,
 }
 
 /// The switches, read by the features on their own threads.
@@ -401,6 +432,7 @@ struct Core {
     health: Arc<HealthSync>,
     importer: Arc<Importer>,
     observer: Arc<WatchObserver>,
+    control: Arc<WatchControl>,
     identities: NodeIdentityStore,
     identity: Arc<Mutex<NodeIdentity>>,
     phone_name: Arc<Mutex<String>>,
@@ -418,6 +450,9 @@ struct Core {
     problem: Option<String>,
     /// The title and the text of the service's notification, as Android has them.
     notice: (String, String),
+    /// The change of a face that the watch has not answered, with its number there.
+    face: Option<(i32, FaceChange)>,
+    ring: Ring,
     /// How often this connection still tells the watch that its setup is complete.
     setup_notices: u32,
     /// The chosen watch is among the paired devices. `None` until they were read.
@@ -607,7 +642,13 @@ impl Core {
             .get(APP, "watch_info")
             .and_then(|t| serde_json::from_str::<WatchInfo>(&t).ok())
             .unwrap_or_default();
-        let observer = WatchObserver::new(saved, clock.clone(), tell(|| Event::WatchInfo));
+        let observer = WatchObserver::new(saved, Some(files.join("faces")), clock.clone(), tell(|| Event::WatchInfo));
+        // Before a connection brings new ones.
+        observer.prune_pictures();
+        let answers = Mutex::new(events.clone());
+        let control = WatchControl::new(next_id.clone(), clock.clone(), move |answer| {
+            let _ = answers.lock().unwrap().send(Event::Answer(answer));
+        });
 
         let (health_on, alarms_on) = (on(Switch::Health), on(Switch::Alarms));
         let advertiser = CompanionAdvertiser::new(
@@ -615,7 +656,7 @@ impl Core {
             next_id.clone(),
             on(Switch::CompanionIdentity),
             move || {
-                let mut extra = Profile::default();
+                let mut extra = control::profile();
                 for (on, profile) in [(health_on(), Profile::health()), (alarms_on(), Profile::alarm())] {
                     if on {
                         extra.capabilities.extend(profile.capabilities);
@@ -658,6 +699,7 @@ impl Core {
             publisher.clone(),
             media.clone(),
             health.clone(),
+            control.clone(),
             observer.clone(),
         ]);
         let start = settings.clone();
@@ -722,6 +764,7 @@ impl Core {
             health,
             importer,
             observer,
+            control,
             identities,
             identity,
             phone_name,
@@ -739,6 +782,8 @@ impl Core {
             permissions: Permissions::default(),
             problem: None,
             notice: Default::default(),
+            face: None,
+            ring: Ring::Off,
             setup_notices: 0,
             paired: None,
             settling: Arc::default(),
@@ -839,6 +884,16 @@ impl Core {
                 Timer::Toast => self.toast.clear(),
                 Timer::Taps => self.taps = 0,
                 Timer::SetupComplete => self.send_setup_complete(),
+                Timer::AskBattery => self.ask_battery(),
+                Timer::FaceAnswer => {
+                    self.face = None;
+                    self.say("The watch did not answer");
+                }
+                Timer::RingEnd => {
+                    if std::mem::take(&mut self.ring) == Ring::Asked {
+                        self.say("The watch did not answer");
+                    }
+                }
                 Timer::AlarmDismiss => {
                     let alarms = self.alarms.clone();
                     self.notify.run(move || alarms.fallback());
@@ -996,6 +1051,7 @@ impl Core {
                     self.after(Timer::SaveWatchInfo, SAVE_WATCH_INFO);
                 }
             }
+            Event::Answer(answer) => self.answered(answer),
             Event::HealthChanged => {}
             // The rings are read for each view; the event wakes the engine.
             Event::AlarmsChanged => {}
@@ -1045,6 +1101,9 @@ impl Core {
                     self.phone.act("refreshNotifications", &[]);
                 }
             }
+            Event::Face(change) => self.change_face(change),
+            Event::Ring(on) => self.ring_watch(on),
+            Event::ChangeSetting(path, choice) => self.change_setting(&path, choice),
             Event::Media(action) => {
                 let media = self.media.clone();
                 let token = self.players.first().map(|p| p.token);
@@ -1237,6 +1296,7 @@ impl Core {
             SessionState::Connected { .. } => {
                 self.setup_notices = SETUP_COMPLETE_TIMES;
                 self.after(Timer::SetupComplete, Duration::ZERO);
+                self.after(Timer::AskBattery, Duration::ZERO);
                 self.settings.set_number("last_connected", now_ms());
                 self.problem = None;
                 self.forgotten = false;
@@ -1248,6 +1308,10 @@ impl Core {
         if matches!(state, SessionState::Connected { .. }) {
             self.watchdog.session_up();
         } else {
+            // The answers of a link that ended do not come any more.
+            (self.face, self.ring) = (None, Ring::Off);
+            self.timers.remove(&Timer::FaceAnswer);
+            self.timers.remove(&Timer::RingEnd);
             self.watchdog.session_down();
         }
         self.arm_watchdog();
@@ -1319,6 +1383,95 @@ impl Core {
         }
     }
 
+    // ---- what the user asks of the watch
+
+    fn ask_battery(&mut self) {
+        let Some(conn) = self.session.connection() else { return };
+        if self.control.ask_battery(&conn).is_ok() && self.visible {
+            self.after(Timer::AskBattery, BATTERY_AGAIN);
+        }
+    }
+
+    fn change_face(&mut self, change: FaceChange) {
+        // One at a time: the watch takes a second or two for each.
+        if self.face.is_some() {
+            return;
+        }
+        let Some(conn) = self.session.connection() else {
+            return self.say("Connect the watch first");
+        };
+        let sent = match &change {
+            FaceChange::Show(id) => self.control.change_face(&conn, *id),
+            FaceChange::Remove(id) => self.control.remove_face(&conn, *id),
+            FaceChange::Add(component) => self.control.add_face(&conn, component),
+        };
+        if let Ok(request) = sent {
+            self.face = Some((request, change));
+            self.after(Timer::FaceAnswer, FACE_LIMIT);
+        }
+    }
+
+    fn ring_watch(&mut self, on: bool) {
+        let Some(conn) = self.session.connection() else {
+            return self.say("Connect the watch first");
+        };
+        if self.control.ring(&conn, on).is_err() {
+            return;
+        }
+        if on {
+            self.ring = Ring::Asked;
+            self.after(Timer::RingEnd, RING_ANSWER);
+        } else {
+            self.ring = Ring::Off;
+            self.timers.remove(&Timer::RingEnd);
+        }
+    }
+
+    fn change_setting(&mut self, path: &str, choice: usize) {
+        let Some(conn) = self.session.connection() else {
+            return self.say("Connect the watch first");
+        };
+        let Some((item, form, value)) = self.observer.change(path, choice) else {
+            return;
+        };
+        if self.control.set(&conn, &item, &form, &value).is_ok() {
+            self.log.info(&format!("Watch setting written: {path}"));
+            self.observer.setting_changed(path, value);
+        }
+    }
+
+    fn answered(&mut self, answer: Answer) {
+        match answer {
+            Answer::Face(request, result) => {
+                let Some((_, change)) = self.face.take_if(|(asked, _)| *asked == request) else {
+                    return;
+                };
+                self.timers.remove(&Timer::FaceAnswer);
+                match (result, change) {
+                    (Ok(()), FaceChange::Show(id)) => self.observer.face_changed(id),
+                    // The lists follow with the items of the watch.
+                    (Ok(()), _) => {}
+                    (Err(reason), _) => self.say(reason),
+                }
+            }
+            // An answer after the user stopped it is an old one.
+            Answer::Ringing(Ok(())) if self.ring == Ring::Asked => {
+                self.ring = Ring::On;
+                self.after(Timer::RingEnd, Duration::from_secs(control::RING_SECONDS));
+            }
+            Answer::Ringing(Ok(())) => {}
+            Answer::Ringing(Err(reason)) => {
+                self.ring = Ring::Off;
+                self.timers.remove(&Timer::RingEnd);
+                self.say(reason);
+            }
+            Answer::RingEnded => {
+                self.ring = Ring::Off;
+                self.timers.remove(&Timer::RingEnd);
+            }
+        }
+    }
+
     /// The title and the text of the notification: the watch, and its battery while it is connected.
     fn notice(&self) -> (String, String) {
         let title = self.watch.as_ref().map_or("Watch", |w| text::short_name(&w.name));
@@ -1327,6 +1480,7 @@ impl Core {
         }
         let watch = self.watch_view();
         let text = match (watch.link, watch.battery) {
+            (LinkView::Connected, Some(level)) if watch.charging => format!("Battery {level}%, charging"),
             (LinkView::Connected, Some(level)) => format!("Battery {level}%"),
             // While the service starts, the session has not begun.
             (LinkView::Off, _) => "Connecting".into(),
@@ -1857,12 +2011,14 @@ impl Core {
                 self.session.retry_now();
             }
             self.after(Timer::MediaPush, Duration::ZERO);
+            self.after(Timer::AskBattery, Duration::ZERO);
             if self.page == Page::Notifications {
                 self.load_apps();
             }
         } else {
             self.stop_scan();
             self.timers.remove(&Timer::Tick);
+            self.timers.remove(&Timer::AskBattery);
         }
         self.follow_media();
     }
@@ -1955,6 +2111,12 @@ impl Core {
         } else {
             previous.apps.clone()
         };
+        let (faces, more_faces, pictures) = if self.page == Page::Faces {
+            let (faces, more) = self.observer.faces();
+            (self.face_views(faces), self.face_views(more), self.observer.pictures())
+        } else {
+            (previous.faces.clone(), previous.more_faces.clone(), previous.pictures.clone())
+        };
         let groups = |groups: Vec<openbridge_datalayer::watchinfo::Group>| {
             let rows = |rows: Vec<(&str, String)>| rows.into_iter().map(|(l, v)| (l.to_string(), v)).collect();
             groups.into_iter().map(|g| (g.title.to_string(), rows(g.rows))).collect()
@@ -1981,7 +2143,15 @@ impl Core {
             health,
             health_state,
             health_records,
-            watch_settings: groups(self.observer.settings_groups()),
+            watch_settings: self.observer.settings_rows(),
+            faces,
+            more_faces,
+            pictures,
+            ring: match self.ring {
+                Ring::Off => "",
+                Ring::Asked => "Asking the watch",
+                Ring::On => "Ringing",
+            },
             about: groups(self.observer.about_groups()),
             developer: if developer {
                 self.developer_view()
@@ -1991,6 +2161,23 @@ impl Core {
             log: if developer { self.log.lines() } else { Vec::new() },
             toast: self.toast.clone(),
         }
+    }
+
+    fn face_views(&self, faces: Vec<Face>) -> Vec<FaceView> {
+        let busy = |face: &Face| match &self.face {
+            Some((_, FaceChange::Show(id) | FaceChange::Remove(id))) => face.id == Some(*id),
+            Some((_, FaceChange::Add(component))) => face.id.is_none() && face.component == *component,
+            None => false,
+        };
+        let view = |face: Face| FaceView {
+            busy: busy(&face),
+            id: face.id,
+            component: face.component,
+            name: face.name,
+            picture: face.picture,
+            active: face.active,
+        };
+        faces.into_iter().map(view).collect()
     }
 
     fn watch_view(&self) -> WatchView {
@@ -2005,6 +2192,9 @@ impl Core {
             detail,
             detail_is_error,
             battery: self.observer.battery(),
+            charging: false,
+            power: String::new(),
+            states: String::new(),
             fix: "",
         };
         if self.link.wanted && !self.permissions.nearby {
@@ -2039,7 +2229,12 @@ impl Core {
         }
         match &self.state {
             _ if self.link.session == SessionPhase::Ending => view(LinkView::Off, "Disconnecting", String::new(), false),
-            SessionState::Connected { .. } => view(LinkView::Connected, "Connected", String::new(), false),
+            SessionState::Connected { .. } => WatchView {
+                charging: self.observer.power().charging,
+                power: text::power(&self.observer.power()),
+                states: self.observer.states().join(", "),
+                ..view(LinkView::Connected, "Connected", String::new(), false)
+            },
             SessionState::Connecting { transfer: true, .. } => view(LinkView::Connecting, "Setting up the watch", String::new(), false),
             // The reason stays during the next attempt, so that the page does not move with each one.
             SessionState::Connecting { attempt, .. } if *attempt > 1 => {

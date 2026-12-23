@@ -100,20 +100,37 @@ fn everyday(preview: &Preview) {
         title: title.into(),
         rows: rows(pairs),
     };
+    let settings = |title: &str, rows| SettingGroup {
+        title: title.into(),
+        rows: list(rows),
+    };
     app.set_watch_settings(list(vec![
-        group(
-            "Sound",
-            &[("Mode", "Vibrate"), ("Media volume", "7 of 15"), ("Ringtone", "Sample tune")],
+        settings(
+            "Sound and vibration",
+            vec![
+                data::setting("Sound mode", "Vibrate", &["Sound", "Vibrate", "Mute"]),
+                data::setting("Ringtone", "Sample tune", &[]),
+                data::setting("Touch sounds", "Off", &[]),
+            ],
         ),
-        group(
+        settings(
             "Display",
-            &[("Brightness", "Automatic"), ("Always on", "Off"), ("Screen timeout", "15 seconds")],
-        ),
-        group(
-            "Modes",
-            &[("Do not disturb", "Off"), ("Bedtime", "22:30 to 06:45, Monday to Friday")],
+            vec![
+                data::setting("Brightness", "70%", &[]),
+                data::setting("Always on display", "On", &[]),
+                data::setting("Screen timeout", "15 seconds", &["15 seconds", "30 seconds", "1 minute"]),
+            ],
         ),
     ]));
+    app.set_faces(data::faces(
+        &["Simple analog", "Stretch index", "Perpetual", "Health modular"],
+        true,
+    ));
+    app.set_more_faces(data::faces(
+        &["Bold index", "Flower garden with a long name", "Gradient font"],
+        false,
+    ));
+    app.set_ring("".into());
     app.set_about(list(vec![
         group(
             "",
@@ -192,6 +209,39 @@ fn no_watch(preview: &Preview) {
 
 const SCENES: &[(&str, Prepare)] = &[
     ("home-connected", |p| show(p, Screen::Watch)),
+    ("home-charging", |p| {
+        let mut w = watch(LinkState::Connected, "Connected", "", 64);
+        w.charging = true;
+        w.power = "Charging, full in 40 min".into();
+        w.states = "Do not disturb, Muted".into();
+        p.ui.global::<App>().set_watch(w);
+        p.ui.global::<App>().set_ring("Ringing".into());
+        show(p, Screen::Watch);
+    }),
+    ("home-scrolled", |p| {
+        p.ui.global::<App>().set_ring("Ringing".into());
+        show(p, Screen::Watch);
+        wheel(p, 4000.0);
+        p.advance(300);
+    }),
+    ("faces", |p| show(p, Screen::Faces)),
+    ("faces-empty", |p| {
+        let app = p.ui.global::<App>();
+        app.set_faces(ModelRc::default());
+        app.set_more_faces(ModelRc::default());
+        show(p, Screen::Faces);
+    }),
+    ("faces-remove-dialog", |p| {
+        show(p, Screen::Faces);
+        let overlay = p.ui.global::<Overlay>();
+        overlay.set_face_name("Perpetual".into());
+        overlay.set_dialog(DialogKind::RemoveFace);
+        p.advance(300);
+    }),
+    ("watch-settings-away", |p| {
+        p.ui.global::<App>().set_watch(watch(LinkState::Off, "Not connected", "", -1));
+        show(p, Screen::WatchSettings);
+    }),
     ("home-no-watch", |p| {
         no_watch(p);
         show(p, Screen::Watch);

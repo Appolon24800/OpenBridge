@@ -2,11 +2,13 @@
 //!
 //! Each feature is a [`Listener`](openbridge_transport::Listener) of the connection:
 //! [`companion::CompanionAdvertiser`], [`opening::OpeningMessages`], [`alarm::Bridge`],
-//! [`notifications::Publisher`] and [`watchinfo::WatchObserver`], in that order on the wire.
+//! [`notifications::Publisher`], [`control::WatchControl`] and [`watchinfo::WatchObserver`], in that order on
+//! the wire.
 
 pub mod alarm;
 pub mod bundle;
 pub mod companion;
+pub mod control;
 pub mod notifications;
 pub mod opening;
 pub mod watchinfo;

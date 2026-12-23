@@ -1,0 +1,116 @@
+import { ActionArea, Button, ButtonStyle, DialogKind, GroupTitle, Label, Overlay, Quiet, ScrollPage, Symbol } from "../m3/components.slint";
+import { Motion, Palette, Shape, Spacing, Type } from "../m3/tokens.slint";
+import { App, FaceRow, LinkState } from "../state.slint";
+
+// The picture of a face as the watch shows it, with a ring around the current one.
+component FaceTile inherits ActionArea {
+    in property <FaceRow> face;
+    // The mark on the picture: a cross to remove it, a plus to add it.
+    in property <image> mark;
+    in property <color> mark-ink: Palette.primary;
+    property <length> side: min(self.width - 24px, 136px);
+    border-radius: Shape.large;
+    description: root.face.name + (root.face.active ? ", current" : "");
+    Rectangle {
+        y: 8px;
+        width: root.side;
+        height: root.side;
+        border-radius: self.width / 2;
+        border-width: root.face.active ? 3px : 0px;
+        border-color: Palette.primary;
+        opacity: root.face.busy ? 0.38 : 1;
+        animate opacity { duration: Motion.reduced ? 0ms : Motion.short-4; }
+        Rectangle {
+            width: parent.width - 12px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Palette.surface-container-highest;
+            clip: true;
+            if root.face.has-picture: Image { width: 100%; height: 100%; source: root.face.picture; image-fit: contain; }
+            if !root.face.has-picture: Symbol { glyph: @image-url("../icons/watch.svg"); }
+        }
+    }
+    if root.mark.width > 0: Rectangle {
+        x: root.width / 2 + root.side / 2 - 34px;
+        y: 8px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: Palette.surface-container-high;
+        Symbol { width: 20px; height: 20px; glyph: root.mark; ink: root.mark-ink; }
+    }
+    Label {
+        x: 4px;
+        y: root.side + 12px;
+        width: parent.width - 8px;
+        text: root.face.name;
+        color: root.face.active ? Palette.primary : Palette.on-surface;
+        horizontal-alignment: center;
+        accessible-role: none;
+    }
+}
+
+component FaceGrid inherits Rectangle {
+    in property <[FaceRow]> faces;
+    in property <image> mark;
+    in property <color> mark-ink: Palette.primary;
+    in property <bool> interactive;
+    // The current face cannot be removed.
+    in property <bool> spare-active;
+    callback picked(FaceRow);
+    property <int> columns: max(2, floor(self.width / 132px));
+    property <length> cell: self.width / root.columns;
+    property <length> cell-height: min(root.cell - 24px, 136px) + 20px + Type.body-medium * 1.6;
+    height: ceil(root.faces.length / root.columns) * root.cell-height;
+    for face[i] in root.faces: FaceTile {
+        x: mod(i, root.columns) * root.cell;
+        y: floor(i / root.columns) * root.cell-height;
+        width: root.cell;
+        height: root.cell-height;
+        face: face;
+        mark: root.spare-active && face.active ? @image-url("") : root.mark;
+        mark-ink: root.mark-ink;
+        interactive: root.interactive && !(root.spare-active && face.active);
+        activated => { root.picked(face); }
+    }
+}
+
+export component FacesPage inherits ScrollPage {
+    title: "Watch faces";
+    property <bool> connected: App.watch.link == LinkState.connected;
+    property <bool> removing;
+    if App.faces.length == 0: Quiet { text: "Connect the watch once to see its faces"; }
+    FaceGrid {
+        faces: App.faces;
+        interactive: root.connected;
+        spare-active: root.removing;
+        mark: root.removing ? @image-url("../icons/close.svg") : @image-url("");
+        mark-ink: Palette.error;
+        picked(face) => {
+            if (root.removing) {
+                Overlay.face = face.id;
+                Overlay.face-name = face.name;
+                Overlay.dialog = DialogKind.remove-face;
+            } else if (!face.active) {
+                App.show-face(face.id);
+            }
+        }
+    }
+    if App.faces.length > 1: HorizontalLayout {
+        alignment: center;
+        padding-top: Spacing.s;
+        Button {
+            label: root.removing ? "Done" : "Remove a face";
+            style: ButtonStyle.text;
+            interactive: root.connected;
+            activated => { root.removing = !root.removing; }
+        }
+    }
+    if App.more-faces.length > 0: GroupTitle { text: "Add a face"; }
+    FaceGrid {
+        faces: App.more-faces;
+        interactive: root.connected;
+        mark: @image-url("../icons/add.svg");
+        picked(face) => { App.add-face(face.component); }
+    }
+}

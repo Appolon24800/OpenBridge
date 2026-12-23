@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use openbridge_datalayer::watchinfo::{PictureMap, SettingGroup};
 use openbridge_media::player::{Audio, Session as Player};
 
 use crate::applog::Line;
@@ -28,8 +29,25 @@ pub struct WatchView {
     pub detail: String,
     pub detail_is_error: bool,
     pub battery: Option<u8>,
+    pub charging: bool,
+    /// "Charging, full in 40 min", "About 7 h left". Empty when unknown.
+    pub power: String,
+    /// "Muted, Do not disturb". Empty most of the time.
+    pub states: String,
     /// The button that repairs the pairing. Empty when it needs none.
     pub fix: &'static str,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FaceView {
+    /// `None` for an installed face that is no favorite.
+    pub id: Option<i32>,
+    pub component: String,
+    pub name: String,
+    pub picture: String,
+    pub active: bool,
+    /// The watch has not answered yet.
+    pub busy: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -117,7 +135,12 @@ pub struct View {
     pub health: ServiceView,
     pub health_state: HealthView,
     pub health_records: Rows,
-    pub watch_settings: Vec<(String, Rows)>,
+    pub watch_settings: Vec<SettingGroup>,
+    pub faces: Vec<FaceView>,
+    pub more_faces: Vec<FaceView>,
+    pub pictures: PictureMap,
+    /// What the ring that finds the watch does. Empty while it is off.
+    pub ring: &'static str,
     pub about: Vec<(String, Rows)>,
     pub developer: DeveloperView,
     pub log: Vec<Line>,

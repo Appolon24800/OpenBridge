@@ -6,19 +6,25 @@
 //!
 //! Seen on the wire in the captures of 2026-11-27 (stock phone) to 2026-11-29 (OpenBridge).
 
+mod faces;
 mod settings;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use openbridge_transport::proto::{Connect, DataBundle, Request, SetDataItem, TypedValue};
-use openbridge_transport::{Conn, Listener};
+use openbridge_transport::proto::{Connect, DataBundle, FetchAsset, Request, RootMessage, SetDataItem, TypedValue};
+use openbridge_transport::{apps, Conn, Listener};
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bundle::Read;
 use crate::{lock, Clock};
+pub use faces::{Face, PictureMap};
+use faces::{Faces, Pictures};
+pub(crate) use faces::{Int, Text};
+pub use settings::{Edit, SettingForm, SettingGroup, SettingRow};
 
 /// What is known of the watch. The app stores it as JSON for when the watch is away.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -36,10 +42,39 @@ pub struct WatchInfo {
     /// In percent, with the time the watch gave it in ms.
     pub battery: Option<u8>,
     pub battery_time: i64,
+    pub power: Power,
+    faces: Faces,
     /// The apps by package.
     pub apps: BTreeMap<String, App>,
     /// The settings a screen shows, by the short path of `settings.rs`.
     settings: BTreeMap<String, Value>,
+    /// How the watch writes the settings that the app can change, by the same path.
+    forms: BTreeMap<String, SettingForm>,
+}
+
+/// What the battery does, from the last message that said it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Power {
+    pub charging: bool,
+    pub full: bool,
+    pub saving: bool,
+    /// Until it is full while it charges, until it is empty otherwise. `None` when the watch does not know.
+    pub minutes: Option<i64>,
+}
+
+impl Power {
+    /// `status` is Android's: 2 charging, 5 full. The times are in ms, and 0 or less when unknown.
+    fn new(status: i32, saving: bool, to_full: i64, to_empty: i64) -> Self {
+        let (charging, full) = (status == 2, status == 5);
+        let ms = if charging { to_full } else { to_empty };
+        Self {
+            charging,
+            full,
+            saving,
+            minutes: Some(ms / 60_000).filter(|m| *m > 0 && !full),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -92,6 +127,18 @@ impl WatchInfo {
             self.battery = Some(level as u8);
             self.battery_time = time;
         }
+    }
+
+    /// The level with the state, from a message that has both.
+    fn set_power(&mut self, level: Option<i32>, power: Power, time: i64) {
+        if time >= self.battery_time {
+            self.power = power;
+        }
+        self.set_battery(level.map(i64::from), time);
+    }
+
+    fn label(&self, package: &str) -> Option<String> {
+        self.apps.get(package).map(|a| a.label.clone())
     }
 
     /// Takes over the filled members of `data` in a JSON message of the watch's extension.
@@ -151,24 +198,38 @@ impl WatchInfo {
                 app.label = String::from_utf8_lossy(data).into_owned();
             }
         } else if let Some(key) = settings::short_path(path, &self.node) {
-            let value = if item.deleted() {
-                None
-            } else {
-                settings::read(key.starts_with("wear/"), data)
+            let google = key.starts_with("wear/");
+            let value = if item.deleted() { None } else { settings::read(google, data) };
+            match settings::form(data).filter(|_| !google && !item.deleted()) {
+                Some(form) => self.forms.insert(key.clone(), form),
+                None => self.forms.remove(&key),
             };
             match value {
                 Some(value) => self.settings.insert(key, value),
                 None => self.settings.remove(&key),
             };
+        } else if self.faces.read_item(path, item) {
         } else if item.deleted() {
             // The last known values below stay.
         } else if path == "/batterystate/data/batterystate" {
-            self.set_battery(BatteryState::decode(data).ok().and_then(|b| b.level).map(i64::from), time);
+            if let Ok(b) = BatteryState::decode(data) {
+                // The numbers of `ChargingStatus` in the watch's WearServices.
+                let status = [1, 2, 3, 4, 5].get(b.charging() as usize).copied().unwrap_or(1);
+                let power = Power::new(status, b.saver() != 0, b.to_full(), b.to_empty());
+                self.set_power(b.level, power, time);
+            }
         } else if path == "/c_devicecare/battery/change" || path == "/c_devicecare/battery/base_info" {
             let data = DataBundle::decode(data).ok().and_then(|b| b.bundle("data"));
             // The first has the level itself, the second has it one map deeper.
-            let level = data.and_then(|d| d.bundle("battery_info").unwrap_or(d).int("battery_level"));
-            self.set_battery(level.map(i64::from), time);
+            if let Some(d) = data.map(|d| d.bundle("battery_info").unwrap_or(d)) {
+                let power = Power::new(
+                    d.int("status").unwrap_or(1),
+                    d.boolean("psm_status").unwrap_or(false),
+                    d.long("time_remaining").unwrap_or(0),
+                    i64::from(d.int("rut_psm_off").unwrap_or(0)) * 60_000,
+                );
+                self.set_power(d.int("battery_level"), power, time);
+            }
         } else if path == "/w_module_sec_watch_setting/info/setting_info/watch_name" {
             if let Some(Value::String(name)) = settings::read(false, data) {
                 self.name = name;
@@ -196,11 +257,21 @@ struct InstalledApp {
 struct BatteryState {
     #[prost(int32, optional, tag = "1")]
     level: Option<i32>,
+    /// 1 charging, 2 discharging, 3 not charging, 4 full.
+    #[prost(int32, optional, tag = "2")]
+    charging: Option<i32>,
+    #[prost(int32, optional, tag = "6")]
+    saver: Option<i32>,
+    #[prost(int64, optional, tag = "8")]
+    to_full: Option<i64>,
+    #[prost(int64, optional, tag = "9")]
+    to_empty: Option<i64>,
 }
 
 /// Remembers the [`WatchInfo`] from what passes by. It takes no message from the other features.
 pub struct WatchObserver {
     info: Mutex<WatchInfo>,
+    pictures: Pictures,
     clock: Clock,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
@@ -208,9 +279,12 @@ pub struct WatchObserver {
 impl WatchObserver {
     /// `saved` is the last [`snapshot`](Self::snapshot). `on_change` runs on the connection's reader
     /// thread after each change, many times during a first sync: gather the calls before a slow step.
-    pub fn new(saved: WatchInfo, clock: Clock, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+    ///
+    /// The pictures of the faces are kept in `pictures`, a folder of their own.
+    pub fn new(saved: WatchInfo, pictures: Option<PathBuf>, clock: Clock, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             info: Mutex::new(saved),
+            pictures: Pictures::new(pictures),
             clock,
             on_change: Box::new(on_change),
         })
@@ -228,6 +302,54 @@ impl WatchObserver {
     /// The last known level in percent.
     pub fn battery(&self) -> Option<u8> {
         lock(&self.info).battery
+    }
+
+    pub fn power(&self) -> Power {
+        lock(&self.info).power
+    }
+
+    /// The states a user should know of, in a few words each: "Muted", "Do not disturb".
+    pub fn states(&self) -> Vec<&'static str> {
+        settings::states(&lock(&self.info))
+    }
+
+    /// The favorites, and the installed faces that can become one.
+    pub fn faces(&self) -> (Vec<Face>, Vec<Face>) {
+        let info = lock(&self.info);
+        let label = |package: &str| info.label(package);
+        (info.faces.favorites(label), info.faces.addable(label))
+    }
+
+    /// The watch said that it shows this favorite now.
+    pub fn face_changed(&self, id: i32) {
+        self.update(|info| info.faces.set_active(id));
+    }
+
+    /// The pictures of the faces that are here.
+    pub fn pictures(&self) -> PictureMap {
+        let faces = lock(&self.info).faces.clone();
+        self.pictures.load(&faces)
+    }
+
+    pub fn prune_pictures(&self) {
+        let faces = lock(&self.info).faces.clone();
+        self.pictures.prune(&faces);
+    }
+
+    /// The whole path of a setting, its form and the value to write, or `None` when the app cannot write it.
+    pub fn change(&self, path: &str, choice: usize) -> Option<(String, SettingForm, Value)> {
+        settings::change(&lock(&self.info), path, choice)
+    }
+
+    /// The value was sent to the watch: the screens show it before the watch repeats it.
+    pub fn setting_changed(&self, path: &str, value: Value) {
+        self.update(|info| {
+            info.settings.insert(path.into(), value);
+        });
+    }
+
+    pub fn settings_rows(&self) -> Vec<SettingGroup> {
+        settings::rows(&lock(&self.info))
     }
 
     pub fn settings_groups(&self) -> Vec<Group> {
@@ -252,6 +374,7 @@ impl WatchObserver {
 
 impl Listener for WatchObserver {
     fn on_handshake(&self, _conn: &Conn, remote: &Connect) {
+        self.pictures.new_connection();
         self.update(|info| {
             if info.node != remote.id() {
                 *info = WatchInfo {
@@ -277,7 +400,7 @@ impl Listener for WatchObserver {
     }
 
     /// The watch also replays items of its former phones. Only those of its own node are about it.
-    fn on_data_item(&self, _conn: &Conn, item: &SetDataItem) {
+    fn on_data_item(&self, conn: &Conn, item: &SetDataItem) {
         let Some((node, path)) = item.uri().strip_prefix("wear://").and_then(|rest| rest.split_once('/')) else {
             return;
         };
@@ -286,6 +409,37 @@ impl Listener for WatchObserver {
             return;
         }
         self.update(|info| info.read_item(&path, item));
+        if !item.assets.is_empty() && faces::PREFIXES.iter().any(|p| path.starts_with(p)) {
+            let faces = lock(&self.info).faces.clone();
+            let digests: Vec<_> = item.assets.iter().filter_map(|a| a.value.as_ref()?.digest.clone()).collect();
+            for digest in self
+                .pictures
+                .missing(&faces)
+                .into_iter()
+                .filter(|d| digests.contains(d) && self.pictures.ask(d))
+            {
+                // As the stock phone asks, in the name of the app that owns the item.
+                let owner = apps::watch_extension();
+                let fetch = FetchAsset {
+                    package_name: owner.package_name,
+                    asset_name: Some(digest),
+                    permission: Some(false),
+                    signature_digest: owner.signature_digest,
+                };
+                // A closed link brings the item again with the next one.
+                let _ = conn.send(RootMessage {
+                    fetch_asset: Some(fetch),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    fn on_asset(&self, _conn: &Conn, digest: &str, data: &[u8]) {
+        let faces = lock(&self.info).faces.clone();
+        if self.pictures.keep(&faces, digest, data) {
+            (self.on_change)();
+        }
     }
 }
 
@@ -301,6 +455,7 @@ fn is_observed(path: &str) -> bool {
         "/setup/oem_setup_info",
     ]
     .iter()
+    .chain(&faces::PREFIXES)
     .any(|prefix| path.starts_with(prefix))
 }
 

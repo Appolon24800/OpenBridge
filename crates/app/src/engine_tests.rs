@@ -6,7 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use openbridge_datalayer::alarm::{self, DISMISS, SNOOZE};
-use openbridge_datalayer::bundle::Read;
+use openbridge_datalayer::bundle::{Read, Writer};
+use openbridge_datalayer::control;
 use openbridge_transport::api::apps;
 use openbridge_transport::fakewatch::{link, FakeWatch};
 use openbridge_transport::proto::{DataBundle, RootMessage, SetDataItem};
@@ -14,7 +15,7 @@ use openbridge_transport::Stream;
 use prost::Message as _;
 use serde_json::{json, Value};
 
-use crate::engine::{Engine, Event, Page, Switch};
+use crate::engine::{Engine, Event, FaceChange, Page, Switch};
 use crate::platform::{Arg, Platform, PlatformError, Result};
 use crate::view::{LinkView, View};
 
@@ -313,21 +314,21 @@ fn the_watch_hears_of_the_phone_its_features_and_its_notifications() {
     r.phone.called("forgetActions [Text(\"[\\\"0|chat|7\\\"]\")]");
     let mut watch = r.phone.watch();
     watch.handshake();
-    // Five capabilities, the trusted packages, the two records of the alarms, then the notification.
-    let items: Vec<SetDataItem> = (0..9).map(|_| watch.read_until(|m| m.set_data_item.clone())).collect();
+    // Six capabilities, the trusted packages, the two records of the alarms, then the notification.
+    let items: Vec<SetDataItem> = (0..10).map(|_| watch.read_until(|m| m.set_data_item.clone())).collect();
     let uris: Vec<&str> = items.iter().map(SetDataItem::uri).collect();
     assert!(uris[0].contains("/capabilities/com.samsung.wearable.watch6plugin/"), "{uris:?}");
     assert!(uris.iter().any(|u| u.contains("com.sec.android.app.shealth")), "{uris:?}");
-    assert!(uris[4].ends_with("%252Fc_alarm%252Fcapability"), "{uris:?}");
-    assert!(uris[5].ends_with("/trusted_packages"), "{uris:?}");
-    assert!(uris[6].ends_with("/c_alarm/clockpackage_info"), "{uris:?}");
+    assert!(uris[5].ends_with("%252Fc_alarm%252Fcapability"), "{uris:?}");
+    assert!(uris[6].ends_with("/trusted_packages"), "{uris:?}");
+    assert!(uris[7].ends_with("/c_alarm/clockpackage_info"), "{uris:?}");
     // Without a clock app the record says so; `noti_map` is the stock one for this watch.
-    let info = DataBundle::decode(items[6].data()).unwrap();
+    let info = DataBundle::decode(items[7].data()).unwrap();
     assert_eq!((info.boolean("install"), info.int("v")), (Some(false), Some(-1)));
-    assert_eq!(items[7].data(), alarm::noti_map("73be8fe4", true));
-    assert!(uris[8].contains("/bridger/stream_item:0b1d9e00:chat:7"), "{uris:?}");
+    assert_eq!(items[8].data(), alarm::noti_map("73be8fe4", true));
+    assert!(uris[9].contains("/bridger/stream_item:0b1d9e00:chat:7"), "{uris:?}");
     // Dismissed on the watch, it goes on the phone.
-    let uri = uris[8].to_string();
+    let uri = uris[9].to_string();
     watch.data_item(openbridge_transport::proto::SetDataItem {
         uri: Some(uri),
         deleted: Some(true),
@@ -1156,4 +1157,92 @@ fn a_silent_watch_is_named_as_such_and_the_log_tells_the_story() {
         assert!(log.contains(part), "no {part:?} in\n{log}");
     }
     assert!(!log.contains("AA:BB:CC"), "{log}");
+}
+
+fn watch_item(watch: &mut FakeWatch, path: &str, data: Vec<u8>) {
+    watch.data_item(SetDataItem {
+        uri: Some(format!("wear://{}{path}", openbridge_transport::testkit::WATCH)),
+        data: Some(data),
+        deleted: Some(false),
+        last_modified: Some(1),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn the_user_sees_the_state_of_the_watch_and_changes_it() {
+    let r = rig(SAVED);
+    r.engine.send(Event::Resume);
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    r.see_link(LinkView::Connected);
+    let rpc = |watch: &FakeWatch, path: &str| {
+        watch
+            .read_until(|m| m.rpc_request.clone().filter(|q| q.path() == path))
+            .raw_data()
+            .to_vec()
+    };
+    rpc(&watch, control::BATTERY_REQUEST);
+    // 60 %, charging, 40 minutes to go.
+    let mut battery = vec![8, 60, 0x10, 1, 0x40];
+    prost::encoding::encode_varint(40 * 60_000, &mut battery);
+    watch_item(&mut watch, "/batterystate/data/batterystate", battery);
+    let view = r.see("the charger", |v| v.watch.charging);
+    assert_eq!(
+        (view.watch.battery, view.watch.power.as_str()),
+        (Some(60), "Charging, full in 40 min")
+    );
+    r.phone.called("updateService [Text(\"Watch6\"), Text(\"Battery 60%, charging\")]");
+
+    let mode = Writer::new()
+        .string("from", "watch")
+        .string("key", "stringMode")
+        .string("stringMode", "sound");
+    let path = "/w_module_sec_watch_setting/sound_settings/sound_mode";
+    watch_item(&mut watch, path, mode.int("type", 0).encode());
+    r.see("the sound mode", |v| !v.watch_settings.is_empty());
+    r.engine.send(Event::ChangeSetting("sound_settings/sound_mode".into(), 2));
+    let item = watch.read_until(|m| m.set_data_item.clone().filter(|i| i.uri().ends_with(path)));
+    let written = DataBundle::decode(item.data()).unwrap();
+    assert_eq!(
+        (written.string("stringMode"), written.string("from")),
+        (Some("mute"), Some("phone"))
+    );
+    r.see("the new mode", |v| v.watch.states == "Muted");
+
+    r.engine.send(Event::Page(Page::Faces));
+    for id in [2u8, 3] {
+        watch_item(
+            &mut watch,
+            &format!("/favorites/data/favorite/{id}/"),
+            vec![0x0a, 2, 8, id, 0x12, 5, 0x0a, 3, b'a', b'/', b'b'],
+        );
+    }
+    watch_item(&mut watch, "/active/data/active_watch_face", vec![0x12, 2, 8, 2]);
+    r.see("the faces", |v| v.faces.len() == 2 && v.faces[0].active);
+    r.engine.send(Event::Face(FaceChange::Show(3)));
+    let request = rpc(&watch, control::CHANGE_FACE);
+    assert_eq!(request[4..], [0x12, 2, 8, 3]);
+    watch.rpc(control::FACE_ANSWER, &request[..4], &apps::watch_extension());
+    r.see("the new face", |v| v.faces[1].active && !v.faces[1].busy);
+    // The next one stays without an answer.
+    r.engine.send(Event::Face(FaceChange::Show(2)));
+    r.see("the silence", |v| {
+        v.toast == "The watch did not answer" && v.faces[1].active && !v.faces[0].busy
+    });
+
+    r.engine.send(Event::Ring(true));
+    rpc(&watch, control::FIND_WATCH);
+    watch.rpc(
+        control::FIND_WATCH,
+        br#"{"msg_id":"fmw-startalert-rsp","result":true}"#,
+        &apps::watch_extension(),
+    );
+    r.see("the ring", |v| v.ring == "Ringing");
+    watch.rpc(
+        control::FIND_WATCH,
+        br#"{"msg_id":"fmw-finishalert-req","type":"found_device"}"#,
+        &apps::watch_extension(),
+    );
+    r.see("the end of the ring", |v| v.ring.is_empty());
 }

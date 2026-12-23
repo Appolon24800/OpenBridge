@@ -6,6 +6,7 @@ import { App, LinkState, SafeArea, Screen, Service } from "../state.slint";
 component WatchGlyph inherits Rectangle {
     in property <LinkState> link;
     in property <int> battery: -1;
+    in property <bool> charging;
     property <bool> on: root.link == LinkState.connected;
     property <bool> searching: root.link == LinkState.connecting;
     property <bool> has-level: root.on && root.battery >= 0;
@@ -56,7 +57,14 @@ component WatchGlyph inherits Rectangle {
         font-size: Type.headline-medium;
         font-weight: 500;
         horizontal-alignment: center;
-        accessible-label: "Battery " + root.battery + "%";
+        accessible-label: "Battery " + root.battery + "%" + (root.charging ? ", charging" : "");
+    }
+    if root.has-level && root.charging: Symbol {
+        y: 128px;
+        width: 24px;
+        height: 24px;
+        glyph: @image-url("../icons/bolt.svg");
+        ink: Palette.primary;
     }
     if !root.has-level: Symbol {
         width: 40px;
@@ -144,7 +152,7 @@ export component HomePage inherits Rectangle {
                 padding-right: Spacing.s;
                 HorizontalLayout {
                     alignment: center;
-                    WatchGlyph { link: App.watch.chosen ? App.watch.link : LinkState.none; battery: App.watch.battery; }
+                    WatchGlyph { link: App.watch.chosen ? App.watch.link : LinkState.none; battery: App.watch.battery; charging: App.watch.charging; }
                 }
                 if App.watch.chosen: VerticalLayout {
                     padding-top: Spacing.xl;
@@ -156,6 +164,16 @@ export component HomePage inherits Rectangle {
                         font-size: Type.body-large;
                         horizontal-alignment: center;
                         accessible-live-region: polite;
+                    }
+                    if App.watch.power != "": Paragraph {
+                        text: App.watch.power;
+                        color: Palette.on-surface-variant;
+                        horizontal-alignment: center;
+                    }
+                    if App.watch.states != "": Paragraph {
+                        text: App.watch.states;
+                        color: Palette.on-surface-variant;
+                        horizontal-alignment: center;
                     }
                     if App.watch.detail != "": Paragraph {
                         text: App.watch.detail;
@@ -219,6 +237,17 @@ export component HomePage inherits Rectangle {
                     toggled(on) => { App.set-health(on); }
                 }
                 Rectangle { height: Spacing.l; }
+                ListRow {
+                    glyph: @image-url("../icons/watch.svg");
+                    title: "Watch faces";
+                    activated => { App.open(Screen.faces); }
+                }
+                if App.watch.link == LinkState.connected: ListRow {
+                    glyph: @image-url("../icons/volume-up.svg");
+                    title: App.ring == "" ? "Find the watch" : "Stop the ring";
+                    line: App.ring;
+                    activated => { App.ring-watch(App.ring == ""); }
+                }
                 ListRow {
                     glyph: @image-url("../icons/tune.svg");
                     title: "Watch settings";

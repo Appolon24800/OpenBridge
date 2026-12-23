@@ -8,7 +8,7 @@ foreground service.
 | Part | Content |
 | --- | --- |
 | `crates/transport` | Frames, message pieces, the connection, channels, and the session that reconnects |
-| `crates/datalayer` | Companion records, opening messages, notifications, alarms, and what the watch says about itself |
+| `crates/datalayer` | Companion records, opening messages, notifications, alarms, what the watch says about itself, and what the phone asks of it |
 | `crates/media` | The two media protocols of the watch, the choice of the session, the volume scale |
 | `crates/health` | The Samsung Health sync, the inbox, the store, and the Health Connect records |
 | `crates/proxy` | Flow15 and the relay |
@@ -18,7 +18,7 @@ foreground service.
 
 `crates/transport/src/api.rs` is what the feature crates build on. A feature implements `Listener`. The
 `Router` calls the features in wire order: companion records, opening messages, alarms, notifications,
-the two media protocols, health, watch info.
+the two media protocols, health, watch control, watch info.
 
 ## The calls between Rust and Kotlin
 

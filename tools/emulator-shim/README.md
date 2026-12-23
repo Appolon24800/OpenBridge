@@ -50,6 +50,8 @@ One line on port 8702, one line as the answer:
 | `snooze` | Sends `/w_alarm/snooze` |
 | `action N` | Runs the Nth action of the last card, from 0 |
 | `swipe` | Deletes the last card, as a swipe on the watch does |
+| `battery LEVEL STATUS MINUTES` | Writes its battery: status 1 charging, 2 discharging, 4 full |
+| `found` | Ends the ring, as the user does on the watch |
 | `close` | Ends the link, as a watch out of reach |
 | `rpc PATH TEXT` | Sends any other message |
 | `stop` | Ends the fake watch |

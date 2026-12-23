@@ -1,5 +1,7 @@
 //! The short texts of the interface that depend on numbers and times.
 
+use openbridge_datalayer::watchinfo::Power;
+
 /// "7 B", "12.3 KB", "1.0 MB".
 pub fn bytes(n: i64) -> String {
     let n = n.max(0);
@@ -30,6 +32,27 @@ pub fn short_name(name: &str) -> &str {
         name
     } else {
         short
+    }
+}
+
+/// "40 min", "2 h 15 min", "7 h", "2 days".
+pub fn span(minutes: i64) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, m) if h < 5 && m > 0 => format!("{h} h {m} min"),
+        (h, _) if h < 48 => format!("{h} h"),
+        (h, _) => format!("{} days", h / 24),
+    }
+}
+
+/// What the battery does: "Charging, full in 40 min".
+pub fn power(power: &Power) -> String {
+    match (power.minutes, power.charging, power.full) {
+        (.., true) => "Fully charged".into(),
+        (Some(minutes), true, _) => format!("Charging, full in {}", span(minutes)),
+        (None, true, _) => "Charging".into(),
+        (Some(minutes), ..) => format!("About {} left", span(minutes)),
+        _ => String::new(),
     }
 }
 
@@ -74,6 +97,25 @@ pub fn network(kind: Option<(i32, bool)>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_battery_in_words() {
+        let say = |charging, full, minutes| {
+            power(&Power {
+                charging,
+                full,
+                minutes,
+                ..Default::default()
+            })
+        };
+        assert_eq!(say(true, false, Some(40)), "Charging, full in 40 min");
+        assert_eq!(say(true, false, None), "Charging");
+        assert_eq!(say(false, true, None), "Fully charged");
+        assert_eq!(say(false, false, Some(135)), "About 2 h 15 min left");
+        assert_eq!(say(false, false, Some(420)), "About 7 h left");
+        assert_eq!(say(false, false, Some(3000)), "About 2 days left");
+        assert_eq!(say(false, false, None), "");
+    }
 
     #[test]
     fn short_names() {

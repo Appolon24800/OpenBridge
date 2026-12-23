@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
+use openbridge_datalayer::watchinfo::{Edit, SettingGroup as WatchGroup};
 use openbridge_media::Action;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel, Weak};
 
 use crate::developer::{HandshakeText, IdentityText};
-use crate::engine::{Engine, Event, Page, Switch};
+use crate::engine::{Engine, Event, FaceChange, Page, Switch};
 use crate::platform::Phone;
 use crate::view::*;
 use crate::{text, theme};
@@ -45,6 +46,8 @@ struct Shown {
     apps: Rc<VecModel<AppRow>>,
     filter: String,
     icons: HashMap<String, Image>,
+    /// By digest.
+    pictures: HashMap<String, Image>,
     art: (String, Option<Image>),
 }
 
@@ -131,6 +134,7 @@ pub fn run(engine: &'static Arc<Engine>) -> Result<(), slint::PlatformError> {
         apps: Rc::default(),
         filter: String::new(),
         icons: HashMap::new(),
+        pictures: HashMap::new(),
         art: Default::default(),
     }));
     *WINDOW.lock().unwrap() = Some(window.as_weak());
@@ -169,6 +173,7 @@ fn go(window: &AppWindow, engine: &Engine) {
     engine.send(Event::Page(match top {
         Some(Screen::Notifications) => Page::Notifications,
         Some(Screen::Media) => Page::Media,
+        Some(Screen::Faces) => Page::Faces,
         Some(Screen::Developer) => Page::Developer,
         _ => Page::Other,
     }));
@@ -240,6 +245,14 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
     on!(on_set_notifications, |on| Event::Set(Switch::Notifications, on));
     on!(on_set_alarms, |on| Event::Set(Switch::Alarms, on));
     on!(on_set_app, |package, on| Event::SetApp(package.into(), on));
+    on!(on_ring_watch, |on| Event::Ring(on));
+    on!(on_change_setting, |path, choice| Event::ChangeSetting(
+        path.into(),
+        choice.max(0) as usize
+    ));
+    on!(on_show_face, |id| Event::Face(FaceChange::Show(id)));
+    on!(on_remove_face, |id| Event::Face(FaceChange::Remove(id)));
+    on!(on_add_face, |component| Event::Face(FaceChange::Add(component.into())));
     on!(on_set_media, |on| Event::Set(Switch::Media, on));
     app.on_media_command(|command| {
         let action = match command.as_str() {
@@ -362,7 +375,8 @@ fn show(window: &AppWindow, new: Arc<View>) {
     part!(health, set_health, service);
     part!(health_state, set_health_state, health);
     part!(health_records, set_health_records, rows);
-    part!(watch_settings, set_watch_settings, groups);
+    part!(watch_settings, set_watch_settings, setting_groups);
+    part!(ring, set_ring, |line: &&str| SharedString::from(*line));
     part!(about, set_about, groups);
     part!(developer, set_developer, developer);
     part!(log, set_log, |lines: &Vec<crate::applog::Line>| model(lines.iter().map(|l| {
@@ -382,6 +396,10 @@ fn show(window: &AppWindow, new: Arc<View>) {
             post_notifications: p.post_notifications,
             can_connect: v.can_connect,
         });
+    }
+    if old.faces != v.faces || old.more_faces != v.more_faces || old.pictures != v.pictures {
+        app.set_faces(faces(&v.faces, v));
+        app.set_more_faces(faces(&v.more_faces, v));
     }
     if old.players != v.players {
         show_queue(&app, v);
@@ -408,8 +426,62 @@ fn watch(w: &WatchView) -> Watch {
         detail: (&w.detail).into(),
         detail_is_error: w.detail_is_error,
         battery: w.battery.map_or(-1, i32::from),
+        charging: w.charging,
+        power: (&w.power).into(),
+        states: (&w.states).into(),
         fix: w.fix.into(),
     }
+}
+
+/// The side of a picture of a face on the page, in pixels of a dense screen.
+const FACE_PIXELS: u32 = 330;
+
+fn faces(list: &[FaceView], view: &View) -> ModelRc<FaceRow> {
+    let picture = |digest: &str| {
+        SHOWN.with_borrow_mut(|shown| {
+            let shown = shown.as_mut()?;
+            if !shown.pictures.contains_key(digest) {
+                let image = image::load_from_memory(view.pictures.get(digest)?).ok()?;
+                let image = image.thumbnail(FACE_PIXELS, FACE_PIXELS).into_rgba8();
+                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&image, image.width(), image.height());
+                shown.pictures.insert(digest.into(), Image::from_rgba8(buffer));
+            }
+            shown.pictures.get(digest).cloned()
+        })
+    };
+    model(list.iter().map(|f| {
+        let picture = picture(&f.picture);
+        FaceRow {
+            id: f.id.unwrap_or(-1),
+            component: (&f.component).into(),
+            name: (&f.name).into(),
+            has_picture: picture.is_some(),
+            picture: picture.unwrap_or_default(),
+            active: f.active,
+            busy: f.busy,
+        }
+    }))
+}
+
+fn setting_groups(list: &Vec<WatchGroup>) -> ModelRc<SettingGroup> {
+    model(list.iter().map(|group| SettingGroup {
+        title: group.title.into(),
+        rows: model(group.rows.iter().map(|r| {
+            let (kind, choices, current) = match &r.edit {
+                Edit::Nothing => (SettingKind::Fixed, &[][..], 0),
+                Edit::Switch(on) => (SettingKind::Toggle, &[][..], i32::from(*on)),
+                Edit::Choice(names, current) => (SettingKind::Choice, &names[..], *current as i32),
+            };
+            SettingRow {
+                path: r.path.into(),
+                label: r.label.into(),
+                value: (&r.value).into(),
+                kind,
+                choices: model(choices.iter().map(SharedString::from)),
+                current,
+            }
+        })),
+    }))
 }
 
 fn service(s: &ServiceView) -> Service {

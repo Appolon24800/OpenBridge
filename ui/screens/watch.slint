@@ -1,24 +1,59 @@
-import { GroupTitle, Quiet, ScrollPage, ValueRow } from "../m3/components.slint";
-import { App, RowGroup } from "../state.slint";
+import { Label, ListRow, GroupTitle, Quiet, ScrollPage, SwitchRow, Symbol, ValueRow } from "../m3/components.slint";
+import { Palette, Spacing } from "../m3/tokens.slint";
+import { App, LinkState, SettingKind, SettingRow } from "../state.slint";
 
-component GroupsPage inherits ScrollPage {
-    in property <[RowGroup]> groups;
-    in property <string> empty;
-    if root.groups.length == 0: Quiet { text: root.empty; }
-    for group in root.groups: VerticalLayout {
-        if group.title != "": GroupTitle { text: group.title; }
-        for row in group.rows: ValueRow { label: row.label; value: row.value; }
+// A setting with a few choices. A tap opens them under the row.
+component ChoiceRow inherits VerticalLayout {
+    in property <SettingRow> setting;
+    in property <bool> interactive;
+    property <bool> open;
+    ListRow {
+        title: root.setting.label;
+        line: root.setting.value;
+        interactive: root.interactive;
+        activated => { root.open = !root.open; }
+    }
+    if root.open && root.interactive: VerticalLayout {
+        padding-left: Spacing.l;
+        for choice[i] in root.setting.choices: ListRow {
+            title: choice;
+            title-ink: i == root.setting.current ? Palette.primary : Palette.on-surface;
+            activated => {
+                root.open = false;
+                if (i != root.setting.current) { App.change-setting(root.setting.path, i); }
+            }
+            if i == root.setting.current: VerticalLayout {
+                alignment: center;
+                Symbol { glyph: @image-url("../icons/check.svg"); ink: Palette.primary; }
+            }
+        }
     }
 }
 
-export component WatchSettingsPage inherits GroupsPage {
+export component WatchSettingsPage inherits ScrollPage {
     title: "Watch settings";
-    groups: App.watch-settings;
-    empty: "Connect the watch once to see its settings";
+    property <bool> connected: App.watch.link == LinkState.connected;
+    if App.watch-settings.length == 0: Quiet { text: "Connect the watch once to see its settings"; }
+    for group in App.watch-settings: VerticalLayout {
+        GroupTitle { text: group.title; }
+        for row in group.rows: VerticalLayout {
+            if row.kind == SettingKind.fixed: ValueRow { label: row.label; value: row.value; }
+            if row.kind == SettingKind.toggle: SwitchRow {
+                title: row.label;
+                checked: row.current == 1;
+                interactive: root.connected;
+                toggled(on) => { App.change-setting(row.path, on ? 1 : 0); }
+            }
+            if row.kind == SettingKind.choice: ChoiceRow { setting: row; interactive: root.connected; }
+        }
+    }
 }
 
-export component AboutPage inherits GroupsPage {
+export component AboutPage inherits ScrollPage {
     title: "About the watch";
-    groups: App.about;
-    empty: "Connect the watch once to see its details";
+    if App.about.length == 0: Quiet { text: "Connect the watch once to see its details"; }
+    for group in App.about: VerticalLayout {
+        if group.title != "": GroupTitle { text: group.title; }
+        for row in group.rows: ValueRow { label: row.label; value: row.value; }
+    }
 }

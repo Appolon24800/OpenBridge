@@ -8,6 +8,7 @@ import { HomePage } from "screens/home.slint";
 import { SetupPage } from "screens/setup.slint";
 import { HealthPage, InternetPage, MediaPage, NotificationsPage } from "screens/features.slint";
 import { AboutPage, WatchSettingsPage } from "screens/watch.slint";
+import { FacesPage } from "screens/faces.slint";
 import { DeveloperPage } from "screens/developer.slint";
 
 export * from "state.slint";
@@ -67,6 +68,14 @@ component RemoveHealthDialog inherits Dialog {
     destructive: true;
     confirmed => { App.remove-health(); }
     Paragraph { text: "Deletes every record OpenBridge wrote."; color: Palette.on-surface-variant; }
+}
+
+component RemoveFaceDialog inherits Dialog {
+    title: "Remove " + Overlay.face-name + "?";
+    confirm: "Remove";
+    destructive: true;
+    confirmed => { App.remove-face(Overlay.face); }
+    Paragraph { text: "Its style on the watch is lost."; color: Palette.on-surface-variant; }
 }
 
 export component AppWindow inherits Window {
@@ -150,6 +159,7 @@ export component AppWindow inherits Window {
                 if root.page == Screen.media: MediaPage { back => { App.back(); } }
                 if root.page == Screen.internet: InternetPage { back => { App.back(); } }
                 if root.page == Screen.health: HealthPage { back => { App.back(); } }
+                if root.page == Screen.faces: FacesPage { back => { App.back(); } }
                 if root.page == Screen.watch-settings: WatchSettingsPage { back => { App.back(); } }
                 if root.page == Screen.about: AboutPage { back => { App.back(); } }
                 if root.page == Screen.developer: DeveloperPage { back => { App.back(); } }
@@ -179,6 +189,7 @@ export component AppWindow inherits Window {
                 TouchArea { clicked => { Overlay.dialog = DialogKind.none; } }
                 if root.kept-dialog == DialogKind.transfer: TransferDialog { room: shell.width; }
                 if root.kept-dialog == DialogKind.remove-health: RemoveHealthDialog { room: shell.width; }
+                if root.kept-dialog == DialogKind.remove-face: RemoveFaceDialog { room: shell.width; }
             }
         }
     }

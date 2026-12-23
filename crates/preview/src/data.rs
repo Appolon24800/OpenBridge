@@ -29,6 +29,13 @@ pub fn watch(link: LinkState, status: &str, detail: &str, battery: i32) -> Watch
         detail: detail.into(),
         detail_is_error: link == LinkState::Failed,
         battery,
+        charging: false,
+        power: if link == LinkState::Connected {
+            "About 22 h left".into()
+        } else {
+            "".into()
+        },
+        states: "".into(),
         fix: "".into(),
     }
 }
@@ -230,4 +237,59 @@ pub fn log() -> ModelRc<LogRow> {
             })
             .collect(),
     )
+}
+
+fn dial(seed: usize) -> Image {
+    const INKS: [[f32; 3]; 5] = [
+        [240.0, 240.0, 240.0],
+        [250.0, 170.0, 60.0],
+        [90.0, 200.0, 180.0],
+        [230.0, 90.0, 100.0],
+        [130.0, 160.0, 250.0],
+    ];
+    let ink = INKS[seed % INKS.len()];
+    picture(240, |x, y| {
+        let (r, turn) = (x.hypot(y), y.atan2(x) / std::f32::consts::TAU * 12.0);
+        let hand = |angle: f32, length: f32| {
+            let (c, s) = (angle.cos(), angle.sin());
+            let along = x * c + y * s;
+            (0.0..length).contains(&along) && (x * s - y * c).abs() < 0.03
+        };
+        let tick = r > 0.8 && r < 0.92 && (turn - turn.round()).abs() < 0.08;
+        let lit = tick || hand(-0.6 + seed as f32, 0.7) || hand(-2.6 + seed as f32 * 2.0, 0.45) || r < 0.06;
+        let c = |i: usize| if lit { ink[i] as u8 } else { 12 };
+        [c(0), c(1), c(2), if r < 1.0 { 255 } else { 0 }]
+    })
+}
+
+pub fn faces(names: &[&str], favorites: bool) -> ModelRc<FaceRow> {
+    let row = |(i, name): (usize, &&str)| FaceRow {
+        id: if favorites { i as i32 } else { -1 },
+        component: SharedString::from(*name),
+        name: (*name).into(),
+        picture: dial(i + if favorites { 0 } else { 3 }),
+        has_picture: *name != "Health modular",
+        active: favorites && i == 1,
+        busy: false,
+    };
+    list(names.iter().enumerate().map(row).collect())
+}
+
+pub fn setting(label: &str, value: &str, choices: &[&str]) -> SettingRow {
+    SettingRow {
+        path: label.into(),
+        label: label.into(),
+        value: value.into(),
+        kind: match (value, choices) {
+            ("On" | "Off", _) => SettingKind::Toggle,
+            (_, []) => SettingKind::Fixed,
+            _ => SettingKind::Choice,
+        },
+        current: if value == "On" {
+            1
+        } else {
+            choices.iter().position(|c| *c == value).unwrap_or(0) as i32
+        },
+        choices: list(choices.iter().map(|c| SharedString::from(*c)).collect()),
+    }
 }

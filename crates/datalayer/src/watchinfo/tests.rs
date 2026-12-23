@@ -16,7 +16,7 @@ fn observer(saved: WatchInfo) -> (Arc<WatchObserver>, Arc<AtomicUsize>) {
     let count = move || {
         counter.fetch_add(1, Ordering::Relaxed);
     };
-    (WatchObserver::new(saved, Arc::new(|| NOW), count), changes)
+    (WatchObserver::new(saved, None, Arc::new(|| NOW), count), changes)
 }
 
 fn connect(observer: &WatchObserver, node: &str) {
@@ -155,14 +155,22 @@ fn the_newest_battery_level_counts() {
     put(
         &observer,
         "/batterystate/data/batterystate",
-        BatteryState { level: Some(73) }.encode_to_vec(),
+        BatteryState {
+            level: Some(73),
+            ..Default::default()
+        }
+        .encode_to_vec(),
         200,
     );
     assert_eq!(observer.battery(), Some(70));
     put(
         &observer,
         "/batterystate/data/batterystate",
-        BatteryState { level: Some(68) }.encode_to_vec(),
+        BatteryState {
+            level: Some(68),
+            ..Default::default()
+        }
+        .encode_to_vec(),
         400,
     );
     assert_eq!(observer.battery(), Some(68));
@@ -373,7 +381,13 @@ fn the_snapshot_survives_a_restart_and_another_watch_starts_anew() {
     // An item of a former phone of the watch is not about the watch.
     let foreign = SetDataItem {
         uri: Some("wear://b289a3f5/batterystate/data/batterystate".into()),
-        data: Some(BatteryState { level: Some(1) }.encode_to_vec()),
+        data: Some(
+            BatteryState {
+                level: Some(1),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ),
         ..Default::default()
     };
     second.on_data_item(&FakeConnection::new().conn(), &foreign);
@@ -437,10 +451,193 @@ fn a_real_session_fills_the_screens() {
         "1 minute"
     );
     assert_eq!(observer.battery(), Some(56), "the last of the five battery items");
+    let (faces, _) = observer.faces();
+    assert_eq!(faces.iter().map(|f| f.id.unwrap()).collect::<Vec<_>>(), [2, 3, 4]);
+    assert_eq!(faces.iter().filter(|f| f.active).count(), 1);
+    assert!(faces.iter().all(|f| !f.name.is_empty() && f.picture.len() == 27));
+    assert!(
+        observer
+            .settings_rows()
+            .iter()
+            .flat_map(|g| &g.rows)
+            .filter(|r| r.edit != Edit::Nothing)
+            .count()
+            >= 15
+    );
     let about = observer.about_groups();
     assert_eq!(
         rows(&about, "Watch").iter().map(|r| r.0).collect::<Vec<_>>(),
         ["Name", "Model", "Battery", "Apps"]
     );
     assert!(rows(&about, "Software").is_empty(), "this session has no feature exchange");
+}
+
+#[test]
+fn the_power_state_follows_the_newest_message() {
+    let (observer, _) = observer(WatchInfo::default());
+    connect(&observer, WATCH);
+    // The bytes of the stock capture of 2026-11-27: full on a wireless charger.
+    let full = BatteryState {
+        level: Some(100),
+        charging: Some(4),
+        to_full: Some(0),
+        to_empty: Some(-1),
+        ..Default::default()
+    };
+    put(&observer, "/batterystate/data/batterystate", full.encode_to_vec(), 100);
+    let power = |charging, full, saving, minutes| Power {
+        charging,
+        full,
+        saving,
+        minutes,
+    };
+    assert_eq!((observer.battery(), observer.power()), (Some(100), power(false, true, false, None)));
+    let charging = BatteryState {
+        level: Some(60),
+        charging: Some(1),
+        saver: Some(1),
+        to_full: Some(40 * 60_000),
+        to_empty: Some(-1),
+    };
+    put(&observer, "/batterystate/data/batterystate", charging.encode_to_vec(), 200);
+    assert_eq!(observer.power(), power(true, false, true, Some(40)));
+    assert_eq!(observer.states(), ["Power saving"]);
+    // Samsung's item, as in the capture: 24 %, discharging, seven hours left.
+    let samsung = |status| {
+        let data = Writer::new()
+            .int("battery_level", 24)
+            .boolean("psm_status", false)
+            .int("rut_psm_off", 420)
+            .int("status", status)
+            .long("time_remaining", 0);
+        Writer::new().bundle("data", data.build()).encode()
+    };
+    put(&observer, "/c_devicecare/battery/change", samsung(2), 150);
+    assert!(observer.power().charging && observer.power().saving, "an older one changes nothing");
+    put(&observer, "/c_devicecare/battery/change", samsung(3), 300);
+    assert_eq!(
+        (observer.battery(), observer.power()),
+        (Some(24), power(false, false, false, Some(420)))
+    );
+}
+
+fn favorite(observer: &WatchObserver, conn: &Conn, id: u8, component: &str, digest: &str) {
+    let mut data = vec![0x0a, 2, 8, id, 0x12, component.len() as u8 + 2, 0x0a, component.len() as u8];
+    data.extend(component.bytes());
+    let key = format!("{id}-preview");
+    data.extend([0x2a, key.len() as u8 + 2, 0x0a, key.len() as u8]);
+    data.extend(key.bytes());
+    let item = SetDataItem {
+        uri: Some(format!("wear://{WATCH}/favorites/data/favorite/{id}/")),
+        data: Some(data),
+        assets: vec![openbridge_transport::proto::AssetEntry {
+            key: Some(key),
+            value: Some(openbridge_transport::proto::Asset {
+                digest: Some(digest.into()),
+            }),
+            unknown3: Some(4),
+        }],
+        ..Default::default()
+    };
+    observer.on_data_item(conn, &item);
+}
+
+#[test]
+fn the_faces_come_with_their_order_and_their_pictures() {
+    let dir = std::env::temp_dir().join(format!("openbridge-faces-{}", std::process::id()));
+    let new = |saved| WatchObserver::new(saved, Some(dir.clone()), Arc::new(|| NOW), || ());
+    let observer = new(WatchInfo::default());
+    connect(&observer, WATCH);
+    let fake = FakeConnection::new();
+    let conn = fake.conn();
+    favorite(&observer, &conn, 2, "org.example.one/org.example.one.Face", "aaa");
+    favorite(&observer, &conn, 3, "org.example.two/org.example.two.Face", "bbb");
+    favorite(&observer, &conn, 4, "org.example.two/org.example.two.Face", "../bad");
+    // The same picture again, before it came.
+    favorite(&observer, &conn, 3, "org.example.two/org.example.two.Face", "bbb");
+    // 3, 4, 2, and the third is shown.
+    put(&observer, "/favorites/data/favorites_order", vec![0x0a, 3, 3, 4, 2], 1);
+    put(&observer, "/active/data/active_watch_face", vec![0x12, 2, 8, 3, 0x1a, 0], 1);
+    let installed = |package: &str, name: &str, several| {
+        let data = Writer::new()
+            .string("KEY_WATCH_FACE_DISPLAYED_NAME", name)
+            .boolean("KEY_WATCH_FACE_MULTIPLE_FAVORITES_OPT_IN", several);
+        put(&observer, &format!("/watch_face/{package}/{package}.Face"), data.encode(), 1);
+    };
+    installed("org.example.one", "One", false);
+    installed("org.example.two", "Two", true);
+    installed("org.example.new", "New", false);
+
+    let (favorites, more) = observer.faces();
+    let show = |f: &Face| (f.id, f.name.clone(), f.active);
+    assert_eq!(
+        favorites.iter().map(show).collect::<Vec<_>>(),
+        [
+            (Some(3), "Two".into(), true),
+            (Some(4), "Two".into(), false),
+            (Some(2), "One".into(), false)
+        ]
+    );
+    assert_eq!(more.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["New", "Two"]);
+
+    let asked = || -> Vec<FetchAsset> {
+        let sent = fake.sent.lock().unwrap();
+        sent.iter().filter_map(|m| m.fetch_asset.clone()).collect()
+    };
+    assert_eq!(asked().iter().map(|f| f.asset_name()).collect::<Vec<_>>(), ["aaa", "bbb"]);
+    assert_eq!(asked()[0].package_name(), "com.samsung.android.wcs.extension");
+    observer.on_asset(&conn, "aaa", b"one");
+    observer.on_asset(&conn, "zzz", b"of another app");
+    assert_eq!(observer.pictures().keys().collect::<Vec<_>>(), ["aaa"]);
+
+    // After a restart the picture is read from the disk and not asked for again.
+    let again = new(observer.snapshot());
+    connect(&again, WATCH);
+    fake.clear();
+    favorite(&again, &conn, 2, "org.example.one/org.example.one.Face", "aaa");
+    assert!(asked().is_empty());
+    assert_eq!(&*again.pictures()["aaa"], b"one");
+    again.face_changed(2);
+    assert_eq!(again.faces().0.iter().find(|f| f.active).unwrap().id, Some(2));
+    delete(&again, "/favorites/data/favorite/2/");
+    again.prune_pictures();
+    assert!(again.pictures().is_empty() && !dir.join("aaa").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn only_a_setting_in_a_known_form_can_be_changed() {
+    let (observer, _) = observer(WatchInfo::default());
+    connect(&observer, WATCH);
+    setting(&observer, "/sound_settings/sound_mode", |w, k| w.string(k, "mute"));
+    setting(&observer, "/display/always_on_display", |w, k| w.boolean(k, true));
+    setting(&observer, "/display/screen_time_out/selected_item", |w, k| w.int(k, 1));
+    setting(&observer, "/display/screen_time_out/list", |w, k| w.longs(k, vec![15, 30, 60]));
+    setting(&observer, "/securitysetting/wrist_detection", |w, k| w.boolean(k, false));
+    let edit = |label: &str| {
+        let rows = observer.settings_rows().into_iter().flat_map(|g| g.rows);
+        rows.into_iter().find(|r| r.label == label).unwrap().edit
+    };
+    assert_eq!(edit("Sound mode"), Edit::Choice(strings(&["Sound", "Vibrate", "Mute"]), 2));
+    assert_eq!(edit("Always on display"), Edit::Switch(true));
+    assert_eq!(
+        edit("Screen timeout"),
+        Edit::Choice(strings(&["15 seconds", "30 seconds", "1 minute"]), 1)
+    );
+    assert_eq!(edit("Wrist detection"), Edit::Nothing, "it is a lock");
+    assert_eq!(observer.states(), ["Muted"]);
+
+    let (path, form, value) = observer.change("sound_settings/sound_mode", 1).unwrap();
+    assert_eq!(path, "/w_module_sec_watch_setting/sound_settings/sound_mode");
+    assert_eq!((form.key.as_str(), form.kind, &value), ("theValue", 1, &Value::from("vibrate")));
+    observer.setting_changed("sound_settings/sound_mode", value);
+    assert_eq!(observer.states(), ["Vibrates"]);
+    assert_eq!(observer.change("display/always_on_display", 0).unwrap().2, Value::from(false));
+    assert_eq!(
+        observer.change("display/screen_time_out/selected_item", 2).unwrap().2,
+        Value::from(2)
+    );
+    assert_eq!(observer.change("display/screen_time_out/selected_item", 3), None);
+    assert_eq!(observer.change("securitysetting/wrist_detection", 0), None);
+    assert_eq!(observer.change("unknown", 0), None);
 }
