@@ -201,6 +201,11 @@ export component HomePage inherits Rectangle {
                     activated => { App.open(Screen.about); }
                 }
             }
+            ListRow {
+                glyph: @image-url("../icons/share.svg");
+                title: "Send the log";
+                activated => { App.send-log(); }
+            }
             if App.developer-unlocked: ListRow {
                 glyph: @image-url("../icons/code.svg");
                 title: "Developer";

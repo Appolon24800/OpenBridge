@@ -5,6 +5,7 @@ mod advert;
 mod applog;
 mod developer;
 mod devices;
+mod diagnostics;
 pub mod engine;
 mod internet;
 mod link;

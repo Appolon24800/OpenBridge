@@ -153,6 +153,9 @@ pub struct Connect {
     pub network_id: Option<String>,
     #[prost(bool, optional, tag = "9")]
     pub is_migrating: Option<bool>,
+    /// The phone a watch leaves: the node id it still knows. In the watch's hello during a transfer.
+    #[prost(string, optional, tag = "10")]
+    pub migrating_from: Option<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

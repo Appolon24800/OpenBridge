@@ -46,6 +46,8 @@ internal object WindowRequests {
 
     fun openBluetoothSettings() = onWindow { open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
 
+    fun share(chooser: Intent) = onWindow { open(chooser) }
+
     fun openHealthSettings() = onWindow {
         if (!open(HealthConnectClient.getHealthConnectManageDataIntent(this))) open(Intent(HEALTH_CONNECT_SETTINGS))
     }

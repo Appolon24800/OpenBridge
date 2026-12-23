@@ -6,6 +6,7 @@ import org.openbridge.app.platform.Apps
 import org.openbridge.app.platform.Association
 import org.openbridge.app.platform.Audio
 import org.openbridge.app.platform.Bluetooth
+import org.openbridge.app.platform.Diagnostics
 import org.openbridge.app.platform.GattTransfer
 import org.openbridge.app.platform.Health
 import org.openbridge.app.platform.MediaSessions
@@ -30,8 +31,8 @@ object Platform {
         context = application
     }
 
-    @JvmStatic fun startService(text: String) = ServiceControl.start(text)
-    @JvmStatic fun updateService(text: String) = ServiceControl.update(text)
+    @JvmStatic fun startService(title: String, text: String) = ServiceControl.start(title, text)
+    @JvmStatic fun updateService(title: String, text: String) = ServiceControl.update(title, text)
     @JvmStatic fun stopService() = ServiceControl.stop()
 
     @JvmStatic fun permissions(): String = Phone.permissions(context)
@@ -50,6 +51,12 @@ object Platform {
 
     @JvmStatic fun bonded(): String = Bluetooth.bonded()
     @JvmStatic fun createBond(address: String): Boolean = Bluetooth.createBond(address)
+    @JvmStatic fun isLinked(address: String): Boolean = Diagnostics.isLinked(address)
+    @JvmStatic fun fetchServices(address: String): Boolean = Diagnostics.fetchServices(address)
+    @JvmStatic fun snapshot(): String = Diagnostics.snapshot()
+    @JvmStatic fun systemLog(): String = Diagnostics.systemLog()
+    @JvmStatic fun shareLog(path: String) = Diagnostics.shareLog(path)
+
     @JvmStatic fun startScan() = Scan.start()
     @JvmStatic fun stopScan() = Scan.stop()
 

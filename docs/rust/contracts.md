@@ -56,6 +56,7 @@ external fun audioChanged(outputs: Boolean) // the volume, or with true the outp
 external fun bondedChanged()
 external fun deviceNear(address: String)    // a Bluetooth link with it opened
 external fun keyMissing(address: String)    // it lost the keys of its pairing (Android 16)
+external fun diagnostic(line: String)       // for the log file only: an event of the Bluetooth stack, a crash
 external fun scanResult(address: String, name: String?, rssi: Int, record: ByteArray)
 external fun scanFailed(message: String)
 external fun gattEvent(event: String, status: Int, data: ByteArray?) // "ready", "written", "data", "failed" (data: UTF-8 reason)
@@ -73,7 +74,7 @@ All `@JvmStatic`, from any thread. An exception reaches Rust as an error, with
 `SecurityException` told apart from the rest. Methods that need a window do nothing without one.
 
 ```kotlin
-fun startService(text: String); fun updateService(text: String); fun stopService()
+fun startService(title: String, text: String); fun updateService(title: String, text: String); fun stopService()
 fun permissions(): String   // {nearby, scan, postNotifications, notificationAccess, bluetoothOn}
 fun phone(): String         // the same object as above, read again (the locale changes)
 fun look(): String          // {seed: 0xRRGGBB|absent before Android 12, dark, animations}
@@ -88,6 +89,10 @@ fun write(handle: Int, data: ByteArray)            // whole, then flush
 fun close(handle: Int)                             // never throws
 fun bonded(): String        // [{address, name, fixed}]: fixed unless the address may be a private one of Bluetooth LE
 fun startScan(); fun stopScan(); fun createBond(address: String): Boolean
+fun isLinked(address: String): Boolean      // any Bluetooth connection with it
+fun fetchServices(address: String): Boolean // the answer is a Native.diagnostic
+fun snapshot(): String; fun systemLog(): String // text for the log that is sent
+fun shareLog(path: String)                  // a copy in Downloads, then the share menu
 fun gattStart(address: String, service: String, characteristic: String, mtu: Int, request: ByteArray)
 fun gattStop()
 fun associate(address: String?); fun associations(): String // [address]

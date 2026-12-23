@@ -20,6 +20,8 @@ use crate::tap::{FrameListener, LinkTap, Taps};
 use crate::{CloseReason, Conn, ConnectionConfig, ConnectionEvent, Listener, LogFn, LogLevel, Store, Stream, WearConnection};
 
 /// How long the end of a session waits for its last messages to be written.
+/// How the reason starts when the link opened and the watch said nothing on it.
+pub const NO_ANSWER: &str = "The watch did not answer the greeting";
 const GRACEFUL_CLOSE: Duration = Duration::from_secs(2);
 /// A watch sends its `Connect` at once. One that has said nothing for this long hears ours first.
 const SILENT_WATCH: Duration = Duration::from_secs(5);
@@ -855,12 +857,15 @@ impl Worker<'_> {
                 Err(RecvTimeoutError::Disconnected) | Ok(Command::Stop) => return self.stop(conn),
                 Err(RecvTimeoutError::Timeout) if greet.is_some_and(|at| at <= Instant::now()) => {
                     greet = None;
+                    if conn.remote().is_none() {
+                        self.inner.log("The watch says nothing. The phone speaks first.");
+                    }
                     conn.greet();
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     let what = match conn.remote() {
                         Some(_) => "The watch did not finish the phone transfer",
-                        None => "The watch did not answer the greeting",
+                        None => NO_ANSWER,
                     };
                     let seconds = timeout.unwrap_or_default().as_secs_f32();
                     return Outcome::no_link(format!("{what} within {seconds} seconds."));
@@ -1115,6 +1120,7 @@ mod tests {
             peer_minimum_version: Some(2),
             network_id: Some("net".into()),
             is_migrating: Some(true),
+            migrating_from: None,
         };
         assert_eq!(config.connect, expected);
         assert_eq!(

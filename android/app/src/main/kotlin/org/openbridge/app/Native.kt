@@ -35,6 +35,7 @@ object Native {
     external fun bondedChanged()
     external fun deviceNear(address: String)
     external fun keyMissing(address: String)
+    external fun diagnostic(line: String)
     external fun scanResult(address: String, name: String?, rssi: Int, record: ByteArray)
     external fun scanFailed(message: String)
     external fun gattEvent(event: String, status: Int, data: ByteArray?)

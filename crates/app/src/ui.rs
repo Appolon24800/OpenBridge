@@ -229,6 +229,7 @@ fn connect(window: &AppWindow, engine: &'static Arc<Engine>) {
         }
     };
     app.on_connect(move || connected(Event::Connect));
+    on!(on_send_log, || Event::SendLog);
     on!(on_disconnect, || Event::Disconnect);
     on!(on_choose_watch, |address| Event::ChooseWatch(address.into()));
     on!(on_forget_watch, || Event::ForgetWatch);

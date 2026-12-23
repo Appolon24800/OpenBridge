@@ -208,6 +208,8 @@ pub struct WearConnection {
     started: Instant,
     /// Milliseconds after `started`.
     last_received: AtomicU64,
+    bytes_in: AtomicU64,
+    bytes_out: AtomicU64,
     closer: Arc<dyn Fn() + Send + Sync>,
     /// How many of the two threads have not ended.
     unfinished: Mutex<u8>,
@@ -238,6 +240,8 @@ impl WearConnection {
             reader: OnceLock::new(),
             started: Instant::now(),
             last_received: AtomicU64::new(0),
+            bytes_in: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
             closer,
             unfinished: Mutex::new(2),
             finished: Condvar::new(),
@@ -503,6 +507,7 @@ impl WearConnection {
                 return;
             }
             last_sent = Instant::now();
+            self.bytes_out.fetch_add(batch.len() as u64, Ordering::Relaxed);
             lock(&self.outbox).written += 1;
             self.progress.notify_all();
         }
@@ -555,6 +560,7 @@ impl WearConnection {
 
     fn read_loop(self: &Arc<Self>, input: Box<dyn Read + Send>) {
         let _ = self.reader.set(thread::current().id());
+        let input = Counted { conn: self, input };
         let mut frames = FrameReader::with_limits(input, self.config.max_frame, self.config.max_skipped_frame);
         let mut inbound = Inbound {
             conn: self,
@@ -621,9 +627,12 @@ impl WearConnection {
         }
         self.ready.notify_all();
         self.progress.notify_all();
-        if reason != CloseReason::Local {
-            self.log(&format!("Connection closed: {reason}"));
-        }
+        self.log(&format!(
+            "Connection closed: {reason} It lasted {:.1} s, with {} bytes sent and {} received.",
+            self.started.elapsed().as_secs_f32(),
+            self.bytes_out.load(Ordering::Relaxed),
+            self.bytes_in.load(Ordering::Relaxed),
+        ));
         if let Err(panic) = catch_unwind(AssertUnwindSafe(|| (self.closer)())) {
             self.log(&format!("Closing the link failed: {}", panic_text(&*panic)));
         }
@@ -726,6 +735,23 @@ impl Connection for WearConnection {
             None if self.is_open() => Ok(()),
             None => Err(Closed),
         }
+    }
+}
+
+/// Counts what arrives, whole frames or not.
+struct Counted<'a> {
+    conn: &'a WearConnection,
+    input: Box<dyn Read + Send>,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.input.read(buffer)?;
+        if self.conn.bytes_in.fetch_add(read as u64, Ordering::Relaxed) == 0 && read > 0 {
+            let after = self.conn.started.elapsed().as_millis();
+            self.conn.log(&format!("The watch sent its first {read} bytes after {after} ms."));
+        }
+        Ok(read)
     }
 }
 
@@ -852,6 +878,12 @@ impl Inbound<'_> {
         let Some(answer) = &control.account_match else {
             return refused("The watch sent an incomplete account check.");
         };
+        // Their number only: the names stay out of every log.
+        self.conn.log(&format!(
+            "The transfer: operation {:?} with {} account(s)",
+            answer.operation,
+            answer.accounts.len()
+        ));
         match (stage, answer.operation.and_then(|o| Operation::try_from(o).ok())) {
             (Stage::Accounts, Some(Operation::AccountsResponse)) => {
                 self.stage = Some(Stage::Confirmation);

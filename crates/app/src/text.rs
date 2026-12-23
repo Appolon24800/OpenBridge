@@ -18,6 +18,21 @@ pub fn bytes(n: i64) -> String {
     format!("{value:.1} {unit}")
 }
 
+/// "Watch6 Classic" for "Galaxy Watch6 Classic (4N1Y)": without the maker's prefix and the serial at the end.
+pub fn short_name(name: &str) -> &str {
+    let name = name.trim();
+    let short = match name.rsplit_once(" (") {
+        Some((short, serial)) if serial.ends_with(')') => short,
+        _ => name,
+    };
+    let short = short.strip_prefix("Galaxy ").unwrap_or(short).trim();
+    if short.is_empty() {
+        name
+    } else {
+        short
+    }
+}
+
 /// "4:05", "1:02:09".
 #[cfg(any(test, target_os = "android"))]
 pub fn duration(ms: i64) -> String {
@@ -59,6 +74,17 @@ pub fn network(kind: Option<(i32, bool)>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_names() {
+        assert_eq!(short_name("Galaxy Watch6 Classic (4N1Y)"), "Watch6 Classic");
+        assert_eq!(short_name("Galaxy Watch6"), "Watch6");
+        assert_eq!(short_name("My watch (left) hand"), "My watch (left) hand");
+        assert_eq!(
+            (short_name("Galaxy "), short_name("(4N1Y)"), short_name("")),
+            ("Galaxy", "(4N1Y)", "")
+        );
+    }
 
     #[test]
     fn sizes() {

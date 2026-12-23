@@ -24,8 +24,8 @@ use openbridge_media::player::Audio;
 use openbridge_media::{Action, Media, Phone as MediaPhone, Session as Player};
 use openbridge_proxy::{Event as RelayEvent, NetworkState, ProxyWatchdog, Relay};
 use openbridge_transport::{
-    apps, ConnectOptions, CsvDump, Direction, HandshakeConfig, NodeIdentity, NodeIdentityStore, ReconnectPolicy, Router, RpcSequence,
-    SeqIdStore, Session, SessionConfig, SessionState,
+    apps, session::NO_ANSWER, ConnectOptions, CsvDump, Direction, HandshakeConfig, NodeIdentity, NodeIdentityStore, ReconnectPolicy,
+    Router, RpcSequence, SeqIdStore, Session, SessionConfig, SessionState,
 };
 
 use crate::adapters::{HealthConnect, Notifications, Players, WatchLink, Worker, GETTING_READY};
@@ -33,6 +33,7 @@ use crate::advert::Transfer;
 use crate::applog::{now_ms, AppLog};
 use crate::developer::{load_handshake, save_handshake, HandshakeText, IdentityText};
 use crate::devices::{Device, Devices};
+use crate::diagnostics::{self, Logged};
 use crate::internet::Internet;
 use crate::link::{Link, Service, Session as SessionPhase, Step};
 use crate::platform::{Arg, Bonded, InstalledApp, Permissions, Phone, PhoneInfo, Platform, PlatformError};
@@ -53,6 +54,9 @@ const RETURN_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 50 } else {
 const REFUSED_WITHIN: Duration = Duration::from_secs(5);
 /// The watch also drops a single link now and then (2026-11-28).
 const REFUSALS: u32 = 3;
+/// Two silences are a watch that is stuck. A restart of the watch ended that on 2026-11-27 and 2026-11-28.
+const SILENCES: u32 = 2;
+const LOOK_AGAIN: Duration = Duration::from_secs(120);
 const PAIR_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 const NEAR_AGAIN: Duration = Duration::from_secs(30);
 const KEEP_DUMPS: usize = 30;
@@ -102,6 +106,8 @@ pub enum Event {
     Near(String),
     /// This device no longer has the keys of its pairing.
     KeyMissing(String),
+    /// A line for the log, of what only Android's side sees.
+    Diagnostic(String),
     Heard {
         address: String,
         name: Option<String>,
@@ -142,6 +148,8 @@ pub enum Event {
     ResetHandshake,
     SavePhoneName(String),
     ClearLog,
+    SendLog,
+    LogSent(std::result::Result<(), String>),
     Scan(bool),
     ScanAll(bool),
     PairWatch,
@@ -174,6 +182,20 @@ struct Switches {
     on: HashMap<&'static str, AtomicBool>,
 }
 
+const ALL_SWITCHES: [Switch; 8] = {
+    use Switch::*;
+    [
+        Notifications,
+        Media,
+        Internet,
+        Health,
+        HealthWrite,
+        CompanionIdentity,
+        PluginHandshake,
+        FrameLog,
+    ]
+};
+
 fn switch_key(switch: Switch) -> (&'static str, bool) {
     match switch {
         Switch::Notifications => ("bridger_enabled", true),
@@ -190,18 +212,7 @@ fn switch_key(switch: Switch) -> (&'static str, bool) {
 
 impl Switches {
     fn load(settings: Arc<Settings>) -> Self {
-        use Switch::*;
-        let all = [
-            Notifications,
-            Media,
-            Internet,
-            Health,
-            HealthWrite,
-            CompanionIdentity,
-            PluginHandshake,
-            FrameLog,
-        ];
-        let on = all
+        let on = ALL_SWITCHES
             .map(switch_key)
             .map(|(key, default)| (key, AtomicBool::new(settings.flag(key, default))))
             .into();
@@ -244,6 +255,18 @@ impl Engine {
         legacy: &str,
         info: PhoneInfo,
     ) -> Result<Arc<Self>, Box<dyn std::error::Error + Send + Sync>> {
+        let log = AppLog::default();
+        log.keep_in(&files.join("logs"));
+        log.info(&format!(
+            "OpenBridge {} starts on {} {}, Android {} ({})",
+            info.version, info.brand, info.model, info.release, info.sdk
+        ));
+        let crash = log.clone();
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic| {
+            crash.crash(&format!("Panic: {panic}"));
+            hook(panic);
+        }));
         std::fs::create_dir_all(databases)?;
         let settings = Arc::new(Settings::open(&databases.join("openbridge.db"))?);
         settings.import_legacy(legacy)?;
@@ -257,7 +280,10 @@ impl Engine {
             rules: rules.clone(),
             switches: switches.clone(),
             own_package: info.own_package.clone(),
-            phone: Phone(platform),
+            phone: Phone(Arc::new(Logged {
+                inner: platform,
+                log: log.clone(),
+            })),
         });
         let core = Core::new(Setup {
             phone: engine.phone.clone(),
@@ -268,6 +294,7 @@ impl Engine {
             switches,
             rules,
             events,
+            log,
         })?;
         let weak = Arc::downgrade(&engine);
         std::thread::Builder::new()
@@ -314,6 +341,7 @@ struct Setup<'a> {
     switches: Arc<Switches>,
     rules: Arc<AppRules>,
     events: Sender<Event>,
+    log: AppLog,
 }
 
 struct Core {
@@ -349,6 +377,8 @@ struct Core {
     watch_address: Arc<Mutex<Option<String>>>,
     permissions: Permissions,
     problem: Option<String>,
+    /// The title and the text of the service's notification, as Android has them.
+    notice: (String, String),
     /// How often this connection still tells the watch that its setup is complete.
     setup_notices: u32,
     /// The chosen watch is among the paired devices. `None` until they were read.
@@ -362,6 +392,10 @@ struct Core {
     /// When the current link opened, and how many in a row the watch closed at once.
     opened: Option<Instant>,
     refusals: u32,
+    /// How many links in a row the watch left without a word.
+    silent: u32,
+    /// When the state of the phone's Bluetooth last went to the log because of a failure.
+    looked: Option<Instant>,
     /// When a link of the watch last ended a wait. The failing attempts open links too.
     near: Option<Instant>,
     /// Why the last link ended.
@@ -416,8 +450,8 @@ impl Core {
             switches,
             rules,
             events,
+            log,
         } = setup;
-        let log = AppLog::default();
         let say = log.function();
         let clock = system_clock();
         let on = |switch: Switch| {
@@ -535,6 +569,22 @@ impl Core {
             log: say,
         }));
 
+        let frames = log.clone();
+        session.add_frame_listener(Arc::new(move |event| {
+            // The watch sends large files in many pieces.
+            if event.seq <= 300 || !event.is_bulk() {
+                frames.detail(&format!(
+                    "s{} #{} {} {}",
+                    event.session,
+                    event.seq,
+                    event.direction,
+                    event.summary()
+                ));
+            }
+        }));
+
+        // The accounts that older versions asked for.
+        settings.put(APP, "last_transfer_accounts", None);
         let watch = settings.get(APP, "target_address").map(|address| Watch {
             name: settings.get(APP, "target_label").unwrap_or_else(|| address.clone()),
             address,
@@ -576,6 +626,7 @@ impl Core {
             watch_address,
             permissions: Permissions::default(),
             problem: None,
+            notice: Default::default(),
             setup_notices: 0,
             paired: None,
             settling: Arc::default(),
@@ -583,6 +634,8 @@ impl Core {
             forgotten: false,
             opened: None,
             refusals: 0,
+            silent: 0,
+            looked: None,
             near: None,
             lost: String::new(),
             internet: None,
@@ -637,11 +690,15 @@ impl Core {
                     self.session.disconnect();
                     return;
                 }
+                if let Some(text) = diagnostics::describe(&e) {
+                    self.log.detail(&text);
+                }
                 self.handle(e);
                 event = inbox.try_recv().ok();
             }
             self.fire();
             self.reconcile();
+            self.update_notice();
             let Some(engine) = engine.upgrade() else { return };
             self.show(&engine);
         }
@@ -769,6 +826,7 @@ impl Core {
             }
             Event::BondedChanged => self.load_bonded(),
             Event::Near(address) => self.watch_is_near(&address),
+            Event::Diagnostic(text) => self.log.detail(&text),
             Event::KeyMissing(address) => self.forgotten |= self.is_chosen(&address),
             Event::Heard {
                 address,
@@ -899,6 +957,12 @@ impl Core {
                 *self.phone_name.lock().unwrap() = name;
                 self.say("Saved. It applies on the next connection.");
             }
+            Event::SendLog => self.send_log(),
+            Event::LogSent(Ok(())) => self.say("The log is in Downloads"),
+            Event::LogSent(Err(e)) => {
+                self.log.error(&format!("The log could not be sent: {e}"));
+                self.say("The log could not be saved");
+            }
             Event::ClearLog => self.log.clear(),
             Event::Scan(true) => self.start_scan(),
             Event::Scan(false) => self.stop_scan(),
@@ -965,8 +1029,10 @@ impl Core {
             match step {
                 Step::StartService => {
                     self.link.service = Service::Starting;
-                    let text = self.service_text();
-                    if let Err(e) = self.phone.0.act("startService", &[Arg::Text(&text)]) {
+                    let (title, text) = self.notice();
+                    let started = self.phone.0.act("startService", &[Arg::Text(&title), Arg::Text(&text)]);
+                    self.notice = (title, text);
+                    if let Err(e) = started {
                         self.handle(Event::ServiceFailed(e.message));
                     }
                 }
@@ -1025,6 +1091,8 @@ impl Core {
             } => self.opened = Some(Instant::now()),
             SessionState::Reconnecting { reason, .. } => {
                 self.lost = reason.clone();
+                self.silent = if reason.starts_with(NO_ANSWER) { self.silent + 1 } else { 0 };
+                self.look_at_the_link();
                 if let Some(opened) = self.opened.take() {
                     let refused = opened.elapsed() < REFUSED_WITHIN;
                     self.refusals = if refused { self.refusals + 1 } else { 0 };
@@ -1036,6 +1104,7 @@ impl Core {
                 self.settings.set_number("last_connected", now_ms());
                 self.problem = None;
                 self.forgotten = false;
+                self.silent = 0;
             }
             _ => {}
         }
@@ -1046,10 +1115,60 @@ impl Core {
         }
         self.arm_watchdog();
         self.state = state;
-        if self.link.service == Service::Up && self.state.is_active() {
-            let text = self.service_text();
-            self.phone.act("updateService", &[Arg::Text(&text)]);
+    }
+
+    /// After a failure: what Android says about the watch, and which services the watch offers now.
+    fn look_at_the_link(&mut self) {
+        let Some(watch) = &self.watch else { return };
+        if self.looked.is_some_and(|at| at.elapsed() < LOOK_AGAIN) {
+            return;
         }
+        self.looked = Some(Instant::now());
+        let (phone, log, address) = (self.phone.clone(), self.log.clone(), watch.address.clone());
+        self.slow.run(move || {
+            log.detail(&format!(
+                "The phone after a failure:\n{}",
+                phone.0.text("snapshot", &[]).unwrap_or_default()
+            ));
+            // Its answer comes as a diagnostic.
+            let _ = phone.0.ask("fetchServices", &[Arg::Text(&address)]);
+        });
+    }
+
+    fn send_log(&mut self) {
+        self.say("Preparing the log");
+        let settings: Vec<String> = ALL_SWITCHES.iter().map(|s| format!("{s:?}={}", self.switches.get(*s))).collect();
+        let identity = self.identity.lock().unwrap().clone();
+        let watch = self.watch_view();
+        let head = format!(
+            "OpenBridge {} log\nshown: {} / {}\nwatch: {:?}\nsession: {:?}\nlink: {:?}\npaired {:?}, key lost {}, refusals {}, silent {}\nidentity: {identity:?}, first sequence id {}\nhandshake: {:?}\nswitches: {}\npermissions: {:?}",
+            self.version,
+            watch.status,
+            watch.detail,
+            self.watch,
+            self.state,
+            self.link,
+            self.paired,
+            self.forgotten,
+            self.refusals,
+            self.silent,
+            self.settings.number("sync_seq_id_start"),
+            self.handshake,
+            settings.join(", "),
+            self.permissions,
+        );
+        let (phone, log, events) = (self.phone.clone(), self.log.clone(), self.events.clone());
+        self.slow.run(move || {
+            let read = |name| phone.0.text(name, &[]).unwrap_or_else(|e| format!("not read: {e}"));
+            let head = format!("{head}\n\n==== the phone\n{}", read("snapshot"));
+            let sent = log.export(&head, &read("systemLog")).map_err(|e| e.to_string()).and_then(|path| {
+                phone
+                    .0
+                    .act("shareLog", &[Arg::Text(&path.to_string_lossy())])
+                    .map_err(|e| e.to_string())
+            });
+            let _ = events.send(Event::LogSent(sent));
+        });
     }
 
     fn send_setup_complete(&mut self) {
@@ -1063,16 +1182,30 @@ impl Core {
         }
     }
 
-    fn service_text(&self) -> String {
+    /// The title and the text of the notification: the watch, and its battery while it is connected.
+    fn notice(&self) -> (String, String) {
+        let title = self.watch.as_ref().map_or("Watch", |w| text::short_name(&w.name));
         if self.link.transfer {
-            return "Asking the watch for a transfer".into();
+            return (title.into(), "Asking the watch for a transfer".into());
         }
-        let watch = self.watch.as_ref().map_or("the watch", |w| w.name.as_str());
-        match &self.state {
-            SessionState::Connected { .. } => format!("Connected to {watch}"),
-            SessionState::Reconnecting { .. } => format!("Looking for {watch}"),
-            SessionState::Connecting { transfer: true, .. } => format!("Setting up {watch}"),
-            _ => format!("Connecting to {watch}"),
+        let watch = self.watch_view();
+        let text = match (watch.link, watch.battery) {
+            (LinkView::Connected, Some(level)) => format!("Battery {level}%"),
+            // While the service starts, the session has not begun.
+            (LinkView::Off, _) => "Connecting".into(),
+            _ => watch.status,
+        };
+        (title.into(), text)
+    }
+
+    fn update_notice(&mut self) {
+        if self.link.service != Service::Up || !(self.link.wanted || self.link.transfer) {
+            return;
+        }
+        let notice = self.notice();
+        if notice != self.notice {
+            self.phone.act("updateService", &[Arg::Text(&notice.0), Arg::Text(&notice.1)]);
+            self.notice = notice;
         }
     }
 
@@ -1730,6 +1863,10 @@ impl Core {
                 fix: "Open Bluetooth settings",
                 ..view(LinkView::Connecting, "The watch refuses the connection", detail.into(), false)
             };
+        }
+        if self.link.wanted && !connected && self.silent >= SILENCES {
+            let detail = "It is paired and in range, but says nothing. Restart the watch.";
+            return view(LinkView::Connecting, "The watch does not answer", detail.into(), false);
         }
         match &self.state {
             _ if self.link.session == SessionPhase::Ending => view(LinkView::Off, "Disconnecting", String::new(), false),

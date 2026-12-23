@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import org.openbridge.app.platform.Bluetooth
+import org.openbridge.app.platform.Diagnostics
 import org.openbridge.app.platform.Phone
 import org.openbridge.app.platform.legacyPreferences
 
@@ -17,6 +18,7 @@ class OpenBridgeApp : Application() {
         val databases = checkNotNull(getDatabasePath("any").parentFile).apply { mkdirs() }
         Native.start(filesDir.path, databases.path, legacyPreferences(this), Phone.describe(this))
         Bluetooth.reportChanges(this)
+        Diagnostics.reportEvents(this)
     }
 
     private fun createChannel() {

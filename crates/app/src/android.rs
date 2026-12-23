@@ -289,6 +289,9 @@ native!(Java_org_openbridge_app_Native_bondedChanged(_env) { tell(Event::BondedC
 native!(Java_org_openbridge_app_Native_deviceNear(env, address: JString<'l>) {
     tell(Event::Near(text(env, &address)?.unwrap_or_default()))
 });
+native!(Java_org_openbridge_app_Native_diagnostic(env, line: JString<'l>) {
+    tell(Event::Diagnostic(text(env, &line)?.unwrap_or_default()))
+});
 native!(Java_org_openbridge_app_Native_keyMissing(env, address: JString<'l>) {
     tell(Event::KeyMissing(text(env, &address)?.unwrap_or_default()))
 });

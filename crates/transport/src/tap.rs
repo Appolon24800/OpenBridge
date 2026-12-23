@@ -62,6 +62,30 @@ impl FrameEvent<'_> {
         )
     }
 
+    /// A part of a larger message.
+    pub fn is_bulk(&self) -> bool {
+        self.length > 2_000
+    }
+
+    /// What the frame is, without what it says: no text of a notification, no health record, no account.
+    pub fn summary(&self) -> String {
+        if self.skipped {
+            return format!("skipped a frame of {} bytes", self.length);
+        }
+        let piece = match MessagePiece::decode(self.payload) {
+            Ok(piece) => piece,
+            Err(e) => return format!("not a piece ({e}), {} bytes", self.length),
+        };
+        let data = piece.data.unwrap_or_default();
+        match (piece.this_piece.unwrap_or(1), piece.total_pieces.unwrap_or(1)) {
+            (_, ..=1) => match RootMessage::decode(&data[..]) {
+                Ok(root) => summarize(&root),
+                Err(e) => format!("not a message ({e}), {} bytes", data.len()),
+            },
+            (this, total) => format!("piece {this}/{total}, {} bytes", data.len()),
+        }
+    }
+
     /// The decoded frame, cut at about `max` bytes.
     pub fn describe(&self, max: usize) -> String {
         if self.skipped {
@@ -86,6 +110,64 @@ impl FrameEvent<'_> {
         }
         out.text
     }
+}
+
+fn summarize(root: &RootMessage) -> String {
+    let size = |data: &Option<Vec<u8>>| data.as_ref().map_or(0, Vec::len);
+    if let Some(connect) = &root.connect {
+        format!("connect {connect:?}")
+    } else if let Some(sync) = &root.sync_start {
+        let table: Vec<_> = sync.sync_table.iter().map(|e| format!("{}={}", e.key(), e.value())).collect();
+        format!("sync_start v{} [{}]", sync.version(), table.join(" "))
+    } else if let Some(item) = &root.set_data_item {
+        let deleted = if item.deleted() { ", deleted" } else { "" };
+        let (uri, app, seq) = (item.uri(), item.package_name(), item.seq_id());
+        format!(
+            "item {uri} of {app}, seq {seq}, {} B, {} asset(s){deleted}",
+            size(&item.data),
+            item.assets.len()
+        )
+    } else if let Some(rpc) = &root.rpc_request {
+        let (id, generation, app, path) = (rpc.request_id(), rpc.generation(), rpc.package_name(), rpc.path());
+        let target = rpc.target_node_id();
+        format!("rpc #{id} gen {generation} {path} of {app} to {target}, {} B", size(&rpc.raw_data))
+    } else if let Some(request) = &root.channel_request {
+        let id = request.request_id();
+        match &request.request {
+            Some(channel) => match (&channel.channel_control_request, &channel.channel_data_request) {
+                (Some(control), _) => format!("channel #{id} {control:?}"),
+                (_, Some(data)) => format!("channel #{id} data {:?}, {} B", data.header, size(&data.payload)),
+                _ => format!("channel #{id} ack"),
+            },
+            None => format!("channel #{id} empty"),
+        }
+    } else if let Some(control) = &root.control_message {
+        let accounts = control.account_match.as_ref();
+        let operation = accounts.and_then(|a| a.operation);
+        format!("control type {:?}, operation {operation:?}", control.r#type)
+    } else if let Some(piece) = &root.file_piece {
+        let last = if piece.final_piece() { ", last" } else { "" };
+        format!("file {} {} B{last}", piece.file_name(), size(&piece.piece))
+    } else if let Some(asset) = &root.set_asset {
+        format!("asset {}", asset.digest())
+    } else if let Some(asset) = &root.ack_asset {
+        format!("asset ack {}", asset.digest())
+    } else if let Some(fetch) = &root.fetch_asset {
+        format!("asset wanted {}", fetch.asset_name())
+    } else if root.heartbeat.is_some() {
+        "heartbeat".into()
+    } else {
+        "a message without a known field".into()
+    }
+}
+
+/// "2026-12-22T20:15:03.120Z".
+pub fn timestamp(millis: u64) -> String {
+    let [year, month, day, hour, minute, second] = utc(millis);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z",
+        millis % 1000
+    )
 }
 
 fn describe_root(out: &mut Capped, root: &RootMessage) -> std::fmt::Result {

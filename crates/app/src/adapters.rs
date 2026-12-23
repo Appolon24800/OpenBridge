@@ -17,6 +17,8 @@ use crate::platform::{Arg, Bonded, Phone};
 /// The data layer of the watch, a Bluetooth service it offers (docs/protocol/bt-surfaces.md).
 pub const DATA_LAYER: &str = "5e8945b0-9525-11e3-a5e2-0800200c9a66";
 
+/// Why the link did not open while Android has a Bluetooth connection with the watch.
+pub const NOT_ACCEPTED: &str = "The watch is in range, but does not accept OpenBridge. Restart the watch.";
 /// Why no link is opened right after a pairing.
 pub const GETTING_READY: &str = "The watch is getting ready";
 
@@ -99,7 +101,8 @@ impl LinkFactory for WatchLink {
                 if let Err(e) = other {
                     self.log.info(&format!("Bluetooth: {e}"));
                 }
-                Err(io::Error::other("Out of reach"))
+                let linked = !cancelled && self.phone.ask("isLinked", &[Arg::Text(&self.address)]);
+                Err(io::Error::other(if linked { NOT_ACCEPTED } else { "Out of reach" }))
             }
         }
     }

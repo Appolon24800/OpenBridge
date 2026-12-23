@@ -47,6 +47,8 @@ fn controls_and_contrast() {
     let log = note(&calls);
     app.on_tap_version(move || log("version".into()));
     let log = note(&calls);
+    app.on_send_log(move || log("log".into()));
+    let log = note(&calls);
     app.on_back(move || log("back".into()));
     let log = note(&calls);
     app.on_set_app(move |id, on| log(format!("{id} {on}")));
@@ -68,8 +70,12 @@ fn controls_and_contrast() {
     press(150.0, 562.0);
     press(370.0, 562.0);
     press(206.0, 398.0);
-    press(206.0, 902.0);
-    assert_eq!(took(), ["open Media", "media false", "disconnect", "version"]);
+    // The end of the page is under the window.
+    wheel(&p, 1000.0);
+    p.advance(300);
+    press(150.0, 797.0);
+    press(206.0, 860.0);
+    assert_eq!(took(), ["open Media", "media false", "disconnect", "log", "version"]);
 
     show(&p, Screen::Notifications);
     press(28.0, 64.0);

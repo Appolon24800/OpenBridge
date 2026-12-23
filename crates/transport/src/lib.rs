@@ -21,7 +21,7 @@ pub use session::{
     ConnectOptions, HandshakeConfig, LinkFactory, NodeIdentity, NodeIdentityStore, ReconnectPolicy, RpcSequence, SeqIdStore, Session,
     SessionConfig, SessionState,
 };
-pub use tap::{CsvDump, Direction, FrameEvent, FrameListener};
+pub use tap::{timestamp, CsvDump, Direction, FrameEvent, FrameListener};
 
 /// Locks a mutex, also after a thread panicked with it: a listener's panic must not end the link.
 pub(crate) fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {

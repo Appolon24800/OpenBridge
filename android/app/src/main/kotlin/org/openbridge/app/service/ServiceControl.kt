@@ -24,14 +24,14 @@ internal object ServiceControl {
     @Volatile
     var wanted = false
 
-    /** The text of the service's notification. Null until Rust gave one. */
+    /** The title and the text of the service's notification. Null until Rust gave them. */
     @Volatile
-    var text: String? = null
+    var notice: Pair<String, String>? = null
         private set
 
     /** Throws when Android refuses the start, such as from the background without an exemption. */
-    fun start(text: String) {
-        this.text = text
+    fun start(title: String, text: String) {
+        notice = title to text
         wanted = true
         try {
             ContextCompat.startForegroundService(Platform.context, Intent(Platform.context, CompanionService::class.java))
@@ -41,8 +41,8 @@ internal object ServiceControl {
         }
     }
 
-    fun update(text: String) {
-        this.text = text
+    fun update(title: String, text: String) {
+        notice = title to text
         main.post { service?.showText() }
     }
 

@@ -251,7 +251,16 @@ fn a_new_user_chooses_a_watch_and_connects() {
     let mut watch = r.phone.watch();
     watch.handshake();
     r.see_link(LinkView::Connected);
-    r.phone.called("updateService [Text(\"Connected to Galaxy Watch6\")]");
+    r.phone.called("updateService [Text(\"Watch6\"), Text(\"Connected\")]");
+    let battery = |level| json!({"msgId": "feature_exchange", "msgType": 4, "data": {"batteryLevel": level}}).to_string();
+    let path = "/wcs_extension/internal/feature";
+    watch.rpc(path, battery(78).as_bytes(), &apps::watch_extension());
+    r.phone.called("updateService [Text(\"Watch6\"), Text(\"Battery 78%\")]");
+    // The same level again changes nothing.
+    watch.rpc(path, battery(78).as_bytes(), &apps::watch_extension());
+    watch.rpc(path, battery(77).as_bytes(), &apps::watch_extension());
+    r.phone.called("updateService [Text(\"Watch6\"), Text(\"Battery 77%\")]");
+    assert_eq!(r.phone.count("updateService [Text(\"Watch6\"), Text(\"Battery"), 0);
 }
 
 #[test]
@@ -579,7 +588,8 @@ fn a_returning_watch_ends_the_wait_and_a_lost_key_is_said() {
     for _ in 0..2 {
         r.phone.watch().close();
     }
-    r.see("a pause", |v| v.watch.status == "Reconnecting");
+    r.engine.send(Event::Page(Page::Developer));
+    r.see("the second pause", |v| v.developer.session.starts_with("Attempt 3 after 2 s"));
     r.engine.send(Event::KeyMissing("11:22:33:44:55:66".into()));
     r.engine.send(Event::KeyMissing(WATCH.into()));
     let view = r.see("the lost key", |v| !v.watch.fix.is_empty());
@@ -623,4 +633,48 @@ fn a_watch_that_belongs_to_another_phone_is_named_as_such() {
     let mut watch = r.phone.watch();
     transfer(&mut watch);
     r.see_link(LinkView::Connected);
+}
+
+#[test]
+fn a_silent_watch_is_named_as_such_and_the_log_tells_the_story() {
+    let mut legacy: Value = serde_json::from_str(SAVED).unwrap();
+    legacy["openbridge"]["hs_handshake_timeout_ms"] = json!("40");
+    let r = rig(&legacy.to_string());
+    r.phone.answer("snapshot", json!("the state of the phone"));
+    let links: Vec<FakeWatch> = (0..2).map(|_| r.phone.watch()).collect();
+    let view = r.see("the silence", |v| v.watch.status == "The watch does not answer");
+    assert!(view.watch.detail.contains("Restart the watch"));
+    r.phone.called("fetchServices [Text(\"AA:BB:CC:DD:EE:FF\")]");
+    drop(links);
+
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    // The log has a message before it is sent.
+    watch.read_rpc();
+    r.engine.send(Event::Diagnostic("Bluetooth ACL_DISCONNECTED reason=19".into()));
+    r.engine.send(Event::SendLog);
+    r.see("the end", |v| v.toast == "The log is in Downloads");
+    let path = r.phone.wait("shareLog", |s| {
+        s.calls
+            .iter()
+            .find_map(|c| Some(c.strip_prefix("shareLog [Text(\"")?.strip_suffix("\")]")?.to_string()))
+    });
+    let log = std::fs::read_to_string(path).unwrap();
+    for part in [
+        "OpenBridge 0.4.0 log",
+        "identity: NodeIdentity",
+        "the state of the phone",
+        "Android openRfcomm",
+        "session Connecting",
+        "did not answer the greeting",
+        "0 received",
+        "RX connect Connect",
+        "TX sync_start v2",
+        "rpc #",
+        "Bluetooth ACL_DISCONNECTED reason=19",
+        "XX:XX:XX:XX:EE:FF",
+    ] {
+        assert!(log.contains(part), "no {part:?} in\n{log}");
+    }
+    assert!(!log.contains("AA:BB:CC"), "{log}");
 }

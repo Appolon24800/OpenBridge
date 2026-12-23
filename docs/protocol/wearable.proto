@@ -100,6 +100,7 @@ message Connect {
     optional int32 peerMinimumVersion = 6;
     optional string networkId = 7;
     optional bool isMigrating = 9;
+    optional string migratingFromNodeId = 10;
 }
 
 message FetchAsset {
