@@ -1068,6 +1068,98 @@ fn the_links_of_failed_attempts_do_not_keep_the_attempts_going() {
     assert!(r.phone.state.lock().unwrap().watches.is_empty(), "the pause was cut short");
 }
 
+/// The advert of the watch while it is away, as in the capture of 2026-11-27.
+fn advert(name: Option<&str>) -> Event {
+    Event::WatchHeard {
+        address: "5A:00:00:00:00:01".into(),
+        name: name.map(Into::into),
+        rssi: -70,
+        record: vec![
+            2, 1, 2, 0x14, 0xFF, 0x75, 0, 1, 0, 2, 0, 1, 3, 0xFF, 0, 0, 0x43, 0x1E, 0, 0x24, 3, 0x19, 0xC0, 0,
+        ],
+    }
+}
+
+fn no_attempt(r: &Rig, wait: u64) {
+    std::thread::sleep(Duration::from_millis(wait));
+    assert!(r.phone.state.lock().unwrap().watches.is_empty(), "an attempt for nothing");
+}
+
+#[test]
+fn an_advert_of_the_watch_connects_it_and_then_the_attempts_rest() {
+    let r = rig(SAVED);
+    r.engine.send(Event::Page(Page::Developer));
+    let lose = |times: usize| (0..times).for_each(|_| r.phone.watch().close());
+    lose(2);
+    r.phone.called("listenForWatch [Bool(true)]");
+    // Not ours, and one that does not say. The second gets one attempt.
+    r.engine.send(advert(Some("Galaxy Watch7 (ABCD)")));
+    no_attempt(&r, 200);
+    let start = Instant::now();
+    r.engine.send(advert(Some("Galaxy Watch6")));
+    let mut watch = r.phone.watch();
+    assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
+    r.phone.called("listenForWatch [Bool(false)]");
+    r.phone.called("stayAwake [Long(15000)]");
+    watch.handshake();
+    r.see_link(LinkView::Connected);
+    r.phone.called("stayAwake [Long(0)]");
+
+    // The advert of this watch is known now, so nothing pages it while the phone listens.
+    // The end of the link is the first failure.
+    drop(watch);
+    lose(1);
+    r.phone.called("listenForWatch [Bool(true)]");
+    no_attempt(&r, 2_500);
+    r.engine.send(advert(None));
+    no_attempt(&r, 300);
+    r.engine.send(advert(Some("Galaxy Watch6")));
+    // It is there and refuses: the phone does not listen again at once.
+    lose(2);
+    r.phone.called("wakeIn");
+    assert_eq!(r.phone.count("listenForWatch [Bool(true)]"), 0);
+}
+
+#[test]
+fn without_the_scan_the_attempts_go_on() {
+    let mut legacy: Value = serde_json::from_str(SAVED).unwrap();
+    legacy["openbridge"]["watch_advertises"] = json!(true);
+    let r = rig(&legacy.to_string());
+    (0..2).for_each(|_| r.phone.watch().close());
+    r.phone.called("listenForWatch [Bool(true)]");
+    r.engine.send(Event::ListenFailed("Error 2".into()));
+    // One at once, then after 4 seconds, and none waits for an hour.
+    r.phone.watch().close();
+    r.engine.send(Event::Page(Page::Developer));
+    r.see("the usual pause", |v| v.developer.session.starts_with("Attempt 4 after 4 s"));
+}
+
+#[test]
+fn an_empty_battery_is_named_and_ends_with_the_next_advert() {
+    let r = rig(SAVED);
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    watch.data_item(SetDataItem {
+        uri: Some(format!(
+            "wear://{}/batterystate/data/batterystate",
+            openbridge_transport::testkit::WATCH
+        )),
+        data: Some(vec![8, 2, 0x10, 2]),
+        last_modified: Some(crate::applog::now_ms()),
+        ..Default::default()
+    });
+    r.see("the level", |v| v.watch.battery == Some(2));
+    drop(watch);
+    r.phone.watch().close();
+    let view = r.see("the state", |v| v.watch.status == "Battery probably empty");
+    assert_eq!(view.watch.detail, "It was at 2%, just now.");
+    r.phone.called("updateService [Text(\"Watch6\"), Text(\"Battery probably empty\")]");
+    r.engine.send(advert(Some("Galaxy Watch6")));
+    let mut watch = r.phone.watch();
+    watch.handshake();
+    r.see_link(LinkView::Connected);
+}
+
 #[test]
 fn an_unlock_makes_one_attempt_and_the_pauses_go_on() {
     let r = rig(SAVED);

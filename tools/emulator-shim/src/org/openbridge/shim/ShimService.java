@@ -10,6 +10,10 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothServerSocket;
 import android.bluetooth.BluetoothSocket;
+import android.bluetooth.le.AdvertiseCallback;
+import android.bluetooth.le.AdvertiseData;
+import android.bluetooth.le.AdvertiseSettings;
+import android.bluetooth.le.BluetoothLeAdvertiser;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.net.Uri;
@@ -44,7 +48,22 @@ public class ShimService extends Service {
     private static boolean running;
     private static int links;
 
+    /** What the Galaxy Watch6 Classic sends while it has no data layer (id 431E, purpose 3, 2026-11-27). */
+    private static final byte[] ADVERT = {1, 0, 2, 0, 1, 3, (byte) 0xff, 0, 0, 0x43, 0x1e, 0, 0x24, 3, 0x19, (byte) 0xc0, 0};
+
     private BluetoothAdapter adapter;
+
+    private final AdvertiseCallback advertising = new AdvertiseCallback() {
+        @Override
+        public void onStartSuccess(AdvertiseSettings settings) {
+            Log.i("ObShim", "Advertising");
+        }
+
+        @Override
+        public void onStartFailure(int error) {
+            Log.e("ObShim", "Cannot advertise, error " + error);
+        }
+    };
 
     /** What the link carries, as the extras of the service's intent. */
     static Bundle settings(Intent link) {
@@ -99,6 +118,7 @@ public class ShimService extends Service {
         Log.i("ObShim", "Listening for the phone on port " + port);
         if (address != null) pair(address);
         listen(port);
+        advertise(true);
         return START_NOT_STICKY;
     }
 
@@ -111,6 +131,25 @@ public class ShimService extends Service {
             status = address + " is not a Bluetooth address";
             Log.e("ObShim", status);
         }
+    }
+
+    /** As the watch: an advert with its name while no phone is linked, and none during a link. */
+    private void advertise(boolean on) {
+        BluetoothLeAdvertiser advertiser = adapter.getBluetoothLeAdvertiser();
+        if (advertiser == null) {
+            Log.e("ObShim", "This emulator cannot advertise");
+            return;
+        }
+        advertiser.stopAdvertising(advertising);
+        if (!on) {
+            Log.i("ObShim", "No more advertising");
+            return;
+        }
+        AdvertiseSettings settings = new AdvertiseSettings.Builder()
+                .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED).setConnectable(true).build();
+        AdvertiseData data = new AdvertiseData.Builder().addManufacturerData(0x0075, ADVERT).build();
+        AdvertiseData response = new AdvertiseData.Builder().setIncludeDeviceName(true).build();
+        advertiser.startAdvertising(settings, data, response, advertising);
     }
 
     private void listen(int port) {
@@ -133,13 +172,16 @@ public class ShimService extends Service {
     private void pipe(BluetoothSocket socket, int port) {
         String phone = socket.getRemoteDevice().getAddress();
         Socket tcp = new Socket();
+        boolean linked = false;
         try {
             tcp.connect(new InetSocketAddress("127.0.0.1", port), 10_000);
+            linked = true;
             tcp.setTcpNoDelay(true);
             synchronized (ShimService.class) {
                 links++;
             }
             status = phone + " is linked. " + links + " link(s).";
+            advertise(false);
             Log.i("ObShim", phone + " is linked to the fake watch on port " + port);
             Thread up = copy(phone, "phone to watch", socket.getInputStream(), tcp.getOutputStream(), socket, tcp);
             Thread down = copy(phone, "watch to phone", tcp.getInputStream(), socket.getOutputStream(), socket, tcp);
@@ -151,8 +193,9 @@ public class ShimService extends Service {
             close(socket);
             close(tcp);
             synchronized (ShimService.class) {
-                links--;
+                if (linked) links--;
             }
+            if (linked) advertise(true);
             status = phone + " unlinked. " + links + " link(s).";
             Log.i("ObShim", phone + " unlinked");
         }

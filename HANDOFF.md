@@ -1,5 +1,7 @@
 # OpenBridge handoff
 
+2026-12-23, late. v0.5.2 (code 15): the watch advertises over Bluetooth LE exactly while it has no data layer, so the phone listens for that in the low power mode and rests its attempts, which page the watch for five seconds each. An empty battery is recognised by the last level or by the watch's forecast. Record: [presence.md](docs/samsung/presence.md). Rehearsed with two emulators, not with the real watch.
+
 2026-12-23, night. v0.5.1 (code 14): a button on the page of the faces opens the Galaxy Store on the watch with `/remote_intent/rpc` ([watch-control.md](docs/samsung/watch-control.md), section 5). `faces/` has three watch faces of our own, for the wireless debugging of the watch. They are not part of the release: a second APK there could confuse Obtainium.
 
 2026-12-23, evening. v0.5.0 (code 13): the state of the battery and of the watch on the home page and in the notification, the page "Watch faces", settings of the watch that can be changed, and "Find the watch". The requests are in `crates/datalayer/src/control.rs`, the faces in `watchinfo/faces.rs`. Record with the source of each message: [watch-control.md](docs/samsung/watch-control.md). Run on two emulators with the release APK against `fakewatch.rs`, which plays a watch with a battery, faces and settings: the update from 0.4.6, a face shown, added and removed, the ring ended from the watch, the sound mode written, and 3 wakeups in 65 s after the app was left. Nothing of it has run with the real watch: the last section of the record is the list for that.

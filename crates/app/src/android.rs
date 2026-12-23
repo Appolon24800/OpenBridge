@@ -303,6 +303,14 @@ native!(Java_org_openbridge_app_Native_scanResult(env, address: JString<'l>, nam
 native!(Java_org_openbridge_app_Native_scanFailed(env, message: JString<'l>) {
     tell(Event::ScanFailed(text(env, &message)?.unwrap_or_default()))
 });
+native!(Java_org_openbridge_app_Native_watchHeard(env, address: JString<'l>, name: JString<'l>, rssi: jint, record: JByteArray<'l>) {
+    let record = env.convert_byte_array(&record)?;
+    tell(Event::WatchHeard { address: text(env, &address)?.unwrap_or_default(), name: text(env, &name)?, rssi, record })
+});
+native!(Java_org_openbridge_app_Native_watchListenFailed(env, message: JString<'l>) {
+    tell(Event::ListenFailed(text(env, &message)?.unwrap_or_default()))
+});
+native!(Java_org_openbridge_app_Native_woken(_env) { tell(Event::Woken) });
 native!(Java_org_openbridge_app_Native_gattEvent(env, event: JString<'l>, _status: jint, data: JByteArray<'l>) {
     let data = if data.is_null() { Vec::new() } else { env.convert_byte_array(&data)? };
     tell(Event::Gatt(text(env, &event)?.unwrap_or_default(), data))

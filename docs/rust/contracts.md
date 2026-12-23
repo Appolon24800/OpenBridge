@@ -60,6 +60,9 @@ external fun keyMissing(address: String)    // it lost the keys of its pairing (
 external fun diagnostic(line: String)       // for the log file only: an event of the Bluetooth stack, a crash
 external fun scanResult(address: String, name: String?, rssi: Int, record: ByteArray)
 external fun scanFailed(message: String)
+external fun watchHeard(address: String, name: String?, rssi: Int, record: ByteArray) // while listenForWatch is on
+external fun watchListenFailed(message: String)
+external fun woken()                        // the time of wakeIn is over
 external fun gattEvent(event: String, status: Int, data: ByteArray?) // "ready", "written", "data", "failed" (data: UTF-8 reason)
 external fun healthPermissionsAnswered(granted: Int)
 ```
@@ -90,6 +93,9 @@ fun write(handle: Int, data: ByteArray)            // whole, then flush
 fun close(handle: Int)                             // never throws
 fun bonded(): String        // [{address, name, fixed}]: fixed unless the address may be a private one of Bluetooth LE
 fun startScan(); fun stopScan(); fun createBond(address: String): Boolean
+fun listenForWatch(on: Boolean)             // the advert of a watch that is away, in the low power mode
+fun wakeIn(millis: Long)                    // an inexact alarm that wakes the phone
+fun stayAwake(millis: Long)                 // while a watch that came back is connected, 0 to end it
 fun isLinked(address: String): Boolean      // any Bluetooth connection with it
 fun fetchServices(address: String): Boolean // the answer is a Native.diagnostic
 fun snapshot(): String; fun systemLog(): String // text for the log that is sent

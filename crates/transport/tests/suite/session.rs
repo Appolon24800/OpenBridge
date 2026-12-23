@@ -698,3 +698,21 @@ fn a_session_runs_over_tcp() {
         heard.wait("rpc /echo", n);
     }
 }
+
+#[test]
+fn a_rest_replaces_one_pause_and_a_return_ends_it() {
+    let f = fixture();
+    let mut options = quick();
+    (options.reconnect.initial_delay, options.reconnect.max_delay) = (100 * MS, 100 * MS);
+    f.connect(options);
+    f.links.next_watch().close();
+    f.heard.wait("reconnecting", 1);
+    f.session.rest(PATIENCE * 10);
+    std::thread::sleep(300 * MS);
+    assert!(!f.heard.all().iter().any(|e| e.starts_with("connecting 2")), "it rests");
+    f.session.retry_now();
+    f.links.next_watch().close();
+    // The pause after it is the usual one.
+    f.links.next_watch().handshake();
+    f.heard.wait("connected", 1);
+}

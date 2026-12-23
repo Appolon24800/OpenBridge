@@ -58,6 +58,10 @@ One line on port 8702, one line as the answer:
 
 The log of the fake watch is its standard output. It has one line per message with the path, then the DataBundle or the JSON under it.
 
+## The advert
+
+The shim advertises over Bluetooth LE like a Galaxy Watch6 Classic while no phone is linked, and stops during a link. `adb -s emulator-5554 shell svc bluetooth disable` stands for a watch that is off or away. After `enable`, stop the shim and open its link again. A fake watch that is stopped, with the shim still open, stands for a watch that is there and refuses.
+
 ## What goes wrong
 
 - `adb reverse` is dropped by some calls of the device tools on the watch emulator. `adb -s emulator-5556 reverse --list` shows it, and step 2 sets it again. Without it the shim writes `ECONNREFUSED` and OpenBridge retries the connection.

@@ -23,6 +23,8 @@
     <!-- The companion service connects again after a boot and after an app update (StartReceiver). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- A few seconds, to connect to a watch that came back while the phone slept (platform/Presence.kt). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- The Notifications screen lists the installed apps with their names and icons, also those without a
          launcher icon (the system UI, "Android System"), which post many notifications. Without this, Android 11+
          hides most packages from the app and their names and icons cannot be read. A normal permission: nothing

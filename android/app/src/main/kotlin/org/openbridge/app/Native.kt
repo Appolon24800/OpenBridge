@@ -39,6 +39,9 @@ object Native {
     external fun diagnostic(line: String)
     external fun scanResult(address: String, name: String?, rssi: Int, record: ByteArray)
     external fun scanFailed(message: String)
+    external fun watchHeard(address: String, name: String?, rssi: Int, record: ByteArray)
+    external fun watchListenFailed(message: String)
+    external fun woken()
     external fun gattEvent(event: String, status: Int, data: ByteArray?)
     external fun healthPermissionsAnswered(granted: Int)
 }

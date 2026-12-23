@@ -10,6 +10,7 @@ pub mod engine;
 mod internet;
 mod link;
 pub mod platform;
+mod presence;
 mod settings;
 mod text;
 mod transfer;

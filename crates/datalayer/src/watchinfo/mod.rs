@@ -304,6 +304,11 @@ impl WatchObserver {
         lock(&self.info).battery
     }
 
+    /// When the watch gave its level, in ms. 0 when that is not known.
+    pub fn battery_time(&self) -> i64 {
+        lock(&self.info).battery_time
+    }
+
     pub fn power(&self) -> Power {
         lock(&self.info).power
     }

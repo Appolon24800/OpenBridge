@@ -11,7 +11,7 @@ use crate::engine::Event;
 use crate::platform::{Arg, Platform, Result};
 
 /// The calls that say something about the link. The others are frequent, or hold private content.
-const CALLS: [&str; 17] = [
+const CALLS: [&str; 18] = [
     "startService",
     "stopService",
     "openRfcomm",
@@ -24,6 +24,7 @@ const CALLS: [&str; 17] = [
     "createBond",
     "fetchServices",
     "startScan",
+    "listenForWatch",
     "gattStart",
     "associate",
     "requestNearby",
@@ -84,6 +85,8 @@ pub fn describe(event: &Event) -> Option<String> {
         Event::ListenerConnected(..) => "the notification listener is connected".into(),
         Event::NotificationPosted(..) | Event::NotificationRemoved(_) | Event::MediaChanged | Event::AudioChanged(_) => return None,
         Event::Playing(..) | Event::Apps(_) | Event::Icons(_) | Event::WatchInfo | Event::HealthChanged => return None,
+        // The engine writes a line when it acts on one.
+        Event::WatchHeard { .. } => return None,
         Event::Heard { .. } | Event::SetApp(..) | Event::Diagnostic(_) | Event::Gatt(..) => return None,
         Event::SaveIdentity(_) | Event::SaveHandshake(_) | Event::SavePhoneName(_) | Event::Media(_) => return None,
         Event::Session(state) => format!("session {state:?}"),

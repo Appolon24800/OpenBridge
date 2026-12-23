@@ -40,6 +40,7 @@ use crate::diagnostics::{self, Logged};
 use crate::internet::Internet;
 use crate::link::{Link, Service, Session as SessionPhase, Step};
 use crate::platform::{Arg, Bonded, InstalledApp, Permissions, Phone, PhoneInfo, Platform, PlatformError};
+use crate::presence::{empty, who, Heard, Presence};
 use crate::settings::{Settings, ALARMS, APP, NODE, NOTIFICATIONS, SEQUENCES};
 use crate::view::*;
 use crate::{text, transfer};
@@ -81,7 +82,18 @@ const BATTERY_AGAIN: Duration = Duration::from_secs(60);
 const FACE_LIMIT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 15_000 });
 const RING_ANSWER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
 const KEEP_DUMPS: usize = 30;
+/// A pause this long means that the watch did not just drop its link. The phone listens for it from then on.
+const LISTEN_FROM: Duration = Duration::from_millis(if cfg!(test) { 2_000 } else { 8_000 });
+/// From this pause on, the attempts rest while the phone listens: they would only page a watch that is not there.
+const REST_FROM: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+const REST: Duration = Duration::from_secs(60 * 60);
+/// From a watch that does not say its name to one attempt. The chosen one, if it is there too, comes first.
+const UNKNOWN_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 12_000 });
+/// For a connection to a watch that came back.
+const AWAKE: i64 = 15_000;
 const UNLOCK_TAPS: u32 = 7;
+/// The setting that says that the advert of the chosen watch was heard once.
+const ADVERTISES: &str = "watch_advertises";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
@@ -161,6 +173,15 @@ pub enum Event {
         record: Vec<u8>,
     },
     ScanFailed(String),
+    /// The advert of a watch, while the phone listens for the one that is away.
+    WatchHeard {
+        address: String,
+        name: Option<String>,
+        rssi: i32,
+        record: Vec<u8>,
+    },
+    ListenFailed(String),
+    Woken,
     Gatt(String, Vec<u8>),
     HealthAnswered(i32),
     // From the features.
@@ -230,6 +251,10 @@ enum Timer {
     SetupComplete,
     Returned,
     PairAgain,
+    /// A watch without a name was heard.
+    UnknownWatch,
+    /// The phone may listen for the watch again.
+    Listen,
     AlarmDismiss,
     AskBattery,
     FaceAnswer,
@@ -477,6 +502,7 @@ struct Core {
     failed: i64,
     /// How long a link that an attempt of ours may have opened does not count after `near`.
     near_pause: i64,
+    presence: Presence,
     /// Why the last link ended.
     lost: String,
 
@@ -797,6 +823,7 @@ impl Core {
             near: 0,
             failed: 0,
             near_pause: NEAR_AGAIN,
+            presence: Presence::default(),
             lost: String::new(),
             internet: None,
             listening: None,
@@ -885,6 +912,9 @@ impl Core {
                 Timer::Toast => self.toast.clear(),
                 Timer::Taps => self.taps = 0,
                 Timer::SetupComplete => self.send_setup_complete(),
+                Timer::UnknownWatch => self.watch_heard(Heard::Unknown, "without a name"),
+                // It only wakes the engine, which listens again when it may.
+                Timer::Listen => {}
                 Timer::AskBattery => self.ask_battery(),
                 Timer::FaceAnswer => {
                     self.face = None;
@@ -1005,6 +1035,28 @@ impl Core {
             Event::BondedChanged => self.load_bonded(),
             Event::Near(address) => self.watch_is_near(&address),
             // In case the watch came back and Android said nothing of its link.
+            Event::WatchHeard {
+                address,
+                name,
+                rssi,
+                record,
+            } => {
+                let Some(watch) = self.watch.as_ref().filter(|_| self.presence.listening) else {
+                    return;
+                };
+                match who(&address, name.as_deref(), &record, (&watch.address, &watch.name)) {
+                    Some(Heard::Ours) => self.watch_heard(Heard::Ours, &format!("{rssi} dBm")),
+                    // Ours is known by its name or its address, so this one is another.
+                    Some(Heard::Unknown) if self.settings.flag(ADVERTISES, false) => {}
+                    Some(Heard::Unknown) if !self.timers.contains_key(&Timer::UnknownWatch) => {
+                        self.after(Timer::UnknownWatch, UNKNOWN_PAUSE)
+                    }
+                    _ => {}
+                }
+            }
+            Event::ListenFailed(message) => self.listen_failed(&message),
+            // An alarm that woke the phone: a timer may be over that did not run while it slept.
+            Event::Woken => {}
             Event::Unlocked => {
                 let waits = matches!(self.state, SessionState::Reconnecting { .. });
                 if waits && !(0..UNLOCK_AGAIN).contains(&(now_ms() - self.failed)) {
@@ -1239,6 +1291,7 @@ impl Core {
             }
         }
         self.reconcile_internet();
+        self.reconcile_presence();
         if self.link.transfer && self.link.service == Service::Up && !self.timers.contains_key(&Timer::TransferLimit) {
             self.start_transfer();
         }
@@ -1282,7 +1335,13 @@ impl Core {
                 transfer: false,
                 ..
             } => self.opened = Some(Instant::now()),
-            SessionState::Reconnecting { reason, .. } => {
+            SessionState::Reconnecting { reason, delay, attempt } => {
+                // With an empty battery, one more attempt after the first failure is enough.
+                self.presence.away |= *delay >= LISTEN_FROM || (*attempt > 2 && self.empty().is_some());
+                let long = *delay >= REST_FROM || self.empty().is_some();
+                if self.presence.away && long && self.may_rest() {
+                    self.session.rest(REST);
+                }
                 self.lost = reason.clone();
                 self.failed = now_ms();
                 if self.timers.remove(&Timer::SaveWatchInfo).is_some() {
@@ -1306,6 +1365,15 @@ impl Core {
                 self.near_pause = NEAR_AGAIN;
             }
             _ => {}
+        }
+        if matches!(
+            state,
+            SessionState::Connected { .. } | SessionState::Idle | SessionState::Failed { .. }
+        ) {
+            if self.presence.alive {
+                self.phone.act("stayAwake", &[Arg::Long(0)]);
+            }
+            self.presence.over();
         }
         if matches!(state, SessionState::Connected { .. }) {
             self.watchdog.session_up();
@@ -1536,6 +1604,7 @@ impl Core {
         self.settings.put(APP, "target_address", watch.as_ref().map(|w| w.address.as_str()));
         self.settings.put(APP, "target_label", watch.as_ref().map(|w| w.name.as_str()));
         self.settings.set_number("last_connected", 0);
+        self.settings.set_flag(ADVERTISES, false);
         // What the other watch said about itself is not true of this one.
         self.observer.reset();
         self.save_watch_info();
@@ -1903,6 +1972,10 @@ impl Core {
         // A clock that was set back makes nothing recent.
         let within = |since: i64, limit: i64| (0..limit).contains(&(now - since));
         let ours = within(self.failed, OWN_LINK);
+        // Its advert says better than our own link that it is back.
+        if ours && self.may_rest() {
+            return;
+        }
         let pause = if ours { self.near_pause } else { NEAR_AGAIN };
         if within(self.near, pause) {
             return;
@@ -1910,6 +1983,90 @@ impl Core {
         self.near_pause = if ours { (pause * 2).min(NEAR_MOST) } else { NEAR_AGAIN };
         self.near = now;
         self.after(Timer::Returned, RETURN_PAUSE);
+    }
+
+    /// The level at which the battery of the watch most likely ran out, while the watch is away.
+    fn empty(&self) -> Option<u8> {
+        if self.presence.alive || matches!(self.state, SessionState::Connected { .. }) {
+            return None;
+        }
+        empty(
+            self.observer.battery(),
+            &self.observer.power(),
+            self.observer.battery_time(),
+            now_ms(),
+        )
+    }
+
+    fn can_listen(&self) -> bool {
+        self.permissions.scan && self.permissions.bluetooth_on && self.paired != Some(false) && !self.forgotten
+    }
+
+    /// The attempts rest only when listening is known to find this watch.
+    fn may_rest(&self) -> bool {
+        self.can_listen() && !self.presence.refused && self.settings.flag(ADVERTISES, false)
+    }
+
+    /// Listens while the watch is away, and only then.
+    fn reconcile_presence(&mut self) {
+        let away = self.presence.away && self.link.service == Service::Up && self.link.wanted;
+        let listen = away && self.can_listen();
+        if !listen {
+            self.timers.remove(&Timer::UnknownWatch);
+            self.timers.remove(&Timer::Listen);
+            self.stop_listening();
+        } else if !self.presence.listening {
+            let now = now_ms();
+            let wait = self.presence.wait(now);
+            if wait > 0 {
+                if !self.timers.contains_key(&Timer::Listen) {
+                    self.after(Timer::Listen, Duration::from_millis(wait as u64));
+                    self.phone.act("wakeIn", &[Arg::Long(wait)]);
+                }
+                return;
+            }
+            match self.phone.0.act("listenForWatch", &[Arg::Bool(true)]) {
+                Ok(()) => self.presence.started(now),
+                Err(e) => self.listen_failed(&e.message),
+            }
+        }
+    }
+
+    fn stop_listening(&mut self) {
+        if std::mem::take(&mut self.presence.listening) {
+            self.phone.act("listenForWatch", &[Arg::Bool(false)]);
+        }
+    }
+
+    fn listen_failed(&mut self, message: &str) {
+        self.log.error(&format!("The phone cannot listen for the watch: {message}"));
+        self.presence.failed(now_ms());
+        // The attempts may rest because of the listening.
+        self.session.try_once();
+    }
+
+    /// The watch is there, so it is connected now.
+    fn watch_heard(&mut self, heard: Heard, how: &str) {
+        self.log.info(&format!("The watch is back ({how})"));
+        self.timers.remove(&Timer::UnknownWatch);
+        self.stop_listening();
+        let first = self.presence.heard(heard, now_ms());
+        self.phone.act("stayAwake", &[Arg::Long(AWAKE)]);
+        match heard {
+            Heard::Ours => {
+                if !self.settings.flag(ADVERTISES, false) {
+                    self.settings.set_flag(ADVERTISES, true);
+                }
+                // Several attempts, because the data layer of a watch that starts comes after its advert. One that
+                // refused them all gets a single one each time.
+                if first {
+                    self.session.retry_now();
+                } else {
+                    self.session.try_once();
+                }
+            }
+            Heard::Unknown => self.session.try_once(),
+        }
     }
 
     fn expire_adverts(&mut self) {
@@ -2239,6 +2396,11 @@ impl Core {
         if self.link.wanted && !connected && self.silent >= SILENCES {
             let detail = "It is paired and in range, but says nothing. Restart the watch.";
             return view(LinkView::Connecting, "The watch does not answer", detail.into(), false);
+        }
+        if let Some(level) = self.empty().filter(|_| self.link.wanted && self.presence.away) {
+            let told = text::ago(self.observer.battery_time(), now_ms());
+            let detail = format!("It was at {level}%, {told}.");
+            return view(LinkView::Connecting, "Battery probably empty", detail, false);
         }
         match &self.state {
             _ if self.link.session == SessionPhase::Ending => view(LinkView::Off, "Disconnecting", String::new(), false),

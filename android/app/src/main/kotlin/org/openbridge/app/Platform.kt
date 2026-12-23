@@ -13,6 +13,7 @@ import org.openbridge.app.platform.MediaSessions
 import org.openbridge.app.platform.NotificationActions
 import org.openbridge.app.platform.Notifications
 import org.openbridge.app.platform.Phone
+import org.openbridge.app.platform.Presence
 import org.openbridge.app.platform.Scan
 import org.openbridge.app.platform.Sockets
 import org.openbridge.app.platform.WindowRequests
@@ -59,6 +60,9 @@ object Platform {
 
     @JvmStatic fun startScan() = Scan.start()
     @JvmStatic fun stopScan() = Scan.stop()
+    @JvmStatic fun listenForWatch(on: Boolean) = Presence.listen(on)
+    @JvmStatic fun wakeIn(millis: Long) = Presence.wakeIn(millis)
+    @JvmStatic fun stayAwake(millis: Long) = Presence.stayAwake(millis)
 
     @JvmStatic
     fun gattStart(address: String, service: String, characteristic: String, mtu: Int, request: ByteArray) =

@@ -432,6 +432,7 @@ enum Command {
     Bounce(Duration),
     RetryNow,
     TryOnce,
+    Rest(Duration),
     /// Of the connection with this session number.
     Connection(u32, ConnectionEvent),
 }
@@ -572,6 +573,12 @@ impl Session {
     /// One attempt now, during a wait. The pauses go on from where they were when it fails.
     pub fn try_once(&self) {
         self.command(Command::TryOnce);
+    }
+
+    /// Makes the wait before the next attempt this long, from now. For a caller that hears of the watch by
+    /// itself. A later failure has its usual pause again.
+    pub fn rest(&self, pause: Duration) {
+        self.command(Command::Rest(pause));
     }
 
     fn command(&self, command: Command) {
@@ -758,12 +765,16 @@ impl Worker<'_> {
 
     /// Waits between two attempts. True when the run must stop.
     fn wait(&mut self, delay: Duration, may_skip: bool) -> bool {
-        let until = Instant::now() + delay;
+        let mut until = Instant::now() + delay;
         // Something changed while the attempt was failing, such as Bluetooth coming on: try again at once.
         // Several such calls count once.
         let mut skip = false;
         while let Ok(command) = self.inbox.try_recv() {
-            skip |= matches!(command, Command::RetryNow);
+            match command {
+                Command::RetryNow => skip = true,
+                Command::Rest(pause) if may_skip => until = Instant::now() + pause,
+                _ => {}
+            }
         }
         if skip && may_skip {
             self.skipped = true;
@@ -776,6 +787,7 @@ impl Worker<'_> {
                     return self.stopped();
                 }
                 Ok(Command::TryOnce) if may_skip => return self.stopped(),
+                Ok(Command::Rest(pause)) if may_skip => until = Instant::now() + pause,
                 Ok(_) => {}
                 Err(_) => return self.stopped(),
             }
