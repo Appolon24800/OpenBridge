@@ -1,5 +1,7 @@
 # OpenBridge handoff
 
+2026-12-29. v0.5.3 (code 16): the snooze fields of `/c_alarm/started` have the values the watch's Clock reads ([alarm-bridge.md](docs/samsung/alarm-bridge.md), section 11). The user reported that alarms do not work, without saying what fails. It is not known whether this is the whole cause. Rehearsed with two emulators, not with the real watch.
+
 2026-12-23, late. v0.5.2 (code 15): the watch advertises over Bluetooth LE exactly while it has no data layer, so the phone listens for that in the low power mode and rests its attempts, which page the watch for five seconds each. An empty battery is recognised by the last level or by the watch's forecast. Record: [presence.md](docs/samsung/presence.md). Rehearsed with two emulators, not with the real watch.
 
 2026-12-23, night. v0.5.1 (code 14): a button on the page of the faces opens the Galaxy Store on the watch with `/remote_intent/rpc` ([watch-control.md](docs/samsung/watch-control.md), section 5). `faces/` has three watch faces of our own, for the wireless debugging of the watch. They are not part of the release: a second APK there could confuse Obtainium.
