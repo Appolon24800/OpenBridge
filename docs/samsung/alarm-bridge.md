@@ -337,6 +337,8 @@ What follows for the user's report:
 - Whether the Clock showed no alert at all because of `snzDuration` 5 or `snzRepeat` 0 is not known. LibreWrist's alert rang with a duration of 0, a repeat of 3 and a count of 0.
 - The watch stops its alert after about 5 minutes by itself and reports nothing. Clock You rings for 10 minutes by default.
 
+Run on two emulators on 2026-12-29 with the debug APK of CI (`729412d`) and Clock You 13.0: the alarm "Work" rang, `started` went out with the values above, a snooze from the watch moved the alarm by 10 minutes and gave `stopped`, the second ring gave a new `started`, and a dismissal from the watch ended it. The fake watch does not judge the values. In the second ring `alarmTime` is still 1400 while `alertTime` is 14:10. LibreWrist always sends the two equal, so look at the alert after a snooze on the real watch.
+
 If it still fails, "Send the log" tells the two halves apart. With `Alarm alert sent to the watch`, the phone did its part, and the Clock of the watch is the place to look. Without it, the alarm was not recognised or there was no link.
 
 ## Sources
