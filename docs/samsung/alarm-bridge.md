@@ -90,7 +90,7 @@ The `alarmItem`, the plugin's `AlarmItemModel`, every field a JSON number but th
 | `active` | 1 when the alarm is on |
 | `snz` | whether it snoozes (inferred from the plugin's field name, `mSnoozeActive`) |
 | `alertTime` | the time of the next alert, in ms. -1 for a one-time alarm, as the plugin's own check allows |
-| `snzDuration`, `snzRepeat`, `snzCount` | snooze length, times allowed, times done |
+| `snzDuration`, `snzRepeat`, `snzCount` | snooze length, times allowed, times done by the plugin's names. The watch reads them as codes: section 11 |
 | `alarmSoundType` | the sound |
 | `dailyBr` | bits: 131072 a bedtime alarm, 262144 a wake-up alarm |
 | `rep` | the repeat. `rep & 15 == 1` is an alarm for one day |
@@ -223,11 +223,7 @@ All of it is signed like the stock plugin, `com.samsung.wearable.watch6plugin`.
 4. `/c_alarm/stopped` when no alarm rings any more and the watch was told `started`.
 5. `alarmItem` of the first ring, with the fields the plugin's reader requires: `id` the notification's id, `alarmName` the label, `alarmTime` hour and minute, `active` 1, `snz` 1 when the ring has a snooze action, `alertTime` the first post of the ring and `currentTime` now, `rep` 1, and -1 or 0 where the plugin sends that. `wearingState` is true, the value the plugin sends when it cannot know.
 
-Three values of `alarmItem` are guesses, kept as named constants in `messages.rs` (`SNOOZE_MINUTES`, `SNOOZE_REPEAT`, `ONE_DAY`):
-
-- `snzDuration` 5. Clock You keeps the snooze length per alarm and shows it nowhere. 5 is the stock plugin's default (`dynamicSnoozeDuration`). If the watch's Clock runs a snooze timer of its own, 5 minutes is closer to the truth than 0.
-- `snzRepeat` 0 with `snz` 1. The plugin does not show whether the Clock reads that as "no snoozes left". If it does, the watch offers no Snooze and the card still has it.
-- `rep` 1, which passes the plugin's one check `rep & 15 == 1`.
+The snooze fields and `dailyBr` were guesses until 0.5.2, and wrong: section 11 has the values and their source. `rep` 1 passes the plugin's one check `rep & 15 == 1`.
 
 ### What comes from the watch
 
@@ -321,6 +317,27 @@ Recorded on the phone emulator on 2026-12-23, from `dumpsys notification --nored
 ### Release
 
 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `python3 -m unittest tools/test_datalayer_trace.py`. Then the version 0.4.5 and the code 11, `docs/releases/0.4.5.md`, the first paragraph of `HANDOFF.md`, `docs/rust/contracts.md`, and this page. Push `main` to `origin` and `github`, watch the run, and check the APK's hash and certificate.
+
+## 11. How the watch reads the snooze fields (2026-12-29)
+
+The user reported that the alarms do not work, without saying what fails. The phone's side was read again and agrees with Clock You: package, category, the channel `alarm_silent` and the order of the actions are the same in 12.1, in 13.0 and in its `main` of 2026-12-28. The message has the form of the stock plugin. Its snooze fields did not have values the watch's Clock knows.
+
+Source: LibreWrist (`github.com/LibreStatic/LibreWrist`, read at `435ea37`), a public project that patches `AlarmWatch.apk` 1.3.05.5 and hands the same `started` JSON to the same alert service (`CAlarmService`). Its authors report it verified on an SM-R920. The values are in `AlarmFork.java`, and commit `932ba91e` corrected the missing snooze there. This is their reading: `AlarmWatch.apk` itself was not read here, and the version on the user's watch is not known.
+
+| Field | 0.4.5 to 0.5.2 | Now | What the Clock does with it |
+| --- | --- | --- | --- |
+| `snzCount` | 0 | 1, or 0 for an alarm without snooze | The snoozes left. 0 hides the Snooze button. With more than 1 the alert ends at second 58 of its minute, with 1 it goes on for about 5 minutes |
+| `snzDuration` | 5 | 1010 | From 1000 on, 1000 and the minutes. 5 is not 5 minutes |
+| `snzRepeat` | 0 | 4 | An index plus 2 into 3, 5, forever. 0 is not in the list |
+| `dailyBr` | 0 | 1 | Not known. 1 is what LibreWrist sends |
+
+What follows for the user's report:
+
+- The missing Snooze button is explained by `snzCount` 0.
+- Whether the Clock showed no alert at all because of `snzDuration` 5 or `snzRepeat` 0 is not known. LibreWrist's alert rang with a duration of 0, a repeat of 3 and a count of 0.
+- The watch stops its alert after about 5 minutes by itself and reports nothing. Clock You rings for 10 minutes by default.
+
+If it still fails, "Send the log" tells the two halves apart. With `Alarm alert sent to the watch`, the phone did its part, and the Clock of the watch is the place to look. Without it, the alarm was not recognised or there was no link.
 
 ## Sources
 

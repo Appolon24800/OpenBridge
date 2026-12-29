@@ -30,11 +30,18 @@ const ALERT_INDICATOR: &str = "alarm-alert-ind";
 /// known.
 const WATER_P_CAP: i64 = 2;
 
-/// The snooze length OpenBridge tells the watch, in minutes. A guess: the default of the stock plugin
-/// (docs/samsung/alarm-bridge.md, section 10).
-pub const SNOOZE_MINUTES: i64 = 5;
-/// How many times the watch's Clock may snooze by itself. A guess, 0 is the oldest value the plugin sends.
-pub const SNOOZE_REPEAT: i64 = 0;
+// How the Clock of the watch reads the next four: docs/samsung/alarm-bridge.md, section 11.
+
+/// The snooze length the watch shows: 1000 and the minutes, because a value below 1000 is not a number
+/// of minutes. 10 is the default of Clock You, which tells no other app the length of an alarm.
+pub const SNOOZE_DURATION: i64 = 1000 + 10;
+/// How often an alarm may snooze: 4 is "forever".
+pub const SNOOZE_REPEAT: i64 = 4;
+/// The snoozes that are left. With 0 the Clock hides its Snooze button. With more than 1 it ends the
+/// alert within the minute it started, with 1 it goes on for about five.
+pub const SNOOZES_LEFT: i64 = 1;
+/// The bits of `dailyBr`. Their meaning is not known: 1 is the value that rang on a watch.
+const DAILY_BRIEFING: i64 = 1;
 /// `rep` of an alarm for one day: the only value the plugin's own check accepts (`rep & 15 == 1`).
 const ONE_DAY: i64 = 1;
 
@@ -108,11 +115,11 @@ pub fn alarm_item(id: i32, name: &str, time: Option<(u32, u32)>, snoozes: bool, 
         "active": 1,
         "snz": i64::from(snoozes),
         "alertTime": first_post,
-        "snzDuration": SNOOZE_MINUTES,
+        "snzDuration": SNOOZE_DURATION,
         "snzRepeat": SNOOZE_REPEAT,
-        "snzCount": 0,
+        "snzCount": if snoozes { SNOOZES_LEFT } else { 0 },
         "alarmSoundType": 0,
-        "dailyBr": 0,
+        "dailyBr": DAILY_BRIEFING,
         "rep": ONE_DAY,
         "order": 0,
         "currentTime": now,
@@ -217,11 +224,18 @@ mod tests {
         let item = alarm_item(5, "Work", Some((7, 5)), true, 1_000, 2_000);
         assert_eq!(
             started(&item),
-            br#"{"alarmItem":{"id":5,"alarmName":"Work","alarmTime":705,"bedAlarmTime":-1,"active":1,"snz":1,"alertTime":1000,"snzDuration":5,"snzRepeat":0,"snzCount":0,"alarmSoundType":0,"dailyBr":0,"rep":1,"order":0,"currentTime":2000,"group_id":0},"wearingState":true}"#
+            br#"{"alarmItem":{"id":5,"alarmName":"Work","alarmTime":705,"bedAlarmTime":-1,"active":1,"snz":1,"alertTime":1000,"snzDuration":1010,"snzRepeat":4,"snzCount":1,"alarmSoundType":0,"dailyBr":1,"rep":1,"order":0,"currentTime":2000,"group_id":0},"wearingState":true}"#
         );
         assert_eq!(stopped(), br#"{"msgId":"alarm-alert-ind","id":-1}"#);
         let nameless = alarm_item(5, "Alarm", None, false, 1, 2);
-        assert_eq!((nameless["alarmTime"].as_i64(), nameless["snz"].as_i64()), (Some(0), Some(0)));
+        assert_eq!(
+            (
+                nameless["alarmTime"].as_i64(),
+                nameless["snz"].as_i64(),
+                nameless["snzCount"].as_i64()
+            ),
+            (Some(0), Some(0), Some(0))
+        );
         assert_eq!(nameless.as_object().unwrap().len(), 16, "every number the plugin's reader requires");
         for (key, value) in nameless.as_object().unwrap() {
             assert!(value.is_i64() || key == "alarmName", "{key}");
